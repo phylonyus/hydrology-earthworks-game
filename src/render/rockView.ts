@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { hash2 } from "../sim/noise";
 import type { World } from "../sim/world";
 import { sceneX, sceneZ } from "./heightfieldGeometry";
 
@@ -7,10 +8,7 @@ const MAX_ROCKS = 40000;
 const MIN_VISIBLE = 0.04;
 
 /** Stable per-cell pseudo-random number in [0, 1). */
-function hash(i: number, salt: number): number {
-  const h = Math.sin(i * 12.9898 + salt * 78.233) * 43758.5453;
-  return h - Math.floor(h);
-}
+const hash = (i: number, salt: number) => hash2(i, 0, salt);
 
 /** Instanced boulders on every cell carrying loose rock. */
 export class RockView {

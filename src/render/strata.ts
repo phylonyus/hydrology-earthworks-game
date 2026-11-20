@@ -52,7 +52,7 @@ export function drawColumn(
     const h = world.surfaceDepth(i);
     if (h > world.params.dryDepth) {
       const lvl = world.waterLevel(i);
-      ctx.fillStyle = "rgba(60,130,170,0.6)";
+      ctx.fillStyle = "rgb(96,158,196)";
       ctx.fillRect(px, toPy(lvl), pw, toPy(z) - toPy(lvl));
     }
   }

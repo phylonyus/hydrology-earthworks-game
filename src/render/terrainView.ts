@@ -1,8 +1,43 @@
 import * as THREE from "three";
 import { ARMOR_THICKNESS } from "../sim/erosion";
+import { hash2 } from "../sim/noise";
 import type { World } from "../sim/world";
 import { HeightfieldGeometry } from "./heightfieldGeometry";
 import { divergingColor, ROCK_COLOR, type RGB, sequentialColor, soilColor, VEG_DRY, VEG_LUSH } from "./palette";
+
+/**
+ * Inject world-space procedural detail into the terrain shader: fine mottling of the albedo
+ * so ground stays crisp up close where 1 m vertex colours would look smeared.
+ */
+function addSurfaceDetail(material: THREE.MeshStandardMaterial): void {
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vDetailPos;")
+      .replace(
+        "#include <worldpos_vertex>",
+        "#include <worldpos_vertex>\nvDetailPos = (modelMatrix * vec4(transformed, 1.0)).xyz;",
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+        varying vec3 vDetailPos;
+        float dHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float dNoise(vec2 p) {
+          vec2 i = floor(p), f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(mix(dHash(i), dHash(i + vec2(1, 0)), u.x), mix(dHash(i + vec2(0, 1)), dHash(i + vec2(1, 1)), u.x), u.y);
+        }`,
+      )
+      .replace(
+        "#include <color_fragment>",
+        `#include <color_fragment>
+        vec2 dp = vDetailPos.xz;
+        float detail = dNoise(dp * 2.3) * 0.5 + dNoise(dp * 7.1) * 0.3 + dNoise(dp * 0.6) * 0.2;
+        diffuseColor.rgb *= 0.86 + 0.28 * detail;`,
+      );
+  };
+}
 
 export type Overlay = "none" | "erosion" | "depth" | "speed" | "moisture" | "sediment" | "cover";
 
@@ -27,10 +62,11 @@ export class TerrainView {
     this.grid.addAttribute("color", this.colors, 3);
     this.grain = new Float32Array(world.cells);
     for (let i = 0; i < world.cells; i++) {
-      const h = Math.sin(i * 12.9898 + (i % width) * 78.233) * 43758.5453;
-      this.grain[i] = 0.93 + 0.1 * (h - Math.floor(h));
+      const x = i % width;
+      this.grain[i] = 0.94 + 0.08 * hash2(x, (i - x) / width);
     }
     const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 });
+    addSurfaceDetail(material);
     this.mesh = new THREE.Mesh(this.grid.geometry, material);
     this.mesh.receiveShadow = true;
     this.mesh.castShadow = true;
@@ -84,10 +120,11 @@ export class TerrainView {
       let green = base[1] * shade;
       let blue = base[2] * shade;
 
-      if (this.overlay !== "none" && this.overlayColor(i, over)) {
-        red += (over[0] - red) * OVERLAY_MIX;
-        green += (over[1] - green) * OVERLAY_MIX;
-        blue += (over[2] - blue) * OVERLAY_MIX;
+      const strength = this.overlay === "none" ? 0 : this.overlayColor(i, over) * OVERLAY_MIX;
+      if (strength > 0) {
+        red += (over[0] - red) * strength;
+        green += (over[1] - green) * strength;
+        blue += (over[2] - blue) * strength;
       }
       // Palette is authored in sRGB; vertex colours are linear. Squaring is a cheap gamma-2 decode.
       c[i * 3] = red * red;
@@ -97,45 +134,48 @@ export class TerrainView {
     this.mesh.geometry.attributes.color.needsUpdate = true;
   }
 
-  /** Overlay colour for cell i; returns false where the overlay has nothing to show. */
-  private overlayColor(i: number, out: RGB): boolean {
+  /** Overlay colour for cell i and how strongly to apply it (0 = leave natural colour). */
+  private overlayColor(i: number, out: RGB): number {
     const w = this.world;
     switch (this.overlay) {
       case "erosion": {
+        // Unchanged ground keeps its natural colour; change fades in from 1 cm.
         const d = w.bedChange[i];
-        divergingColor(Math.sign(d) * Math.min(1, Math.sqrt(Math.abs(d) / 0.8)), out);
-        return true;
+        const a = Math.abs(d);
+        if (a < 0.01) return 0;
+        divergingColor(Math.sign(d) * Math.min(1, 0.25 + Math.sqrt(a / 0.8)), out);
+        return Math.min(1, a / 0.06);
       }
       case "depth": {
         const h = w.surfaceDepth(i);
-        if (h < w.params.dryDepth) return false;
+        if (h < w.params.dryDepth) return 0;
         sequentialColor(Math.sqrt(h / 1.5), out);
-        return true;
+        return 1;
       }
       case "speed": {
         const v = Math.hypot(w.vx[i], w.vy[i]);
-        if (v < 0.01) return false;
+        if (v < 0.01) return 0;
         sequentialColor(Math.min(1, v / 2), out);
-        return true;
+        return 1;
       }
       case "cover":
-        if (w.cover[i] < 0.02) return false;
+        if (w.cover[i] < 0.02) return 0;
         out[0] = 0.85 - 0.6 * w.cover[i];
         out[1] = 0.9 - 0.35 * w.cover[i];
         out[2] = 0.75 - 0.6 * w.cover[i];
-        return true;
+        return 1;
       case "moisture":
         sequentialColor(w.moisture[i] / w.params.moistureCapacity, out);
-        return true;
+        return 1;
       case "sediment": {
         const water = w.water[i];
-        if (water < w.params.dryDepth) return false;
+        if (water < w.params.dryDepth) return 0;
         const s = w.sediment[i * 3] + w.sediment[i * 3 + 1] + w.sediment[i * 3 + 2];
         sequentialColor(Math.min(1, Math.sqrt(s / water / 0.05)), out);
-        return true;
+        return 1;
       }
       default:
-        return false;
+        return 0;
     }
   }
 }

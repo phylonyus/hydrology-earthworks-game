@@ -51,4 +51,22 @@ describe("surface flow", () => {
     const expected = (Math.pow(h, 2 / 3) * Math.sqrt(slope)) / w.params.manningSoil;
     expect(relErr(w.vy[i], expected)).toBeLessThan(0.15);
   });
+
+  it("keeps a deep pond's surface smooth while it is fed (no checkerboarding)", () => {
+    const w = makeWorld(48, 48, (x, y) => (x < 2 || y < 2 || x > 45 || y > 45 ? 6 : 0));
+    for (let i = 0; i < w.cells; i++) w.water[i] = Math.max(0, 2.5 - w.ground(i));
+    w.sources = [{ x: 10, y: 10, rate: 2 }];
+    const sim = new Simulation(w);
+    sim.erosionEnabled = false;
+    sim.advance(400);
+    let worst = 0;
+    for (let y = 3; y < 45; y++) {
+      for (let x = 3; x < 44; x++) {
+        if (Math.abs(x - 10) <= 1 && Math.abs(y - 10) <= 1) continue; // the source cell mounds up
+        const i = w.index(x, y);
+        worst = Math.max(worst, Math.abs(w.waterLevel(i) - w.waterLevel(i + 1)));
+      }
+    }
+    expect(worst).toBeLessThan(0.05);
+  });
 });

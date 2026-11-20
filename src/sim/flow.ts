@@ -9,13 +9,19 @@ const VELOCITY_MIN_DEPTH = 0.01;
 
 /** Froude number cap; suppresses the inertial scheme's instability in shallow, steep flow. */
 const FROUDE_LIMIT = 0.9;
+/**
+ * Weight of a face's own previous flux versus its two in-line neighbours (de Almeida et al. 2012).
+ * Values below 1 add just enough diffusion to stop checkerboard oscillations in deep, still water.
+ */
+const THETA = 0.8;
 
 /**
- * Bates et al. (2010) semi-implicit inertial update of unit discharge q across a face with
+ * Bates et al. (2010) semi-implicit inertial update of unit discharge across a face with
  * flow depth hf and water-surface slope `slope` (positive = surface rises in +axis direction).
+ * `qBar` is the θ-weighted previous flux; friction uses the face's own previous flux `q`.
  */
-function inertialFlux(q: number, hf: number, slope: number, n: number, dt: number, g: number): number {
-  const qn = (q - g * hf * dt * slope) / (1 + (g * dt * n * n * Math.abs(q)) / Math.pow(hf, 7 / 3));
+function inertialFlux(q: number, qBar: number, hf: number, slope: number, n: number, dt: number, g: number): number {
+  const qn = (qBar - g * hf * dt * slope) / (1 + (g * dt * n * n * Math.abs(q)) / Math.pow(hf, 7 / 3));
   const qMax = FROUDE_LIMIT * hf * Math.sqrt(g * hf);
   return qn > qMax ? qMax : qn < -qMax ? -qMax : qn;
 }
@@ -36,6 +42,8 @@ export class FlowSolver {
   private readonly bed: Float32Array;
   private readonly rockTop: Float32Array;
   private readonly sedDelta: Float32Array;
+  private readonly qxPrev: Float32Array;
+  private readonly qyPrev: Float32Array;
   readonly outflow: OutflowTotals = { water: 0, sediment: [0, 0, 0] };
 
   constructor(private readonly world: World) {
@@ -44,18 +52,24 @@ export class FlowSolver {
     this.bed = new Float32Array(n);
     this.rockTop = new Float32Array(n);
     this.sedDelta = new Float32Array(n * G);
+    this.qxPrev = new Float32Array(world.qx.length);
+    this.qyPrev = new Float32Array(world.qy.length);
   }
 
   /**
-   * Largest stable timestep: gravity-wave CFL (Bates et al. 2010). Advection needs no extra
-   * limit because outflow is capped at each cell's volume.
+   * Largest stable timestep: gravity-wave CFL (Bates et al. 2010). The 2D explicit limit is
+   * ~0.7, so the configured Courant number stays well below it. Water in rock voids rises
+   * 1/porosity faster per unit volume, which speeds waves up there by the same factor.
+   * Advection needs no extra limit because outflow is capped at each cell's volume.
    */
   stableDt(): number {
     const w = this.world;
     const p = w.params;
+    const poreFactor = 1 / p.rockPorosity;
     let hMax = 0;
     for (let i = 0; i < w.cells; i++) {
-      const h = w.waterLevel(i) - w.soilTop(i);
+      let h = w.waterLevel(i) - w.soilTop(i);
+      if (w.rock[i] > 0) h *= poreFactor;
       if (h > hMax) hMax = h;
     }
     return hMax > 0 ? Math.min(p.maxDt, (p.courant * p.dx) / Math.sqrt(p.gravity * hMax)) : p.maxDt;
@@ -94,8 +108,8 @@ export class FlowSolver {
     return p.manningRockPores + (surface - p.manningRockPores) * over;
   }
 
-  /** Inertial update of one interior face between donor-agnostic cells a (west/north) and b (east/south). */
-  private faceFlux(q: number, a: number, b: number, dt: number): number {
+  /** Inertial update of the interior face between cells a (west/north) and b (east/south). */
+  private faceFlux(q: number, qBar: number, a: number, b: number, dt: number): number {
     const p = this.world.params;
     const ea = this.level[a];
     const eb = this.level[b];
@@ -104,7 +118,7 @@ export class FlowSolver {
     const hf = etaMax - zMax;
     if (hf <= MIN_FACE_DEPTH) return 0;
     const n = this.faceManning(a, b, etaMax, hf);
-    return inertialFlux(q, hf, (eb - ea) / p.dx, n, dt, p.gravity);
+    return inertialFlux(q, qBar, hf, (eb - ea) / p.dx, n, dt, p.gravity);
   }
 
   /** Free-outfall boundary face: ghost cell has the same bed and no water. `sign` = +1 if outward is +axis. */
@@ -114,7 +128,7 @@ export class FlowSolver {
     if (hf <= MIN_FACE_DEPTH) return 0;
     const n = this.rockTop[i] === -Infinity ? p.manningSoil : p.manningRockPores;
     const slope = (-hf / p.dx) * sign; // water surface drops toward the outside
-    const qn = inertialFlux(q, hf, slope, n, dt, p.gravity);
+    const qn = inertialFlux(q, q, hf, slope, n, dt, p.gravity);
     return qn * sign > 0 ? qn : 0;
   }
 
@@ -124,15 +138,21 @@ export class FlowSolver {
     const H = w.height;
     const qx = w.qx;
     const qy = w.qy;
+    const px = this.qxPrev;
+    const py = this.qyPrev;
+    px.set(qx);
+    py.set(qy);
     const open = w.openEdges;
     const W1 = W + 1;
+    const side = (1 - THETA) / 2;
 
     for (let y = 0; y < H; y++) {
       const row = y * W;
       const frow = y * W1;
       for (let x = 1; x < W; x++) {
         const f = frow + x;
-        qx[f] = this.faceFlux(qx[f], row + x - 1, row + x, dt);
+        const qBar = THETA * px[f] + side * (px[f - 1] + px[f + 1]);
+        qx[f] = this.faceFlux(px[f], qBar, row + x - 1, row + x, dt);
       }
       qx[frow] = open.west ? this.boundaryFlux(qx[frow], row, -1, dt) : 0;
       qx[frow + W] = open.east ? this.boundaryFlux(qx[frow + W], row + W - 1, 1, dt) : 0;
@@ -140,7 +160,8 @@ export class FlowSolver {
     for (let y = 1; y < H; y++) {
       for (let x = 0; x < W; x++) {
         const f = y * W + x;
-        qy[f] = this.faceFlux(qy[f], f - W, f, dt);
+        const qBar = THETA * py[f] + side * (py[f - W] + py[f + W]);
+        qy[f] = this.faceFlux(py[f], qBar, f - W, f, dt);
       }
     }
     for (let x = 0; x < W; x++) {
