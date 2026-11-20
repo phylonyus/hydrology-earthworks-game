@@ -1,3 +1,4 @@
+import { GRAIN_CLASSES } from "./params";
 import type { ActiveRegion } from "./active";
 import type { World } from "./world";
 
@@ -13,6 +14,8 @@ export interface WaterBudget {
   soilEvaporation: number;
   /** Water that drained below the root zone toward the water table. */
   recharge: number;
+  /** Sediment (solid volume) carried in by inlet surges. */
+  sedimentIn: number;
 }
 
 /**
@@ -24,7 +27,7 @@ export interface WaterBudget {
  * flood substep and for a whole dry-season day.
  */
 export class HydrologySolver {
-  readonly budget: WaterBudget = { rain: 0, sources: 0, infiltrated: 0, evaporated: 0, soilEvaporation: 0, recharge: 0 };
+  readonly budget: WaterBudget = { rain: 0, sources: 0, infiltrated: 0, evaporated: 0, soilEvaporation: 0, recharge: 0, sedimentIn: 0 };
   /** Simulated time since soil-moisture processes were last applied (s). */
   private soilClock = 0;
 
@@ -58,9 +61,18 @@ export class HydrologySolver {
 
     for (const s of w.sources) {
       if (s.x < 0 || s.y < 0 || s.x >= w.width || s.y >= w.height) continue;
-      const volume = (s.rate + (s.inlet ? w.surge : 0)) * dt;
-      w.water[w.index(s.x, s.y)] += volume / area;
+      const surge = s.inlet ? w.surge * dt : 0;
+      const volume = s.rate * dt + surge;
+      const i = w.index(s.x, s.y);
+      w.water[i] += volume / area;
       this.budget.sources += volume;
+      if (surge > 0) {
+        for (let k = 0; k < GRAIN_CLASSES; k++) {
+          const solid = surge * p.surgeSediment[k];
+          w.sediment[i * GRAIN_CLASSES + k] += solid / area;
+          this.budget.sedimentIn += solid;
+        }
+      }
     }
 
     const W = w.width;

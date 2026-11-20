@@ -206,7 +206,11 @@ export class Controls {
     $("stat-grass").textContent = formatMass(st.grass);
     $("stat-table").textContent = signed(st.waterTableChange, 2, " m");
     $("stat-recharge").textContent = formatVolume(st.recharge);
-    $("stat-soil").textContent = formatVolume(st.soilLost);
+    // Shown as a balance: positive when the land is trapping flood sediment.
+    const soil = -st.soilLost;
+    $("stat-soil").textContent = (soil >= 0 ? "+" : "−") + formatVolume(Math.abs(soil));
+    $("stat-soil").classList.toggle("up", soil > 1);
+    $("stat-soil").classList.toggle("down", soil < -1);
     $("stat-cover").textContent = `${(st.cover * 100).toFixed(0)}%`;
   }
 

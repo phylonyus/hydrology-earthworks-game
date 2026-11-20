@@ -20,7 +20,8 @@ export class Metrics {
   waterTableChange = 0;
   /** Water that has percolated toward the water table since the start (m³). */
   recharge = 0;
-  /** Sediment carried out of the map since the start (m³). */
+  /** Net sediment carried out of the map since the start (m³): outflow minus what floods
+   *  brought in. Negative when the land is trapping more than it loses. */
   soilLost = 0;
   /** Discharge leaving the map right now (m³/s). */
   outflow = 0;
@@ -36,25 +37,30 @@ export class Metrics {
 
   /** Make the current state the baseline (e.g. once the map has settled after warm-up). */
   reset(): void {
-    const { hydrology, flow } = this.sim;
+    const { hydrology } = this.sim;
     this.biomassStart = this.woody();
     this.headStart = this.meanHead();
     this.rechargeStart = hydrology.budget.recharge;
-    this.soilLostStart = flow.outflow.sediment.reduce((a, b) => a + b, 0);
+    this.soilLostStart = this.netExport();
     this.update();
   }
 
   update(): void {
-    const { world, hydrology, flow, vegetation } = this.sim;
+    const { world, hydrology, vegetation } = this.sim;
     this.biomass = this.woody();
     this.grass = vegetation.total(GRASS);
     this.waterTableChange = this.meanHead() - this.headStart;
     this.recharge = hydrology.budget.recharge - this.rechargeStart;
-    this.soilLost = flow.outflow.sediment.reduce((a, b) => a + b, 0) - this.soilLostStart;
+    this.soilLost = this.netExport() - this.soilLostStart;
     this.outflow = this.instantOutflow();
     let cover = 0;
     for (let i = 0; i < world.cells; i++) cover += world.cover[i];
     this.cover = cover / world.cells;
+  }
+
+  private netExport(): number {
+    const { flow, hydrology } = this.sim;
+    return flow.outflow.sediment.reduce((a, b) => a + b, 0) - hydrology.budget.sedimentIn;
   }
 
   private woody(): number {

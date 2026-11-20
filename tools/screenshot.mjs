@@ -1,4 +1,4 @@
-// Usage: node tools/screenshot.mjs <out.png> [waitSeconds] [script.js]
+// Usage: [HOVER=x,y] [VIEWPORT=WxH] node tools/screenshot.mjs <out.png> [waitSeconds] [script.js]
 // Opens the dev server, waits, optionally evaluates a script in the page, and saves a screenshot.
 // Prints browser console errors so rendering problems surface without a manual check.
 import { chromium } from "playwright";
@@ -17,6 +17,11 @@ if (scriptPath) {
   // Scripts run as an async function body, so they may use await and return a value.
   const result = await page.evaluate(`(async () => { ${readFileSync(scriptPath, "utf8")} })()`);
   if (result !== undefined) console.log("script:", JSON.stringify(result));
+}
+// HOVER="x,y" parks the mouse there (pixels) so cursor-driven visuals show up.
+if (process.env.HOVER) {
+  const [hx, hy] = process.env.HOVER.split(",").map(Number);
+  await page.mouse.move(hx, hy);
 }
 await page.waitForTimeout(Number(wait) * 1000);
 await page.screenshot({ path: out });

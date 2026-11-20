@@ -56,6 +56,12 @@ export interface SimParams {
   /** Sim seconds between slump passes. */
   slumpInterval: number;
 
+  /**
+   * Sediment carried in by storm surges at the inlet, per grain class, as a volume fraction of
+   * the inflow. Flash floods off a desert catchment run thick with sand and silt.
+   */
+  surgeSediment: [number, number, number];
+
   // --- Hydrology ---
   /** Saturated infiltration rate per grain class (m/s), mixed by top-layer fractions. */
   infiltration: [number, number, number];
@@ -126,6 +132,7 @@ export function defaultParams(): SimParams {
     slumpRate: 0.3,
     slumpInterval: 0.5,
 
+    surgeSediment: [0.015, 0.018, 0.007],
     infiltration: [4e-5, 1e-5, 2e-6],
     moistureCapacity: 0.05,
     fieldCapacity: 0.6,

@@ -57,9 +57,51 @@ function treeGeometry(): THREE.BufferGeometry {
   return mergeGeometries(parts)!;
 }
 
+/**
+ * Cuts a dithered see-through capsule along the line of sight from the camera to a point
+ * (scene xyz in .xyz, radius in .w; radius ≤ 0 disables it), so the ground under a canopy
+ * stays visible while working there.
+ */
+function addCutaway(material: THREE.Material, cut: { value: THREE.Vector4 }): void {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uCut = cut;
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vCutWorld;")
+      .replace(
+        "#include <project_vertex>",
+        `#include <project_vertex>
+        vec4 cutWorld = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          cutWorld = instanceMatrix * cutWorld;
+        #endif
+        vCutWorld = (modelMatrix * cutWorld).xyz;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nuniform vec4 uCut;\nvarying vec3 vCutWorld;")
+      .replace(
+        "#include <clipping_planes_fragment>",
+        `#include <clipping_planes_fragment>
+        if (uCut.w > 0.0) {
+          vec3 axis = uCut.xyz - cameraPosition;
+          float len = length(axis);
+          axis /= len;
+          vec3 rel = vCutWorld - cameraPosition;
+          float along = dot(rel, axis);
+          // Distance from the camera-to-cursor segment, extended a little past the cursor.
+          float off = length(rel - axis * clamp(along, 0.0, len + uCut.w));
+          float keep = smoothstep(uCut.w, uCut.w + 2.5, off);
+          // Interleaved gradient noise: a stable screen-space dither for the soft edge.
+          float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+          if (n >= keep) discard;
+        }`,
+      );
+  };
+}
+
 /** Instanced shrubs and riparian trees scattered by the vegetation biomass fields. */
 export class PlantView {
   readonly meshes: THREE.InstancedMesh[];
+  private readonly cut = { value: new THREE.Vector4(0, 0, 0, 0) };
   private readonly shrubs: THREE.InstancedMesh;
   private readonly trees: THREE.InstancedMesh;
   private readonly dummy = new THREE.Object3D();
@@ -78,13 +120,27 @@ export class PlantView {
   }
 
   private makeMesh(geo: THREE.BufferGeometry, count: number, vertexColors: boolean): THREE.InstancedMesh {
-    const mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ roughness: 1, vertexColors }), count);
+    const material = new THREE.MeshStandardMaterial({ roughness: 1, vertexColors });
+    addCutaway(material, this.cut);
+    const mesh = new THREE.InstancedMesh(geo, material, count);
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     mesh.frustumCulled = false;
     mesh.count = 0;
     return mesh;
+  }
+
+  /** See-through hole around cell (x, y) with the given radius in cells; null removes it. */
+  setCutaway(at: { x: number; y: number; radius: number } | null): void {
+    const w = this.world;
+    const dx = w.params.dx;
+    if (!at) {
+      this.cut.value.w = 0;
+      return;
+    }
+    const i = Math.round(at.y) * w.width + Math.round(at.x);
+    this.cut.value.set(sceneX(at.x, w.width, dx), this.surfaceAt(i), sceneZ(at.y, w.height, dx), at.radius * dx);
   }
 
   update(): void {

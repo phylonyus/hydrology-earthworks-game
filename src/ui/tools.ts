@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { Markers } from "../render/markers";
+import type { PlantView } from "../render/plantView";
 import { type Pick, pickTerrain } from "../render/picking";
 import { dig, fill, forEachInBrush, placeRock, plant, smooth, toggleSource } from "../sim/edits";
 import type { EditHistory } from "../sim/history";
@@ -16,6 +17,8 @@ const ROCK_RATE = 1.0;
 /** Cover added per real second at the brush centre. */
 const PLANT_RATE = 1.5;
 const SPRING_RATE = 0.15; // m³/s
+/** How far beyond the brush ring plants turn see-through (cells). */
+const CUTAWAY_MARGIN = 3;
 /** Rocks place with a tighter footprint than the earth brush so lines of boulders stay narrow. */
 const ROCK_BRUSH_SCALE = 0.6;
 
@@ -33,6 +36,7 @@ const RING_COLORS: Record<Tool, number> = {
 export interface ToolTarget {
   world: World;
   markers: Markers;
+  plants: PlantView;
   history: EditHistory;
   vegetation: Vegetation;
   epoch: number;
@@ -112,10 +116,13 @@ export class ToolController {
     const h = this.hover;
     if (!h) {
       t.markers.hideRing();
+      t.plants.setCutaway(null);
       return;
     }
     const ringRadius = this.tool === "spring" ? 2.5 : this.tool === "section" ? 0.8 : this.brush;
     t.markers.showRing(h.x, h.y, ringRadius, RING_COLORS[this.tool]);
+    // Earthworks need to see the ground; planting wants to see the plants.
+    t.plants.setCutaway(this.tool === "plant" ? null : { x: h.x, y: h.y, radius: ringRadius + CUTAWAY_MARGIN });
     if (this.tool === "section" && this.sectionStart) t.markers.showSection(this.sectionStart, h);
     if (!this.pressed) return;
 

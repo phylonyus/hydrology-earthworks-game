@@ -61,7 +61,9 @@ describe.runIf(process.env.SCENARIO)("desert restoration", () => {
     const none = run("none ", () => {});
     const works = run("works", (sc) => buildCheckDams(sc, [40, 70, 100, 160, 190, 220], 0.5));
     expect(works.recharge).toBeGreaterThan(none.recharge * 2);
-    expect(works.soilLost).toBeLessThan(none.soilLost * 0.5);
+    // soilLost is net export: the untouched wash loses soil, the dams trap flood sediment.
+    expect(none.soilLost).toBeGreaterThan(0);
+    expect(works.soilLost).toBeLessThan(0);
     expect(works.biomass).toBeGreaterThan(none.biomass * 1.3);
   });
 });
