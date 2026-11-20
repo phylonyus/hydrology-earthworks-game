@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { makeRng } from "../src/sim/noise";
 import { CLAY, GRAIN_CLASSES, SAND } from "../src/sim/params";
 import { Simulation } from "../src/sim/simulation";
+import { TREE } from "../src/sim/vegetation";
 import type { World } from "../src/sim/world";
 import { makeWorld, relErr } from "./helpers";
 
@@ -106,6 +107,35 @@ describe("erosion and deposition", () => {
     const clay = depositCentroid(w, CLAY);
     expect(sand).toBeGreaterThan(25);
     expect(clay - sand).toBeGreaterThan(5);
+  });
+
+  it("a grove of trees diverts flow around it and traps sediment inside", () => {
+    // Silt-laden sheet flow down a gentle 30 m wide plane; trees on the left half of a band.
+    const run = (grove: boolean) => {
+      const w = makeWorld(30, 60, (_x, y) => 0.01 * (60 - y), {}, [0.4, 0.4, 0.2, 0], 2);
+      w.openEdges.south = true;
+      w.sources = Array.from({ length: 30 }, (_, x) => ({ x, y: 0, rate: 0, inlet: true }));
+      w.surge = 0.01; // per inlet cell, carrying the flood sediment load
+      const sim = new Simulation(w);
+      if (grove) sim.vegetation.initialise((k, i) => (k === TREE && i % 30 < 15 && i >= 20 * 30 && i < 40 * 30 ? 20 : 0));
+      sim.erosionEnabled = true;
+      sim.advance(900);
+      let left = 0;
+      let right = 0;
+      for (let x = 0; x < 30; x++) {
+        const q = w.qy[30 * 30 + x];
+        if (x < 15) left += q;
+        else right += q;
+      }
+      let deposit = 0;
+      for (let y = 20; y < 40; y++) for (let x = 0; x < 15; x++) deposit += Math.max(0, w.bedChange[w.index(x, y)]);
+      return { left, right, deposit };
+    };
+    const open = run(false);
+    const trees = run(true);
+    expect(open.left / open.right).toBeGreaterThan(0.8);
+    expect(trees.left / trees.right).toBeLessThan(0.5);
+    expect(trees.deposit).toBeGreaterThan(open.deposit * 1.5);
   });
 
   it("a porous rock dam ponds water upstream and still leaks", () => {

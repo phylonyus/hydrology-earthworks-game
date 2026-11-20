@@ -113,8 +113,8 @@ export interface SimParams {
   vegBurialDepth: number;
   /** Added critical shear (Pa) at full cover, from root cohesion. */
   vegCohesion: number;
-  /** Added Manning's n at full cover. */
-  vegRoughness: number;
+  /** Settling speed-up among plant stems, per unit of plant Manning's n (1 + this·n). */
+  vegSedimentTrap: number;
   /** Infiltration multiplier bonus at full cover (macropores, no crust). */
   vegInfiltration: number;
   /** Sim seconds between groundwater and vegetation updates while water is flowing. */
@@ -176,7 +176,7 @@ export function defaultParams(): SimParams {
     vegScourShear: 8,
     vegBurialDepth: 0.12,
     vegCohesion: 6,
-    vegRoughness: 0.05,
+    vegSedimentTrap: 10,
     vegInfiltration: 2,
     slowInterval: 600,
 

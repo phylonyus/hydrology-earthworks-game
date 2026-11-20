@@ -33,6 +33,8 @@ export interface PlantType {
   scourTolerance: number;
   /** Fraction of PET transpired at full occupancy without stress. */
   transpiration: number;
+  /** Manning's n added to flow at full occupancy: stems, trunks and the debris they catch. */
+  roughness: number;
 }
 
 /**
@@ -55,6 +57,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     seedRain: 0.03, // a persistent soil seed bank: annuals germinate after good rains
     scourTolerance: 1,
     transpiration: 0.8,
+    roughness: 0.03,
   },
   {
     name: "shrub",
@@ -71,6 +74,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     seedRain: 0.003,
     scourTolerance: 2.5,
     transpiration: 0.5,
+    roughness: 0.08,
   },
   {
     name: "tree",
@@ -87,6 +91,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     seedRain: 0.02, // cottonwood/willow fluff arrives on wind and floods
     scourTolerance: 4,
     transpiration: 1,
+    roughness: 0.2, // a riparian thicket: water slows right down and goes around
   },
 ];
 
@@ -332,13 +337,20 @@ export class Vegetation {
     for (let i = 0; i < s.length; i++) s[i] = Math.min(1, s[i] * 4 + t.seedRain);
   }
 
-  /** Recompute ground cover from biomass (after direct edits too). */
+  /** Recompute ground cover and plant flow resistance from biomass (after direct edits too). */
   updateCover(): void {
     const w = this.world;
     for (let i = 0; i < w.cells; i++) {
       let c = 0;
-      for (let k = 0; k < PLANT_TYPES.length; k++) c += this.biomass[k][i] * PLANT_TYPES[k].coverPerKg;
+      let n = 0;
+      for (let k = 0; k < PLANT_TYPES.length; k++) {
+        const t = PLANT_TYPES[k];
+        const b = this.biomass[k][i];
+        c += b * t.coverPerKg;
+        n += t.roughness * Math.min(1, b / t.maxBiomass);
+      }
       w.cover[i] = 1 - Math.exp(-c);
+      w.plantRoughness[i] = n;
     }
   }
 

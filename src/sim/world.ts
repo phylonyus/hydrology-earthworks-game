@@ -54,8 +54,10 @@ export class World {
   readonly moisture: Float32Array;
   /** Cumulative bed elevation change since last reset (m), for the erosion overlay. */
   readonly bedChange: Float32Array;
-  /** Vegetation cover fraction (0..1), derived from biomass; drives roughness, cohesion, infiltration. */
+  /** Vegetation cover fraction (0..1), derived from biomass; drives cohesion and infiltration. */
   readonly cover: Float32Array;
+  /** Manning's n that plants add to the ground's (stems, trunks, thickets), derived from biomass. */
+  readonly plantRoughness: Float32Array;
   /** Water that percolated below the root zone since the groundwater last collected it (m). */
   readonly recharge: Float32Array;
   /** Water drawn from the water table by deep roots since the groundwater last collected it (m). */
@@ -92,6 +94,7 @@ export class World {
     this.moisture = new Float32Array(n);
     this.bedChange = new Float32Array(n);
     this.cover = new Float32Array(n);
+    this.plantRoughness = new Float32Array(n);
     this.recharge = new Float32Array(n);
     this.gwUptake = new Float32Array(n);
     this.peakShear = new Float32Array(n);

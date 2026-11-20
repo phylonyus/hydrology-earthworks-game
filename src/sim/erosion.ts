@@ -92,7 +92,9 @@ export class ErosionSolver {
           w.bedChange[i] -= eroded;
           continue;
         }
-        const rate = (dt / water) / (1 + tau / p.depositionShear);
+        // Plant stems calm the water near the bed and catch particles.
+        const trap = 1 + p.vegSedimentTrap * w.plantRoughness[i];
+        const rate = ((dt / water) * trap) / (1 + tau / p.depositionShear);
         let dep = 0;
         for (let k = 0; k < G; k++) {
           const d = Math.min(settled[k], settled[k] * ws[k] * rate);
