@@ -1,3 +1,4 @@
+import { GRAIN_CLASSES } from "./params";
 import type { SoilColumn } from "./soil";
 import type { Vegetation } from "./vegetation";
 import type { WaterSource, World } from "./world";
@@ -5,7 +6,7 @@ import type { WaterSource, World } from "./world";
 const MAX_STROKES = 30;
 
 interface Stroke {
-  cells: Map<number, { soil: SoilColumn; rock: number; biomass: number[]; litter: number }>;
+  cells: Map<number, { soil: SoilColumn; rock: number; rockFill: Float32Array; biomass: number[]; litter: number }>;
   sources: WaterSource[];
 }
 
@@ -33,6 +34,7 @@ export class EditHistory {
     s.cells.set(i, {
       soil: this.world.soil.saveColumn(i),
       rock: this.world.rock[i],
+      rockFill: this.world.rockFill.slice(i * GRAIN_CLASSES, (i + 1) * GRAIN_CLASSES),
       biomass: this.vegetation.biomass.map((b) => b[i]),
       litter: this.vegetation.litter[i],
     });
@@ -60,6 +62,7 @@ export class EditHistory {
     for (const [i, cell] of s.cells) {
       w.soil.restoreColumn(i, cell.soil);
       w.rock[i] = cell.rock;
+      w.rockFill.set(cell.rockFill, i * GRAIN_CLASSES);
       cell.biomass.forEach((v, k) => (this.vegetation.biomass[k][i] = v));
       this.vegetation.litter[i] = cell.litter;
     }

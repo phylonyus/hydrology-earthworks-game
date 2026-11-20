@@ -8,7 +8,7 @@ import { makeWorld } from "./helpers";
 const DAY = 86400;
 
 function setup(tableDepth: number): { w: World; gw: Groundwater; veg: Vegetation } {
-  const w = makeWorld(40, 40, () => 10, {}, [0.7, 0.2, 0.1, 0], 8);
+  const w = makeWorld(40, 40, () => 10, {}, [0.7, 0.2, 0.1, 0, 0], 8);
   w.pet = 6e-3 / DAY;
   const gw = new Groundwater(w);
   gw.initialise((_bx, _by, low) => low - tableDepth);
@@ -76,7 +76,7 @@ describe("Soil organic matter", () => {
   /** World with a 20 cm topsoil over deep subsoil, so litter mixes into a realistic layer. */
   function withTopsoil(): { w: World; veg: Vegetation } {
     const { w, veg } = setup(8);
-    for (let i = 0; i < w.cells; i++) w.soil.pushLayer(i, 0.2, [0.7, 0.2, 0.1, 0], 0);
+    for (let i = 0; i < w.cells; i++) w.soil.pushLayer(i, 0.2, [0.7, 0.2, 0.1, 0, 0], 0);
     return { w, veg };
   }
 

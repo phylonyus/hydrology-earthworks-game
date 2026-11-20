@@ -91,19 +91,27 @@ export class SoilLayers {
    * millimetre-thin fresh deposit doesn't define the soil.
    */
   topsoilFrac(i: number, k: number): number {
-    let inside = 0;
+    // Hot (every cell, every plant step): plain loops rather than forTopsoil's callback.
+    let left = TOPSOIL_DEPTH;
     let amount = 0;
-    this.forTopsoil(i, (s, part) => {
-      inside += part;
+    for (let c = this.count[i] - 1, s = i * this.maxLayers + c; c >= 0 && left > 0; c--, s--) {
+      const part = this.thick[s] < left ? this.thick[s] : left;
+      left -= part;
       amount += part * this.frac[s * G + k];
-    });
+    }
+    const inside = TOPSOIL_DEPTH - left;
     return inside > 0 ? amount / inside : k === 0 ? 1 : 0;
   }
 
   /** Thickness of class k within the topsoil (m). */
   topsoilAmount(i: number, k: number): number {
+    let left = TOPSOIL_DEPTH;
     let amount = 0;
-    this.forTopsoil(i, (s, part) => (amount += part * this.frac[s * G + k]));
+    for (let c = this.count[i] - 1, s = i * this.maxLayers + c; c >= 0 && left > 0; c--, s--) {
+      const part = this.thick[s] < left ? this.thick[s] : left;
+      left -= part;
+      amount += part * this.frac[s * G + k];
+    }
     return amount;
   }
 

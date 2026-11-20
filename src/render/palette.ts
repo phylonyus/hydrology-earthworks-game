@@ -20,23 +20,26 @@ export const LITTER: RGB = [0.35, 0.36, 0.22];
 /** Tree canopy foliage. */
 export const CANOPY: RGB = [0.27, 0.45, 0.17];
 
+/** Cobbles of a buried rock pile, as they show in a cut bank or once re-exposed. */
+export const COBBLE_COLOR: RGB = [0.5, 0.49, 0.46];
 /** Humus: dark brown. A few percent organic matter visibly darkens a soil. */
 export const HUMUS_COLOR: RGB = [0.24, 0.17, 0.11];
 /** How strongly organic matter darkens: fraction of the way to humus per unit organic fraction. */
 const HUMUS_STRENGTH = 7;
 
 /**
- * Colour of soil whose class fractions (sand, silt, clay, organic) start at frac[o], written
+ * Colour of soil whose class fractions (sand, silt, clay, organic, cobble) start at frac[o], written
  * into out. Minerals mix by fraction; organic matter darkens far beyond its share.
  */
 export function soilColor(frac: ArrayLike<number>, o: number, out: RGB): RGB {
   const f0 = frac[o];
   const f1 = frac[o + 1];
   const f2 = frac[o + 2];
-  const mineral = f0 + f1 + f2 || 1;
+  const f4 = frac[o + 4];
+  const mineral = f0 + f1 + f2 + f4 || 1;
   const t = Math.min(0.75, frac[o + 3] * HUMUS_STRENGTH);
   for (let c = 0; c < 3; c++) {
-    const m = (f0 * SAND_COLOR[c] + f1 * SILT_COLOR[c] + f2 * CLAY_COLOR[c]) / mineral;
+    const m = (f0 * SAND_COLOR[c] + f1 * SILT_COLOR[c] + f2 * CLAY_COLOR[c] + f4 * COBBLE_COLOR[c]) / mineral;
     out[c] = m + (HUMUS_COLOR[c] - m) * t;
   }
   return out;

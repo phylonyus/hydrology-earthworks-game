@@ -21,7 +21,7 @@ it.runIf(process.env.CHANNELING)("channeling around rock structures", { timeout:
   const rng = makeRng(3);
   const cx = 30;
   const cy = 24;
-  const w = makeWorld(N, N, (x, y) => 0.04 * (N * 1.5 - (x * fx + y * fy)) + 0.01 * rng(), {}, [0.6, 0.3, 0.1, 0], 4);
+  const w = makeWorld(N, N, (x, y) => 0.04 * (N * 1.5 - (x * fx + y * fy)) + 0.01 * rng(), {}, [0.6, 0.3, 0.1, 0, 0], 4);
   w.openEdges = { north: false, west: false, south: true, east: true };
   const mode = process.env.ROCKS ?? "gap";
   const rr = makeRng(11);

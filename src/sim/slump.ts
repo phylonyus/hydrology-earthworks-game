@@ -144,11 +144,17 @@ export class SlumpSolver {
       for (let i = y * W + this.rowLo[y], end = y * W + this.rowHi[y]; i <= end; i++) {
         const m = this.moveOut[i];
         if (m <= 0) continue;
+        // Sediment in the voids travels with the stones.
+        const part = m / w.rock[i];
         w.rock[i] -= m;
         for (let d = 0; d < N8; d++) {
           const s = this.shares[i * N8 + d];
-          if (s > 0) w.rock[i + DX[d] + DY[d] * W] += m * s;
+          if (s <= 0) continue;
+          const j = i + DX[d] + DY[d] * W;
+          w.rock[j] += m * s;
+          for (let k = 0; k < G; k++) w.rockFill[j * G + k] += w.rockFill[i * G + k] * part * s;
         }
+        for (let k = 0; k < G; k++) w.rockFill[i * G + k] *= 1 - part;
       }
     }
   }

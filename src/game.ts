@@ -108,6 +108,7 @@ class Session implements ToolTarget {
     if (kind === "rock") this.rockDirty = true;
     if (kind === "plants") this.plantDirty = true;
     if (kind === "springs") this.markers.updateSprings();
+    if (kind !== "springs") this.sim.hydrology.soilChanged();
     this.wallDirty = true;
     this.surfaceDirty = true;
   }

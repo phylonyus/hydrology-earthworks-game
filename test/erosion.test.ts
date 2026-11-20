@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { makeRng } from "../src/sim/noise";
-import { CLAY, GRAIN_CLASSES, SAND } from "../src/sim/params";
+import { CLAY, COBBLE, GRAIN_CLASSES, SAND } from "../src/sim/params";
 import { Simulation } from "../src/sim/simulation";
 import { TREE } from "../src/sim/vegetation";
 import type { World } from "../src/sim/world";
@@ -44,7 +44,7 @@ function scourOnTiltedPlane(
   const fy = Math.cos(th);
   const [cx, cy] = [30, 24];
   const rng = makeRng(3);
-  const w = makeWorld(N, N, (x, y) => 0.04 * (N * 1.5 - (x * fx + y * fy)) + 0.01 * rng(), {}, [0.6, 0.3, 0.1, 0], 4);
+  const w = makeWorld(N, N, (x, y) => 0.04 * (N * 1.5 - (x * fx + y * fy)) + 0.01 * rng(), {}, [0.6, 0.3, 0.1, 0, 0], 4);
   w.openEdges = { north: false, west: false, south: true, east: true };
   for (let y = 0; y < N; y++) {
     for (let x = 0; x < N; x++) place(w, (x - cx) * fx + (y - cy) * fy, (x - cx) * fy - (y - cy) * fx, w.index(x, y));
@@ -112,7 +112,7 @@ describe("erosion and deposition", () => {
   it("a grove of trees diverts flow around it and traps sediment inside", () => {
     // Silt-laden sheet flow down a gentle 30 m wide plane; trees on the left half of a band.
     const run = (grove: boolean) => {
-      const w = makeWorld(30, 60, (_x, y) => 0.01 * (60 - y), {}, [0.4, 0.4, 0.2, 0], 2);
+      const w = makeWorld(30, 60, (_x, y) => 0.01 * (60 - y), {}, [0.4, 0.4, 0.2, 0, 0], 2);
       w.openEdges.south = true;
       w.sources = Array.from({ length: 30 }, (_, x) => ({ x, y: 0, rate: 0, inlet: true }));
       w.surge = 0.01; // per inlet cell, carrying the flood sediment load
@@ -136,6 +136,36 @@ describe("erosion and deposition", () => {
     expect(open.left / open.right).toBeGreaterThan(0.8);
     expect(trees.left / trees.right).toBeLessThan(0.5);
     expect(trees.deposit).toBeGreaterThan(open.deposit * 1.5);
+  });
+
+  it("a low rock dam silts up, chokes, and is buried under soil", { timeout: 60_000 }, () => {
+    // Silt-laden flood down a 12 m channel onto a 0.4 m rock dam.
+    const w = makeWorld(12, 90, (x, y) => 0.01 * (90 - y) + 0.02 * Math.abs(x - 5.5), {}, [0.5, 0.35, 0.15, 0, 0], 3);
+    w.openEdges.south = true;
+    w.sources = Array.from({ length: 12 }, (_, x) => ({ x, y: 0, rate: 0, inlet: true, share: 1 / 12 }));
+    w.surge = 1.5;
+    const dam = [0, 1].flatMap((dy) => Array.from({ length: 12 }, (_, x) => w.index(x, 45 + dy)));
+    for (const i of dam) w.rock[i] = 0.4;
+    const sim = new Simulation(w);
+    const before = w.totalSediment();
+    const mean = (f: (i: number) => number) => dam.reduce((a, i) => a + f(i), 0) / dam.length;
+    sim.advance(1200);
+    // Sediment strains into the voids and makes the pile harder to flow through.
+    expect(mean((i) => w.rockFillFraction(i))).toBeGreaterThan(0.3);
+    sim.advance(1800);
+    // Then the dam disappears under soil: its stones are a cobbly layer, buried.
+    expect(mean((i) => w.rock[i])).toBeLessThan(0.05);
+    const L = w.soil.maxLayers;
+    const buried = dam.filter((i) => {
+      for (let l = 0; l < w.soil.count[i]; l++) if (w.soil.frac[(i * L + l) * GRAIN_CLASSES + COBBLE] > 0.4) return true;
+      return false;
+    });
+    expect(buried.length).toBeGreaterThan(dam.length * 0.8);
+    // Burial conserves sediment: everything that came in is in soil, voids, suspension or gone out.
+    const cobbles = 0.4 * (1 - w.params.rockPorosity) * dam.length;
+    const sedimentIn = sim.hydrology.budget.sedimentIn;
+    const out = sim.flow.outflow.sediment.reduce((a, b) => a + b, 0);
+    expect(relErr(w.totalSediment(), before + cobbles + sedimentIn - out)).toBeLessThan(1e-3);
   });
 
   it("a porous rock dam ponds water upstream and still leaks", () => {

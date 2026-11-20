@@ -31,7 +31,14 @@ export class HydrologySolver {
   /** Simulated time since soil-moisture processes were last applied (s). */
   private soilClock = 0;
 
-  constructor(private readonly world: World) {}
+  private readonly infiltrationCache: Float32Array;
+  private readonly capacityCache: Float32Array;
+  private cacheStale = true;
+
+  constructor(private readonly world: World) {
+    this.infiltrationCache = new Float32Array(world.cells);
+    this.capacityCache = new Float32Array(world.cells);
+  }
 
   /** Saturated infiltration rate at cell i (m/s): soil texture, boosted by roots and burrows. */
   infiltrationRate(i: number): number {
@@ -42,12 +49,31 @@ export class HydrologySolver {
   }
 
   /**
+   * Soil properties change slowly (erosion, litter, plant cover) but a rainstorm visits every
+   * cell every substep, so per-cell infiltration rate and root-zone capacity are cached and
+   * refreshed with the slow soil processes, or right away after an edit.
+   */
+  soilChanged(): void {
+    this.cacheStale = true;
+  }
+
+  private refreshCache(): void {
+    const w = this.world;
+    for (let i = 0; i < w.cells; i++) {
+      this.infiltrationCache[i] = w.soil.count[i] > 0 ? this.infiltrationRate(i) : 0;
+      this.capacityCache[i] = w.moistureCapacityAt(i);
+    }
+    this.cacheStale = false;
+  }
+
+  /**
    * Surface exchange for `dt` seconds: sources, rain, infiltration of standing water and
    * open-water evaporation. Without rain only cells in `region` can hold water, so only those
    * are visited; rain wets every cell (excess rain joins the region on the next substep). Root-zone drainage and soil evaporation are slower; they accumulate and are
    * applied by `soilStep`.
    */
   step(dt: number, region: ActiveRegion | null = null): void {
+    if (this.cacheStale) this.refreshCache();
     const w = this.world;
     const p = w.params;
     const area = p.dx * p.dx;
@@ -59,7 +85,7 @@ export class HydrologySolver {
 
     for (const s of w.sources) {
       if (s.x < 0 || s.y < 0 || s.x >= w.width || s.y >= w.height) continue;
-      const surge = s.inlet ? w.surge * dt : 0;
+      const surge = s.inlet ? w.surge * (s.share ?? 1) * dt : 0;
       const volume = s.rate * dt + surge;
       const i = w.index(s.x, s.y);
       w.water[i] += volume / area;
@@ -82,8 +108,8 @@ export class HydrologySolver {
         let water = w.water[i] + rain;
         if (water <= 0) continue;
         if (w.soil.count[i] > 0) {
-          const amount = Math.min(water, this.infiltrationRate(i) * dt);
-          const toRoots = Math.max(0, Math.min(amount, w.moistureCapacityAt(i) - w.moisture[i]));
+          const amount = Math.min(water, this.infiltrationCache[i] * dt);
+          const toRoots = Math.max(0, Math.min(amount, this.capacityCache[i] - w.moisture[i]));
           water -= amount;
           w.moisture[i] += toRoots;
           infiltrated += amount;
@@ -110,6 +136,8 @@ export class HydrologySolver {
     const dt = this.soilClock;
     this.soilClock = 0;
     if (dt <= 0) return;
+    // The soil has had time to change (erosion, litter, plant cover): re-read it.
+    this.refreshCache();
     const w = this.world;
     const p = w.params;
     const area = p.dx * p.dx;
@@ -120,7 +148,7 @@ export class HydrologySolver {
     for (let i = 0; i < w.cells; i++) {
       let m = w.moisture[i];
       if (m <= 0) continue;
-      const cap = w.moistureCapacityAt(i);
+      const cap = this.capacityCache[i];
       const fieldCap = p.fieldCapacity * cap;
       if (m > fieldCap) {
         const d = (m - fieldCap) * drain;

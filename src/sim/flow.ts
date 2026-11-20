@@ -150,7 +150,10 @@ export class FlowSolver {
     const surface = p.manningSoil + 0.5 * (w.plantRoughness[a] + w.plantRoughness[b]);
     if (rt === -Infinity) return surface;
     const over = Math.min(1, Math.max(0, (etaMax - rt) / hf));
-    return p.manningRockPores + (surface - p.manningRockPores) * over;
+    // Silt in the voids chokes pore flow (Kozeny–Carman: permeability falls like open porosity cubed).
+    const fill = Math.max(w.rockFillFraction(a), w.rockFillFraction(b));
+    const pores = p.manningRockPores / (1 - 0.95 * fill) ** 1.5;
+    return pores + (surface - pores) * over;
   }
 
   /** Inertial update of the interior face between cells a (west/north) and b (east/south). */

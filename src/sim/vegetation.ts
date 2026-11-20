@@ -95,6 +95,12 @@ export const PLANT_TYPES: readonly PlantType[] = [
   },
 ];
 
+/** Plants can root in a rock pile once sediment fills this much of its voids. */
+const ROOTABLE_FILL = 0.6;
+
+/** How often surface litter rots and topsoil humus decomposes (s). */
+const ORGANIC_INTERVAL = 4 * DAY;
+
 /** Occupancy at which a stand is fully rooted and reaches its full scour tolerance. */
 const ESTABLISHED = 0.25;
 
@@ -124,6 +130,11 @@ export class Vegetation {
    * topsoil over months, and floods sweep it up into their organic load.
    */
   readonly litter: Float32Array;
+  /** Per-step caches: topsoil organic fraction and root-zone water capacity (m). */
+  private readonly humus: Float32Array;
+  private readonly capacity: Float32Array;
+  /** Time since litter and humus were last updated (s). */
+  private organicClock = 0;
   /** Bed level at the last update, to detect burial and digging. */
   private readonly lastBed: Float32Array;
   private readonly seeds: Float32Array;
@@ -140,6 +151,8 @@ export class Vegetation {
     this.biomass = PLANT_TYPES.map(() => new Float32Array(n));
     this.vigor = new Float32Array(n);
     this.litter = new Float32Array(n);
+    this.humus = new Float32Array(n);
+    this.capacity = new Float32Array(n);
     this.lastBed = new Float32Array(n);
     this.seeds = new Float32Array(n);
     this.scratch = new Float32Array(n);
@@ -172,11 +185,28 @@ export class Vegetation {
   step(dt: number): void {
     const days = dt / DAY;
     this.disturb();
+    this.readSoil();
     for (let k = PLANT_TYPES.length - 1; k >= 0; k--) this.grow(k, days, dt);
-    this.rotLitter(days);
-    this.decompose(dt);
+    // Litter and humus change over months: update them every few days.
+    this.organicClock += dt;
+    if (this.organicClock >= ORGANIC_INTERVAL) {
+      this.rotLitter(this.organicClock / DAY);
+      this.decompose(this.organicClock);
+      this.organicClock = 0;
+    }
     this.updateCover();
     this.rememberBed();
+  }
+
+  /** Cache each cell's topsoil humus and root-zone capacity for this step (they change slowly). */
+  private readSoil(): void {
+    const w = this.world;
+    const p = w.params;
+    for (let i = 0; i < w.cells; i++) {
+      const humus = w.soil.topsoilFrac(i, ORGANIC);
+      this.humus[i] = humus;
+      this.capacity[i] = p.moistureCapacity * (1 + p.organicWaterHolding * humus);
+    }
   }
 
   /** Floods scour and drown plants, deposits bury them, digging uproots them. */
@@ -219,7 +249,7 @@ export class Vegetation {
     const transpire = w.pet * dt * t.transpiration;
 
     for (let i = 0; i < w.cells; i++) {
-      if (w.rock[i] > 0.05 || w.soil.count[i] === 0) {
+      if ((w.rock[i] > 0.05 && w.rockFillFraction(i) < ROOTABLE_FILL) || w.soil.count[i] === 0) {
         if (b[i] > 0) this.returnToSoil(i, b[i]);
         b[i] = 0;
         continue;
@@ -230,7 +260,7 @@ export class Vegetation {
       for (let j = k; j < PLANT_TYPES.length; j++) used += this.biomass[j][i] / PLANT_TYPES[j].maxBiomass;
       const space = Math.max(0, 1 - used);
 
-      const moist = w.moisture[i] / w.moistureCapacityAt(i);
+      const moist = w.moisture[i] / this.capacity[i];
       const soilWater = smoothstep(lo, hi, moist);
       // Groundwater counts fully once the table is a metre inside rooting depth. Phreatophytes
       // lean on it, so dry soil alone only half-sustains them.
@@ -242,7 +272,7 @@ export class Vegetation {
       const flooded = k !== TREE && w.surfaceDepth(i) > 0.3 ? 0.05 : 0;
       const canEstablish = moist >= t.establishMoisture ? 1 : 0;
       // Humus feeds growth.
-      const fertility = 1 + p.organicFertility * w.soil.topsoilFrac(i, ORGANIC);
+      const fertility = 1 + p.organicFertility * this.humus[i];
       const gain = (t.growth * water * occ * space + t.establishment * canEstablish * water * seeds[i] * space) * fertility;
       const loss = (t.dieback * (1 - water) + flooded) * occ;
       const grown = b[i] + gain * t.maxBiomass * days;
@@ -286,7 +316,7 @@ export class Vegetation {
     const w = this.world;
     const l = this.litter[i];
     if (l <= 0) return;
-    if (w.rock[i] > 0.05 || bedChange > 0.02) {
+    if ((w.rock[i] > 0.05 && w.rockFillFraction(i) < ROOTABLE_FILL) || bedChange > 0.02) {
       this.litter[i] = 0;
       this.returnToSoil(i, l, false);
       return;
@@ -306,7 +336,7 @@ export class Vegetation {
     for (let i = 0; i < w.cells; i++) {
       const l = this.litter[i];
       if (l <= 0) continue;
-      const wet = Math.min(1, w.moisture[i] / w.moistureCapacityAt(i));
+      const wet = Math.min(1, w.moisture[i] / this.capacity[i]);
       const rotted = l * Math.min(1, (p.litterRotDry + (p.litterRotWet - p.litterRotDry) * wet) * days);
       this.litter[i] = l - rotted;
       this.returnToSoil(i, rotted, false);
@@ -321,7 +351,7 @@ export class Vegetation {
     for (let i = 0; i < w.cells; i++) {
       const have = w.soil.topsoilAmount(i, ORGANIC);
       if (have <= 0) continue;
-      const wet = Math.min(1, w.moisture[i] / w.moistureCapacityAt(i));
+      const wet = Math.min(1, w.moisture[i] / this.capacity[i]);
       total += w.soil.removeFromTopsoil(i, ORGANIC, have * Math.min(1, p.organicDecay * dt * (0.2 + 0.8 * wet)));
     }
     this.organicBudget.decomposed += total * p.dx * p.dx;

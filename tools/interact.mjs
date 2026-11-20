@@ -17,7 +17,7 @@ const totals = () => page.evaluate(() => {
   const w = game.session.world;
   let soil = 0, rock = 0, cover = 0;
   for (let i = 0; i < w.cells; i++) { soil += w.soil.total[i]; rock += w.rock[i]; cover += w.cover[i]; }
-  return { soil, rock, cover, springs: w.sources.length, section: game.session.section.visible };
+  return { soil, rock, cover, springs: w.sources.filter((s) => !s.inlet).length, section: game.session.section.visible };
 });
 const drag = async (key, from, to) => {
   await page.keyboard.press(key);
@@ -61,7 +61,7 @@ after = await totals();
 check("plant", after.cover > before.cover + 5, `${before.cover.toFixed(0)} -> ${after.cover.toFixed(0)}`);
 await drag("6", [400, 400], [400, 400]);
 after = await totals();
-check("spring", after.springs === 2, `springs ${after.springs}`);
+check("spring", after.springs === 1, `player springs ${after.springs}`);
 await drag("7", [300, 300], [800, 500]);
 after = await totals();
 check("section", after.section, "");

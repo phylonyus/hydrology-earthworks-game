@@ -75,17 +75,20 @@ export class Markers {
     this.section.visible = false;
   }
 
-  /** Rebuild spring markers to match the world's sources. */
+  /** Rebuild spring markers to match the world's sources: each spring, and one for the inlet. */
   updateSprings(): void {
     const w = this.world;
-    while (this.springs.children.length < w.sources.length) {
+    const inlets = w.sources.filter((s) => s.inlet);
+    const mainInlet = inlets.reduce<(typeof inlets)[number] | null>((m, s) => (!m || (s.share ?? 1) > (m.share ?? 1) ? s : m), null);
+    const shown = w.sources.filter((s) => !s.inlet || s === mainInlet);
+    while (this.springs.children.length < shown.length) {
       const m = new THREE.Mesh(this.springGeo, this.springMat);
       m.rotation.x = Math.PI;
       m.castShadow = true;
       this.springs.add(m);
     }
     this.springs.children.forEach((m, k) => {
-      const s = w.sources[k];
+      const s = shown[k];
       m.visible = !!s;
       if (!s) return;
       m.position.set(sceneX(s.x, w.width, w.params.dx), groundNear(w, s.x, s.y) + 1.6, sceneZ(s.y, w.height, w.params.dx));

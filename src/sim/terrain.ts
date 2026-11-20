@@ -1,20 +1,35 @@
 import type { PerClass } from "./params";
 import { fbm, makeNoise2D, makeRng } from "./noise";
-import type { World } from "./world";
+import type { WaterSource, World } from "./world";
 
 /** Fractions of each sediment class (sand, silt, clay, organic). */
 type Texture = Readonly<PerClass>;
 
 /** Semi-arid grassland topsoil: a few percent humus. */
-const TOPSOIL: Texture = [0.39, 0.41, 0.17, 0.03];
+const TOPSOIL: Texture = [0.39, 0.41, 0.17, 0.03, 0];
 /** Geological strata, cycled upward from bedrock. Alternating textures make exposed banks readable. */
 const STRATA: readonly Texture[] = [
-  [0.75, 0.18, 0.07, 0], // sand lens
-  [0.25, 0.55, 0.2, 0], // silt
-  [0.2, 0.3, 0.5, 0], // clay-rich
-  [0.55, 0.3, 0.15, 0], // sandy loam
-  [0.15, 0.6, 0.25, 0], // silt loam
+  [0.75, 0.18, 0.07, 0, 0], // sand lens
+  [0.25, 0.55, 0.2, 0, 0], // silt
+  [0.2, 0.3, 0.5, 0, 0], // clay-rich
+  [0.55, 0.3, 0.15, 0, 0], // sandy loam
+  [0.15, 0.6, 0.25, 0, 0], // silt loam
 ];
+
+/**
+ * The upstream inlet as a line of sources across a channel centred on x = cx (row 1), sharing
+ * the base flow `rate` and any storm surge with a parabolic profile, deepest mid-channel. A
+ * single-cell inlet would jet straight down the grid and carve its own channel.
+ */
+function inletAcross(world: World, cx: number, halfWidth: number, rate: number): WaterSource[] {
+  const cells: Array<{ x: number; w: number }> = [];
+  for (let x = Math.ceil(cx - halfWidth); x <= Math.floor(cx + halfWidth); x++) {
+    if (x < 0 || x >= world.width) continue;
+    cells.push({ x, w: Math.max(0.05, 1 - ((x - cx) / halfWidth) ** 2) });
+  }
+  const total = cells.reduce((a, c) => a + c.w, 0);
+  return cells.map(({ x, w }) => ({ x, y: 1, rate: (rate * w) / total, inlet: true, share: w / total }));
+}
 
 export interface ValleyOptions {
   seed: number;
@@ -129,7 +144,7 @@ export function generateValley(world: World, opts: ValleyOptions = defaultValley
   }
 
   world.openEdges = { north: false, south: true, west: false, east: false };
-  world.sources = [{ x: Math.round(axis(1)), y: 1, rate: opts.inflow, inlet: true }];
+  world.sources = inletAcross(world, axis(1), gullyHalfWidth, opts.inflow);
 }
 
 export interface DesertOptions {
@@ -160,15 +175,15 @@ export const defaultDesert: DesertOptions = {
   alluviumDepth: 10,
 };
 
-const WASH_SAND: Texture = [0.88, 0.08, 0.04, 0];
+const WASH_SAND: Texture = [0.88, 0.08, 0.04, 0, 0];
 /** Desert crust: almost no humus to start with. */
-const DESERT_LOAM: Texture = [0.5, 0.355, 0.14, 0.005];
+const DESERT_LOAM: Texture = [0.5, 0.355, 0.14, 0.005, 0];
 /** Alluvial fill: sandy channel deposits alternating with silty overbank layers. */
 const ALLUVIUM: readonly Texture[] = [
-  [0.8, 0.14, 0.06, 0],
-  [0.35, 0.475, 0.17, 0.005],
-  [0.7, 0.2, 0.1, 0],
-  [0.25, 0.495, 0.25, 0.005],
+  [0.8, 0.14, 0.06, 0, 0],
+  [0.35, 0.475, 0.17, 0.005, 0],
+  [0.7, 0.2, 0.1, 0, 0],
+  [0.25, 0.495, 0.25, 0.005, 0],
 ];
 
 /** The wash's centreline x (cells) at row y, and its bed elevation. */
@@ -238,6 +253,6 @@ export function generateDesertWash(world: World, opts: DesertOptions = defaultDe
   }
 
   world.openEdges = { north: false, south: true, west: false, east: false };
-  world.sources = [{ x: Math.round(axis(1)), y: 1, rate: 0, inlet: true }];
+  world.sources = inletAcross(world, axis(1), 0.8 * halfWidth(1), 0);
   return { axis, plain };
 }

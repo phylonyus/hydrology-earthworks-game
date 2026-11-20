@@ -1,15 +1,17 @@
 /**
  * Number of sediment classes: 0 = sand, 1 = silt, 2 = clay, 3 = organic matter (plant litter,
- * humus, washed-out vegetation). Soil layers, suspended load and deposits all track each class.
+ * humus, washed-out vegetation), 4 = cobbles (the stones of a rock pile once sediment has filled
+ * it and soil buried it). Soil layers, suspended load and deposits all track each class.
  */
-export const GRAIN_CLASSES = 4;
+export const GRAIN_CLASSES = 5;
 export const SAND = 0;
 export const SILT = 1;
 export const CLAY = 2;
 export const ORGANIC = 3;
+export const COBBLE = 4;
 
-/** One value per sediment class (sand, silt, clay, organic). */
-export type PerClass = [number, number, number, number];
+/** One value per sediment class (sand, silt, clay, organic, cobble). */
+export type PerClass = [number, number, number, number, number];
 
 /**
  * Physical and tuning constants. Units are SI (m, s, Pa) unless noted.
@@ -58,6 +60,8 @@ export interface SimParams {
   soilReposeWet: number;
   /** Max stable slope of loose rock. */
   rockRepose: number;
+  /** Settling speed-up for sediment carried into a rock pile: the voids strain it out. */
+  rockStraining: number;
   /** Fraction of excess moved per slump pass (0..0.5). */
   slumpRate: number;
   /** Sim seconds between slump passes. */
@@ -140,8 +144,8 @@ export function defaultParams(): SimParams {
     rockPorosity: 0.35,
     dryDepth: 0.002,
 
-    settling: [0.03, 0.004, 0.0004, 0.001],
-    criticalShear: [0.4, 0.3, 1.2, 0.2],
+    settling: [0.03, 0.004, 0.0004, 0.001, 0.5],
+    criticalShear: [0.4, 0.3, 1.2, 0.2, 25],
     depositionShear: 2,
     erodibility: 4e-6,
     plungeErodibility: 8e-6,
@@ -151,10 +155,11 @@ export function defaultParams(): SimParams {
     soilReposeDry: 1.5,
     soilReposeWet: 0.85,
     rockRepose: 1.1,
+    rockStraining: 4,
     slumpRate: 0.3,
     slumpInterval: 0.5,
 
-    surgeSediment: [0.015, 0.018, 0.007, 0.002],
+    surgeSediment: [0.015, 0.018, 0.007, 0.002, 0],
     organicWaterHolding: 8,
     organicFertility: 8,
     humusDensity: 600,
@@ -162,7 +167,7 @@ export function defaultParams(): SimParams {
     litterScourShear: 2,
     litterRotDry: 0.002, // cured desert grass stands for a year or two
     litterRotWet: 0.02,
-    infiltration: [4e-5, 1e-5, 2e-6, 6e-5],
+    infiltration: [4e-5, 1e-5, 2e-6, 6e-5, 1e-4],
     moistureCapacity: 0.05,
     fieldCapacity: 0.6,
     drainageRate: 2e-5,

@@ -16,6 +16,8 @@ export interface WaterSource {
   rate: number;
   /** The map's upstream inlet: storm surges enter here on top of the base rate. */
   inlet?: boolean;
+  /** Fraction of the storm surge this inlet cell takes (inlets spread across a channel). */
+  share?: number;
 }
 
 /**
@@ -32,6 +34,11 @@ export class World {
   readonly soil: SoilLayers;
   /** Loose rock (armor) thickness on top of soil (m). */
   readonly rock: Float32Array;
+  /**
+   * Sediment that has settled into the rock's voids, per class (m of solid thickness), index
+   * i * GRAIN_CLASSES + k. At most rock × porosity; when the voids are full the pile is buried.
+   */
+  readonly rockFill: Float32Array;
 
   /** Water volume per unit area (m). Inside rock this is pore water, not free depth. */
   readonly water: Float32Array;
@@ -83,6 +90,7 @@ export class World {
     this.bedrock = new Float32Array(n);
     this.soil = new SoilLayers(n, params.maxLayers);
     this.rock = new Float32Array(n);
+    this.rockFill = new Float32Array(n * GRAIN_CLASSES);
     this.water = new Float32Array(n);
     this.qx = new Float32Array((width + 1) * height);
     this.qy = new Float32Array(width * (height + 1));
@@ -154,11 +162,25 @@ export class World {
     return s;
   }
 
-  /** Total solid volume: soil + suspended sediment (rock excluded). */
+  /** Sediment held in cell i's rock voids (m of solid thickness). */
+  rockFillTotal(i: number): number {
+    let s = 0;
+    for (let k = 0; k < GRAIN_CLASSES; k++) s += this.rockFill[i * GRAIN_CLASSES + k];
+    return s;
+  }
+
+  /** How full cell i's rock voids are with sediment (0..1; 0 without rock). */
+  rockFillFraction(i: number): number {
+    const cap = this.rock[i] * this.params.rockPorosity;
+    return cap > 0 ? Math.min(1, this.rockFillTotal(i) / cap) : 0;
+  }
+
+  /** Total solid volume: soil, suspended sediment and sediment in rock voids (rock itself excluded). */
   totalSediment(): number {
     let s = 0;
     for (let i = 0; i < this.cells; i++) s += this.soil.total[i];
     for (let j = 0; j < this.sediment.length; j++) s += this.sediment[j];
+    for (let j = 0; j < this.rockFill.length; j++) s += this.rockFill[j];
     return s * this.params.dx * this.params.dx;
   }
 }

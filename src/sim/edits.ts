@@ -3,7 +3,7 @@ import { GRASS, PLANT_TYPES, SHRUB, type Vegetation } from "./vegetation";
 import type { World } from "./world";
 
 /** Texture of soil the player places with the fill tool (compacted loam). */
-const FILL_TEXTURE: Readonly<PerClass> = [0.35, 0.4, 0.245, 0.005];
+const FILL_TEXTURE: Readonly<PerClass> = [0.35, 0.4, 0.245, 0.005, 0];
 
 /**
  * Visit cells within `radius` (cells) of the fractional cell position (cx, cy) with a smooth
@@ -175,7 +175,8 @@ export function plant(world: World, vegetation: Vegetation, cx: number, cy: numb
 
 /** Add a spring at the cell, or remove the nearest spring within `radius` if one is there. */
 export function toggleSource(world: World, x: number, y: number, radius: number, rate: number): void {
-  const near = world.sources.findIndex((s) => Math.hypot(s.x - x, s.y - y) <= radius);
+  // The map's inlet isn't a spring the player placed; leave it alone.
+  const near = world.sources.findIndex((s) => !s.inlet && Math.hypot(s.x - x, s.y - y) <= radius);
   if (near >= 0) world.sources.splice(near, 1);
   else world.sources.push({ x, y, rate });
 }

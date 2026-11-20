@@ -115,6 +115,7 @@ export class TerrainView {
   private readonly tmp: RGB = [0, 0, 0];
   private readonly tmp2: RGB = [0, 0, 0];
   private readonly contourUniform = { value: 0 };
+  private readonly fillFrac = new Float64Array(GRAIN_CLASSES);
 
   constructor(
     private readonly world: World,
@@ -184,10 +185,19 @@ export class TerrainView {
       if (tree > 0.01) mix(base, LITTER[0], LITTER[1], LITTER[2], Math.min(0.85, tree * 1.5));
       const cov = w.cover[i];
 
-      // Rock armour reads as grey gravel under the instanced boulders.
+      // Rock armour reads as grey gravel under the instanced boulders, turning to the colour
+      // of the silt that fills it as the voids choke up.
       const r = w.rock[i];
       if (r > 0) {
-        const t = Math.min(1, r / (ARMOR_THICKNESS * 4));
+        const fill = w.rockFillFraction(i);
+        if (fill > 0.02) {
+          const f = this.fillFrac;
+          const total = w.rockFillTotal(i);
+          for (let k = 0; k < G; k++) f[k] = w.rockFill[i * G + k] / total;
+          soilColor(f, 0, over);
+          mix(base, over[0], over[1], over[2], fill);
+        }
+        const t = Math.min(1, r / (ARMOR_THICKNESS * 4)) * (1 - 0.85 * fill);
         base[0] += (ROCK_COLOR[0] - base[0]) * t;
         base[1] += (ROCK_COLOR[1] - base[1]) * t;
         base[2] += (ROCK_COLOR[2] - base[2]) * t;

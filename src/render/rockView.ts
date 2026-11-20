@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { hash2 } from "../sim/noise";
+import { COBBLE } from "../sim/params";
 import type { World } from "../sim/world";
 import { sceneX, sceneZ } from "./heightfieldGeometry";
 
@@ -52,7 +53,12 @@ export class RockView {
     let n = 0;
     for (let i = 0; i < w.cells && n < MAX_ROCKS; i++) {
       const r = w.rock[i];
-      if (r < MIN_VISIBLE) continue;
+      if (r < MIN_VISIBLE) {
+        n = this.exposedCobbles(i, n);
+        continue;
+      }
+      // Stones settle into the silt that fills the pile, until they are buried.
+      const sink = w.rockFillFraction(i) * 0.45;
       const x = i % W;
       const y = (i - x) / W;
       // Thin rock is one boulder sized by thickness; thicker piles show a heap of stones.
@@ -66,7 +72,7 @@ export class RockView {
         const spread = stones === 1 ? 0.4 : 0.8;
         d.position.set(
           sceneX(x + (hash(i, 2 + salt) - 0.5) * spread, W, dx),
-          this.surfaceAt(i) - size * 0.22 - (k > 0 ? 0.1 + 0.2 * hash(i, 3 + salt) : 0),
+          this.surfaceAt(i) - size * (0.22 + sink) - (k > 0 ? 0.1 + 0.2 * hash(i, 3 + salt) : 0),
           sceneZ(y + (hash(i, 4 + salt) - 0.5) * spread, H, dx),
         );
         d.rotation.set(hash(i, 5 + salt) * 0.6, hash(i, 6 + salt) * Math.PI * 2, hash(i, 7 + salt) * 0.6);
@@ -82,5 +88,27 @@ export class RockView {
     this.mesh.count = n;
     this.mesh.instanceMatrix.needsUpdate = true;
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+  }
+
+  /** Stones of a buried rock pile showing where erosion has laid its cobble layer bare again. */
+  private exposedCobbles(i: number, n: number): number {
+    const w = this.world;
+    const cobble = w.soil.topFrac(i, COBBLE);
+    if (cobble < 0.25 || n >= MAX_ROCKS) return n;
+    const { width: W, height: H } = w;
+    const dx = w.params.dx;
+    const x = i % W;
+    const y = (i - x) / W;
+    const d = this.dummy;
+    const size = dx * (0.3 + 0.2 * hash(i, 11)) * Math.min(1, cobble * 1.4);
+    d.position.set(sceneX(x + (hash(i, 12) - 0.5) * 0.6, W, dx), this.surfaceAt(i) - size * 0.45, sceneZ(y + (hash(i, 13) - 0.5) * 0.6, H, dx));
+    d.rotation.set(hash(i, 14) * 0.6, hash(i, 15) * Math.PI * 2, hash(i, 16) * 0.6);
+    d.scale.setScalar(size);
+    d.updateMatrix();
+    this.mesh.setMatrixAt(n, d.matrix);
+    const shade = 0.4 + 0.15 * hash(i, 17);
+    this.color.setRGB(shade * 1.02, shade, shade * 0.95);
+    this.mesh.setColorAt(n, this.color);
+    return n + 1;
   }
 }

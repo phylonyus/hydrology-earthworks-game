@@ -5,6 +5,9 @@ import type { Weather } from "./weather";
 const DAY = 86400;
 /** Surface speed (m/s) below which flood water counts as settled into ponds. */
 const SETTLED_SPEED = 0.05;
+/** Water counts as settled with this few cells still moving: a count, or a share of wet cells. */
+const SETTLED_STRAGGLERS = 10;
+const SETTLED_FRACTION = 0.005;
 /** Give up waiting for water to settle this long after a storm ends (s). */
 const SETTLE_TIMEOUT = 900;
 
@@ -33,6 +36,8 @@ export class Timeline {
   skipping = false;
   private next: { day: number; event: StormEvent };
   private sinceStorm = 0;
+  /** Dry-spell time owed but not yet simulated: dry mode steps in whole days (s). */
+  private dryOwed = 0;
 
   constructor(
     private readonly sim: Simulation,
@@ -78,16 +83,25 @@ export class Timeline {
     return out;
   }
 
+  /**
+   * Dry spells advance a whole day per step: a step costs the same however short it is, so
+   * per-frame slivers of a day would cap the calendar at one step per frame. Time requested
+   * in smaller amounts is banked until it adds up to a day (or reaches the next storm).
+   */
   private advanceDry(seconds: number, start: number, budgetMs: number, out: Advance): void {
-    while (out.seconds < seconds && performance.now() - start < budgetMs) {
+    this.dryOwed = Math.min(this.dryOwed + seconds, Math.max(seconds, DAY));
+    while (performance.now() - start < budgetMs) {
       const toStorm = (this.next.day - this.day) * DAY;
       if (toStorm <= 0) {
+        this.dryOwed = 0;
         this.startStorm(this.next.event);
         this.next = this.climate.nextEventAfter(this.day);
         out.floodStarted = true;
         return;
       }
-      const dt = Math.min(DAY, seconds - out.seconds, toStorm);
+      const dt = Math.min(DAY, toStorm);
+      if (this.dryOwed < dt) return;
+      this.dryOwed -= dt;
       this.weather.update(dt);
       this.sim.dryStep(dt);
       this.passTime(dt, out);
@@ -135,9 +149,14 @@ export class Timeline {
     const w = this.sim.world;
     if (this.weather.storming || w.rainRate > 0 || this.wantsFlow()) return false;
     if (this.sinceStorm > SETTLE_TIMEOUT) return true;
+    // A trickle through a leaky dam or off a bank shouldn't hold the whole map in flood mode.
+    let wet = 0;
+    let moving = 0;
     for (let i = 0; i < w.cells; i++) {
-      if (Math.abs(w.vx[i]) + Math.abs(w.vy[i]) > SETTLED_SPEED) return false;
+      if (w.water[i] <= w.params.dryDepth) continue;
+      wet++;
+      if (Math.abs(w.vx[i]) + Math.abs(w.vy[i]) > SETTLED_SPEED) moving++;
     }
-    return true;
+    return moving <= Math.max(SETTLED_STRAGGLERS, wet * SETTLED_FRACTION);
   }
 }

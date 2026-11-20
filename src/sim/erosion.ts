@@ -1,11 +1,30 @@
 import type { ActiveRegion } from "./active";
 import { AXIS_WIDTH, DIAG_WIDTH } from "./flow";
-import { GRAIN_CLASSES } from "./params";
+import { COBBLE, GRAIN_CLASSES } from "./params";
 import type { World } from "./world";
 
 const G = GRAIN_CLASSES;
 /** Rock thicker than this fully armors the soil below it. */
 export const ARMOR_THICKNESS = 0.02;
+
+/**
+ * Turn cell i's rock and the sediment filling its voids into a soil layer of the same
+ * thickness: cobbles in a matrix of whatever settled between them.
+ */
+export function buryRock(w: World, i: number, epoch: number): void {
+  const r = w.rock[i];
+  if (r <= 0) return;
+  const o = i * G;
+  const layer = new Float64Array(G);
+  for (let k = 0; k < G; k++) layer[k] = w.rockFill[o + k];
+  layer[COBBLE] += r * (1 - w.params.rockPorosity);
+  let solid = 0;
+  for (let k = 0; k < G; k++) solid += layer[k];
+  // Any voids still open close up as the pile settles under its cover.
+  w.soil.pushLayer(i, solid, layer, epoch);
+  w.rock[i] = 0;
+  for (let k = 0; k < G; k++) w.rockFill[o + k] = 0;
+}
 
 /**
  * Bed erosion and size-selective deposition.
@@ -53,7 +72,9 @@ export class ErosionSolver {
           let load = 0;
           for (let k = 0; k < G; k++) load += sed[o + k];
           if (load > 0) {
-            soil.deposit(i, sed.subarray(o, o + G), epoch);
+            for (let k = 0; k < G; k++) settled[k] = sed[o + k];
+            if (armored) this.fillRock(i, settled, load, epoch);
+            else soil.deposit(i, settled, epoch);
             w.bedChange[i] += load;
             for (let k = 0; k < G; k++) sed[o + k] = 0;
           }
@@ -77,7 +98,9 @@ export class ErosionSolver {
         if (!armored && soil.count[i] > 0) {
           let tauC = w.cover[i] * p.vegCohesion;
           for (let k = 0; k < G; k++) tauC += soil.topFrac(i, k) * tc[k];
-          let e = (p.erodibility * Math.max(0, tau - tauC) + p.plungeErodibility * plunge) * dt;
+          // Cobbles (a buried rock pile laid bare again) shrug off plunge scour too.
+          const plungeResist = 1 - 0.9 * soil.topFrac(i, COBBLE);
+          let e = (p.erodibility * Math.max(0, tau - tauC) + p.plungeErodibility * plunge * plungeResist) * dt;
           if (e > maxChange) e = maxChange;
           if (e > 0) {
             removed.fill(0);
@@ -88,12 +111,13 @@ export class ErosionSolver {
 
         // --- Deposition ---
         // Turbulence keeps grains suspended: deposition falls off with shear, and stops in active plunge pools.
-        if (armored || plunge > 0) {
+        if (plunge > 0) {
           w.bedChange[i] -= eroded;
           continue;
         }
-        // Plant stems calm the water near the bed and catch particles.
-        const trap = 1 + p.vegSedimentTrap * w.plantRoughness[i];
+        // Plant stems calm the water near the bed and catch particles; rock voids strain them out.
+        let trap = 1 + p.vegSedimentTrap * w.plantRoughness[i];
+        if (armored) trap *= 1 + p.rockStraining;
         const rate = ((dt / water) * trap) / (1 + tau / p.depositionShear);
         let dep = 0;
         for (let k = 0; k < G; k++) {
@@ -102,12 +126,29 @@ export class ErosionSolver {
           dep += d;
         }
         if (dep > 0) {
-          soil.deposit(i, settled, epoch);
           for (let k = 0; k < G; k++) sed[o + k] -= settled[k];
+          if (armored) this.fillRock(i, settled, dep, epoch);
+          else soil.deposit(i, settled, epoch);
         }
         w.bedChange[i] += dep - eroded;
       }
     }
+  }
+
+  /**
+   * Sediment settling on a rock pile fills its voids (the ground doesn't rise). Once they are
+   * full the pile is buried: rock and fill become a cobbly soil layer of the same height, and
+   * the rest settles on top as ordinary soil.
+   */
+  private fillRock(i: number, amounts: Float64Array, total: number, epoch: number): void {
+    const w = this.world;
+    const o = i * G;
+    const room = w.rock[i] * w.params.rockPorosity - w.rockFillTotal(i);
+    const into = Math.min(1, Math.max(0, room) / total);
+    for (let k = 0; k < G; k++) w.rockFill[o + k] += amounts[k] * into;
+    if (into >= 1) return;
+    buryRock(w, i, epoch);
+    w.soil.deposit(i, amounts, epoch, 1 - into);
   }
 
   /**

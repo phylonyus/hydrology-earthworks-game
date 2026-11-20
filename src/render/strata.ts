@@ -3,6 +3,12 @@ import type { World } from "../sim/world";
 import { BEDROCK_COLOR, cssColor, type RGB, ROCK_COLOR, soilColor } from "./palette";
 
 const tmp: RGB = [0, 0, 0];
+/** A rock pile packed with silt. */
+const FILLED_ROCK_COLOR: RGB = [0.55, 0.47, 0.37];
+
+function mixRgb(a: RGB, b: RGB, t: number): RGB {
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+}
 const BEDROCK_CSS = cssColor(BEDROCK_COLOR);
 const ROCK_CSS = cssColor(ROCK_COLOR);
 
@@ -45,7 +51,9 @@ export function drawColumn(
   }
   if (world.rock[i] > 0.01) {
     const top = z + world.rock[i];
-    ctx.fillStyle = ROCK_CSS;
+    // Silt in the voids shows as a browner, dirt-choked pile.
+    const fill = world.rockFillFraction(i);
+    ctx.fillStyle = fill < 0.05 ? ROCK_CSS : cssColor(mixRgb(ROCK_COLOR, FILLED_ROCK_COLOR, fill));
     ctx.fillRect(px, toPy(top), pw, Math.max(1, toPy(z) - toPy(top)));
     z = top;
   }

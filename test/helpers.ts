@@ -10,10 +10,10 @@ export function makeWorld(
   h: number,
   elevation: (x: number, y: number) => number,
   overrides: Partial<SimParams> = {},
-  texture: Readonly<PerClass> = [0.34, 0.33, 0.33, 0],
+  texture: Readonly<PerClass> = [0.34, 0.33, 0.33, 0, 0],
   soilDepth = 2,
 ): World {
-  const params: SimParams = { ...defaultParams(), infiltration: [0, 0, 0, 0], ...overrides };
+  const params: SimParams = { ...defaultParams(), infiltration: [0, 0, 0, 0, 0], ...overrides };
   const world = new World(w, h, params);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {

@@ -4,7 +4,7 @@ import { makeWorld, relErr } from "./helpers";
 
 describe("Groundwater", () => {
   const setup = (depth = 3) => {
-    const w = makeWorld(32, 32, () => 10, {}, [0.8, 0.15, 0.05, 0], 8);
+    const w = makeWorld(32, 32, () => 10, {}, [0.8, 0.15, 0.05, 0, 0], 8);
     const gw = new Groundwater(w);
     gw.throughflow = false;
     gw.initialise((_bx, _by, low) => low - depth);
