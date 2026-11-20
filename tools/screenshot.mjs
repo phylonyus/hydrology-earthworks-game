@@ -11,7 +11,7 @@ const page = await browser.newPage({ viewport: { width: 1400, height: 860 } });
 page.on("console", (m) => { if (m.type() === "error" || m.type() === "warning") console.log(`[${m.type()}] ${m.text()}`); });
 page.on("pageerror", (e) => console.log(`[pageerror] ${e.message}`));
 await page.goto(url);
-await page.waitForTimeout(1000);
+await page.waitForFunction(() => "game" in window, null, { timeout: 30000 });
 if (scriptPath) {
   // Scripts run as an async function body, so they may use await and return a value.
   const result = await page.evaluate(`(async () => { ${readFileSync(scriptPath, "utf8")} })()`);

@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { Markers } from "./render/markers";
+import { PlantView } from "./render/plantView";
 import { RainView } from "./render/rainView";
 import { RockView } from "./render/rockView";
 import { Stage } from "./render/stage";
@@ -18,10 +19,11 @@ import { type Tool, ToolController, type ToolTarget } from "./ui/tools";
 
 const MAP_SIZE = 256;
 /** Real milliseconds per frame the simulation may use before rendering. */
-const SIM_BUDGET_MS = 14;
+const SIM_BUDGET_MS = 11;
 const WALL_REFRESH_S = 1;
 const SECTION_REFRESH_S = 0.25;
 const ROCK_REFRESH_S = 0.5;
+const PLANT_REFRESH_S = 1.5;
 /** Simulated seconds fast-forwarded (without erosion) so a new valley opens with the creek flowing. */
 const WARMUP_S = 600;
 
@@ -34,6 +36,7 @@ class Session implements ToolTarget {
   readonly terrain: TerrainView;
   readonly water: WaterView;
   readonly rocks: RockView;
+  readonly plants: PlantView;
   readonly walls: WallView;
   readonly markers: Markers;
   readonly section: CrossSectionPanel;
@@ -55,11 +58,19 @@ class Session implements ToolTarget {
     this.terrain = new TerrainView(this.world);
     this.water = new WaterView(this.world, sunDir);
     this.rocks = new RockView(this.world);
+    this.plants = new PlantView(this.world);
     this.walls = new WallView(this.world);
     this.markers = new Markers(this.world);
     this.section = new CrossSectionPanel(this.world, onSectionClosed);
     this.history = new EditHistory(this.world);
-    this.group.add(this.terrain.mesh, this.water.mesh, this.rocks.mesh, this.walls.group, this.markers.group);
+    this.group.add(
+      this.terrain.mesh,
+      this.water.mesh,
+      this.rocks.mesh,
+      this.plants.mesh,
+      this.walls.group,
+      this.markers.group,
+    );
     this.markers.updateSprings();
   }
 
@@ -114,6 +125,7 @@ export class Game implements GameActions {
   private wallClock = 0;
   private sectionClock = 0;
   private rockClock = 0;
+  private plantClock = Infinity;
   private achievedSpeed = 0;
   private outflowRate = 0;
   private lastOutflow = 0;
@@ -298,6 +310,11 @@ export class Game implements GameActions {
       this.rockClock = 0;
       s.rockDirty = false;
       s.rocks.update();
+    }
+    this.plantClock += dt;
+    if (this.plantClock > PLANT_REFRESH_S) {
+      this.plantClock = 0;
+      s.plants.update();
     }
     this.wallClock += dt;
     if (s.wallDirty && this.wallClock > WALL_REFRESH_S) {
