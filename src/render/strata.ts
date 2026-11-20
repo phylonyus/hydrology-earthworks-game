@@ -1,3 +1,4 @@
+import { GRAIN_CLASSES } from "../sim/params";
 import type { World } from "../sim/world";
 import { BEDROCK_COLOR, cssColor, type RGB, ROCK_COLOR, soilColor } from "./palette";
 
@@ -8,7 +9,7 @@ const ROCK_CSS = cssColor(ROCK_COLOR);
 /** Fill style for a soil layer slot, with recent deposits slightly lighter so bands stand out. */
 function layerStyle(world: World, slot: number): string {
   const f = world.soil.frac;
-  soilColor(f[slot * 3], f[slot * 3 + 1], f[slot * 3 + 2], tmp);
+  soilColor(f, slot * GRAIN_CLASSES, tmp);
   const lift = world.soil.epoch[slot] > 0 ? 1.08 : 1;
   // Alternate epochs get a faint brightness shift so successive deposits read as bands.
   const band = world.soil.epoch[slot] % 2 === 0 ? 1 : 0.94;

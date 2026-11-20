@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { ARMOR_THICKNESS } from "../sim/erosion";
+import { GRAIN_CLASSES } from "../sim/params";
 import type { World } from "../sim/world";
 import { bsplineGlsl, displaceByHeightfield, HeightTexture, makeGridGeometry } from "./heightfieldGeometry";
 import type { Simulation } from "../sim/simulation";
@@ -117,7 +118,7 @@ export class TerrainView {
     const moistCap = w.params.moistureCapacity;
     const dry = w.params.dryDepth;
     const soil = w.soil;
-    const G = 3;
+    const G = GRAIN_CLASSES;
     const veg = this.sim.vegetation;
     const grassMax = PLANT_TYPES[GRASS].maxBiomass;
     const shrubMax = PLANT_TYPES[SHRUB].maxBiomass;
@@ -125,7 +126,7 @@ export class TerrainView {
 
     for (let i = 0; i < w.cells; i++) {
       const s = soil.topSlot(i);
-      if (s >= 0) soilColor(soil.frac[s * G], soil.frac[s * G + 1], soil.frac[s * G + 2], base);
+      if (s >= 0) soilColor(soil.frac, s * G, base);
       else base[0] = base[1] = base[2] = 0.38;
 
       // Grass layer (green while growing, straw when dormant), then shade under shrubs and trees.
@@ -212,8 +213,7 @@ export class TerrainView {
       case "sediment": {
         const water = w.water[i];
         if (water < w.params.dryDepth) return 0;
-        const s = w.sediment[i * 3] + w.sediment[i * 3 + 1] + w.sediment[i * 3 + 2];
-        sequentialColor(Math.min(1, Math.sqrt(s / water / 0.05)), out);
+        sequentialColor(Math.min(1, Math.sqrt(w.suspendedLoad(i) / water / 0.05)), out);
         return 1;
       }
       default:

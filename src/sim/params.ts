@@ -1,8 +1,15 @@
-/** Number of sediment grain classes: 0 = sand, 1 = silt, 2 = clay. */
-export const GRAIN_CLASSES = 3;
+/**
+ * Number of sediment classes: 0 = sand, 1 = silt, 2 = clay, 3 = organic matter (plant litter,
+ * humus, washed-out vegetation). Soil layers, suspended load and deposits all track each class.
+ */
+export const GRAIN_CLASSES = 4;
 export const SAND = 0;
 export const SILT = 1;
 export const CLAY = 2;
+export const ORGANIC = 3;
+
+/** One value per sediment class (sand, silt, clay, organic). */
+export type PerClass = [number, number, number, number];
 
 /**
  * Physical and tuning constants. Units are SI (m, s, Pa) unless noted.
@@ -30,9 +37,9 @@ export interface SimParams {
 
   // --- Sediment ---
   /** Settling velocity per grain class (m/s). */
-  settling: [number, number, number];
+  settling: PerClass;
   /** Critical shear stress per grain class (Pa); bulk soil uses the fraction-weighted mean. */
-  criticalShear: [number, number, number];
+  criticalShear: PerClass;
   /** Shear (Pa) at which deposition rate is halved by turbulence. */
   depositionShear: number;
   /** Bed erosion rate per unit excess shear (m / (s·Pa)). */
@@ -60,11 +67,11 @@ export interface SimParams {
    * Sediment carried in by storm surges at the inlet, per grain class, as a volume fraction of
    * the inflow. Flash floods off a desert catchment run thick with sand and silt.
    */
-  surgeSediment: [number, number, number];
+  surgeSediment: PerClass;
 
   // --- Hydrology ---
   /** Saturated infiltration rate per grain class (m/s), mixed by top-layer fractions. */
-  infiltration: [number, number, number];
+  infiltration: PerClass;
   /** Plant-available water the root zone holds when full (m of water). */
   moistureCapacity: number;
   /** Fraction of capacity above which root-zone water drains downward. */
@@ -118,8 +125,8 @@ export function defaultParams(): SimParams {
     rockPorosity: 0.35,
     dryDepth: 0.002,
 
-    settling: [0.03, 0.004, 0.0004],
-    criticalShear: [0.4, 0.3, 1.2],
+    settling: [0.03, 0.004, 0.0004, 0.001],
+    criticalShear: [0.4, 0.3, 1.2, 0.2],
     depositionShear: 2,
     erodibility: 4e-6,
     plungeErodibility: 8e-6,
@@ -132,8 +139,8 @@ export function defaultParams(): SimParams {
     slumpRate: 0.3,
     slumpInterval: 0.5,
 
-    surgeSediment: [0.015, 0.018, 0.007],
-    infiltration: [4e-5, 1e-5, 2e-6],
+    surgeSediment: [0.015, 0.018, 0.007, 0.002],
+    infiltration: [4e-5, 1e-5, 2e-6, 6e-5],
     moistureCapacity: 0.05,
     fieldCapacity: 0.6,
     drainageRate: 2e-5,

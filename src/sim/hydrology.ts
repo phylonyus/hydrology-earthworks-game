@@ -36,10 +36,9 @@ export class HydrologySolver {
   /** Saturated infiltration rate at cell i (m/s): soil texture, boosted by roots and burrows. */
   infiltrationRate(i: number): number {
     const w = this.world;
-    const [k0, k1, k2] = w.params.infiltration;
-    const f0 = w.soil.topFrac(i, 0);
-    const f1 = w.soil.topFrac(i, 1);
-    return (f0 * k0 + f1 * k1 + (1 - f0 - f1) * k2) * (1 + w.params.vegInfiltration * w.cover[i]);
+    let rate = 0;
+    for (let k = 0; k < GRAIN_CLASSES; k++) rate += w.soil.topFrac(i, k) * w.params.infiltration[k];
+    return rate * (1 + w.params.vegInfiltration * w.cover[i]);
   }
 
   /**

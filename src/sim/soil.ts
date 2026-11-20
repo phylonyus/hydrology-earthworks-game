@@ -26,6 +26,7 @@ export class SoilLayers {
   readonly count: Uint8Array;
   /** Cached total soil thickness per cell. */
   readonly total: Float32Array;
+  private readonly unit = new Float64Array(G);
 
   constructor(cells: number, maxLayers: number) {
     this.cells = cells;
@@ -51,11 +52,13 @@ export class SoilLayers {
   }
 
   /**
-   * Add material. Amounts are thicknesses per grain class (m).
-   * Merges into the top layer when it belongs to the same epoch, otherwise starts a new layer.
+   * Add material: `amounts[k] * scale` of each class (m of thickness). Merges into the top layer
+   * when it belongs to the same epoch, otherwise starts a new layer.
    */
-  deposit(i: number, a0: number, a1: number, a2: number, epoch: number): void {
-    const amount = a0 + a1 + a2;
+  deposit(i: number, amounts: ArrayLike<number>, epoch: number, scale = 1): void {
+    let amount = 0;
+    for (let k = 0; k < G; k++) amount += amounts[k];
+    amount *= scale;
     if (amount <= 0) return;
     const L = this.maxLayers;
     let c = this.count[i];
@@ -68,33 +71,69 @@ export class SoilLayers {
       }
       s = i * L + c;
       this.thick[s] = 0;
-      this.frac[s * G] = 0;
-      this.frac[s * G + 1] = 0;
-      this.frac[s * G + 2] = 0;
+      for (let k = 0; k < G; k++) this.frac[s * G + k] = 0;
       this.epoch[s] = epoch;
       this.count[i] = c + 1;
     }
+    this.addToSlot(i, s, amounts, scale, amount);
+  }
 
+  /**
+   * Mix `amount` (m) of class k into the top layer whatever its epoch, as roots and burrowing
+   * stir litter into topsoil. Starts a layer on bare bedrock.
+   */
+  mixIntoTop(i: number, k: number, amount: number, epoch: number): void {
+    if (amount <= 0) return;
+    const one = this.unit;
+    one.fill(0);
+    one[k] = 1;
+    const s = this.topSlot(i);
+    if (s < 0) this.deposit(i, one, epoch, amount);
+    else this.addToSlot(i, s, one, amount, amount);
+  }
+
+  /** Remove up to `amount` (m) of class k from the top layer only (e.g. decomposing litter). Returns what was removed. */
+  removeFromTop(i: number, k: number, amount: number): number {
+    const s = this.topSlot(i);
+    if (s < 0 || amount <= 0) return 0;
+    const t = this.thick[s];
+    const have = t * this.frac[s * G + k];
+    const take = Math.min(have, amount);
+    if (take <= 0) return 0;
+    const nt = t - take;
+    if (nt <= MIN_LAYER) {
+      this.thick[s] = 0;
+      this.count[i]--;
+      this.total[i] = Math.max(0, this.total[i] - t);
+      return take;
+    }
+    for (let c = 0; c < G; c++) {
+      const a = t * this.frac[s * G + c] - (c === k ? take : 0);
+      this.frac[s * G + c] = a / nt;
+    }
+    this.thick[s] = nt;
+    this.total[i] -= take;
+    return take;
+  }
+
+  private addToSlot(i: number, s: number, amounts: ArrayLike<number>, scale: number, amount: number): void {
     const t = this.thick[s];
     const nt = t + amount;
     const f = s * G;
-    this.frac[f] = (this.frac[f] * t + a0) / nt;
-    this.frac[f + 1] = (this.frac[f + 1] * t + a1) / nt;
-    this.frac[f + 2] = (this.frac[f + 2] * t + a2) / nt;
+    for (let k = 0; k < G; k++) this.frac[f + k] = (this.frac[f + k] * t + amounts[k] * scale) / nt;
     this.thick[s] = nt;
     this.total[i] += amount;
   }
 
-  /** Always start a new layer (used to build initial stratigraphy). */
-  pushLayer(i: number, thickness: number, f0: number, f1: number, f2: number, epoch: number): void {
+  /** Always start a new layer (used to build initial stratigraphy). `fractions` are normalised. */
+  pushLayer(i: number, thickness: number, fractions: ArrayLike<number>, epoch: number): void {
     if (thickness <= 0) return;
     if (this.count[i] === this.maxLayers) this.mergeThinnestPair(i);
     const s = i * this.maxLayers + this.count[i];
-    const sum = f0 + f1 + f2;
+    let sum = 0;
+    for (let k = 0; k < G; k++) sum += fractions[k] ?? 0;
     this.thick[s] = thickness;
-    this.frac[s * G] = f0 / sum;
-    this.frac[s * G + 1] = f1 / sum;
-    this.frac[s * G + 2] = f2 / sum;
+    for (let k = 0; k < G; k++) this.frac[s * G + k] = (fractions[k] ?? 0) / sum;
     this.epoch[s] = epoch;
     this.count[i]++;
     this.total[i] += thickness;
@@ -102,7 +141,7 @@ export class SoilLayers {
 
   /**
    * Remove up to `amount` of thickness from the top, layer by layer.
-   * Writes removed volume per class into out[0..2] (added to existing values). Returns amount removed.
+   * Adds the removed volume per class into out[0..G-1]. Returns the amount removed.
    */
   remove(i: number, amount: number, out: Float64Array | null): number {
     const L = this.maxLayers;
@@ -114,12 +153,7 @@ export class SoilLayers {
       const t = this.thick[s];
       // Take the whole layer if what would remain is negligible, so no slivers accumulate.
       const take = t - left <= MIN_LAYER ? t : left;
-      if (out) {
-        const f = s * G;
-        out[0] += take * this.frac[f];
-        out[1] += take * this.frac[f + 1];
-        out[2] += take * this.frac[f + 2];
-      }
+      if (out) for (let k = 0; k < G; k++) out[k] += take * this.frac[s * G + k];
       left -= take;
       removed += take;
       if (take === t) c--;

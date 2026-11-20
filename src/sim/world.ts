@@ -42,7 +42,7 @@ export class World {
   /** Cell-centred velocity (m/s), derived each step. */
   readonly vx: Float32Array;
   readonly vy: Float32Array;
-  /** Suspended sediment per class as solid thickness equivalent (m), index i * 3 + k. */
+  /** Suspended sediment per class as solid thickness equivalent (m), index i * GRAIN_CLASSES + k. */
   readonly sediment: Float32Array;
   /** Vadose soil moisture (m of water). */
   readonly moisture: Float32Array;
@@ -128,6 +128,13 @@ export class World {
     let s = 0;
     for (let i = 0; i < this.cells; i++) s += this.water[i];
     return s * this.params.dx * this.params.dx;
+  }
+
+  /** Suspended load of all classes at cell i (m of solid thickness). */
+  suspendedLoad(i: number): number {
+    let s = 0;
+    for (let k = 0; k < GRAIN_CLASSES; k++) s += this.sediment[i * GRAIN_CLASSES + k];
+    return s;
   }
 
   /** Total solid volume: soil + suspended sediment (rock excluded). */

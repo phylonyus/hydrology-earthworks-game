@@ -16,6 +16,7 @@ export const ARMOR_THICKNESS = 0.02;
  */
 export class ErosionSolver {
   private readonly removed = new Float64Array(G);
+  private readonly settled = new Float64Array(G);
 
   constructor(
     private readonly world: World,
@@ -32,31 +33,33 @@ export class ErosionSolver {
     const sed = w.sediment;
     const rhoG = p.waterDensity * p.gravity;
     const n2 = p.manningSoil * p.manningSoil;
-    const [tc0, tc1, tc2] = p.criticalShear;
-    const [ws0, ws1, ws2] = p.settling;
+    const tc = p.criticalShear;
+    const ws = p.settling;
     const maxChange = p.maxBedChangePerStep;
     const removed = this.removed;
+    const settled = this.settled;
 
     const { lo, hi } = this.region;
     for (let y = 0; y < H; y++) {
       for (let x = lo[y]; x <= hi[y]; x++) {
         const i = y * W + x;
         const o = i * G;
-        const s0 = sed[o];
-        const s1 = sed[o + 1];
-        const s2 = sed[o + 2];
         const water = w.water[i];
         const armored = w.rock[i] > ARMOR_THICKNESS;
 
         if (water < p.dryDepth) {
           // Water has gone: everything it carried settles out here.
-          if (s0 + s1 + s2 > 0) {
-            soil.deposit(i, s0, s1, s2, epoch);
-            w.bedChange[i] += s0 + s1 + s2;
-            sed[o] = sed[o + 1] = sed[o + 2] = 0;
+          let load = 0;
+          for (let k = 0; k < G; k++) load += sed[o + k];
+          if (load > 0) {
+            soil.deposit(i, sed.subarray(o, o + G), epoch);
+            w.bedChange[i] += load;
+            for (let k = 0; k < G; k++) sed[o + k] = 0;
           }
           continue;
         }
+        // Deposition below works from what was suspended before this step's erosion.
+        for (let k = 0; k < G; k++) settled[k] = sed[o + k];
 
         // --- Bed shear and plunge-pool turbulence ---
         const h = w.surfaceDepth(i);
@@ -71,36 +74,33 @@ export class ErosionSolver {
         // --- Erosion ---
         let eroded = 0;
         if (!armored && soil.count[i] > 0) {
-          const f0 = soil.topFrac(i, 0);
-          const f1 = soil.topFrac(i, 1);
-          const tauC = f0 * tc0 + f1 * tc1 + (1 - f0 - f1) * tc2 + w.cover[i] * p.vegCohesion;
+          let tauC = w.cover[i] * p.vegCohesion;
+          for (let k = 0; k < G; k++) tauC += soil.topFrac(i, k) * tc[k];
           let e = (p.erodibility * Math.max(0, tau - tauC) + p.plungeErodibility * plunge) * dt;
           if (e > maxChange) e = maxChange;
           if (e > 0) {
-            removed[0] = removed[1] = removed[2] = 0;
+            removed.fill(0);
             eroded = soil.remove(i, e, removed);
-            sed[o] += removed[0];
-            sed[o + 1] += removed[1];
-            sed[o + 2] += removed[2];
+            for (let k = 0; k < G; k++) sed[o + k] += removed[k];
           }
         }
 
-        // --- Deposition (from what was suspended before this step's erosion) ---
+        // --- Deposition ---
         // Turbulence keeps grains suspended: deposition falls off with shear, and stops in active plunge pools.
         if (armored || plunge > 0) {
           w.bedChange[i] -= eroded;
           continue;
         }
-        const k = (dt / water) / (1 + tau / p.depositionShear);
-        const d0 = Math.min(s0, s0 * ws0 * k);
-        const d1 = Math.min(s1, s1 * ws1 * k);
-        const d2 = Math.min(s2, s2 * ws2 * k);
-        const dep = d0 + d1 + d2;
+        const rate = (dt / water) / (1 + tau / p.depositionShear);
+        let dep = 0;
+        for (let k = 0; k < G; k++) {
+          const d = Math.min(settled[k], settled[k] * ws[k] * rate);
+          settled[k] = d;
+          dep += d;
+        }
         if (dep > 0) {
-          soil.deposit(i, d0, d1, d2, epoch);
-          sed[o] -= d0;
-          sed[o + 1] -= d1;
-          sed[o + 2] -= d2;
+          soil.deposit(i, settled, epoch);
+          for (let k = 0; k < G; k++) sed[o + k] -= settled[k];
         }
         w.bedChange[i] += dep - eroded;
       }

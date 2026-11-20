@@ -1,17 +1,19 @@
+import type { PerClass } from "./params";
 import { fbm, makeNoise2D, makeRng } from "./noise";
 import type { World } from "./world";
 
-/** Grain fractions (sand, silt, clay). */
-type Texture = readonly [number, number, number];
+/** Fractions of each sediment class (sand, silt, clay, organic). */
+type Texture = Readonly<PerClass>;
 
-const TOPSOIL: Texture = [0.4, 0.42, 0.18];
+/** Semi-arid grassland topsoil: a few percent humus. */
+const TOPSOIL: Texture = [0.39, 0.41, 0.17, 0.03];
 /** Geological strata, cycled upward from bedrock. Alternating textures make exposed banks readable. */
 const STRATA: readonly Texture[] = [
-  [0.75, 0.18, 0.07], // sand lens
-  [0.25, 0.55, 0.2], // silt
-  [0.2, 0.3, 0.5], // clay-rich
-  [0.55, 0.3, 0.15], // sandy loam
-  [0.15, 0.6, 0.25], // silt loam
+  [0.75, 0.18, 0.07, 0], // sand lens
+  [0.25, 0.55, 0.2, 0], // silt
+  [0.2, 0.3, 0.5, 0], // clay-rich
+  [0.55, 0.3, 0.15, 0], // sandy loam
+  [0.15, 0.6, 0.25, 0], // silt loam
 ];
 
 export interface ValleyOptions {
@@ -118,11 +120,11 @@ export function generateValley(world: World, opts: ValleyOptions = defaultValley
       while (z < strataTop - 1e-4) {
         const next = Math.min(strataTop, (band + 1) * bandThickness - warp);
         const tex = STRATA[((band % STRATA.length) + STRATA.length) % STRATA.length];
-        world.soil.pushLayer(i, next - z, tex[0], tex[1], tex[2], 0);
+        world.soil.pushLayer(i, next - z, tex, 0);
         z = next;
         band++;
       }
-      world.soil.pushLayer(i, top - Math.max(bed, strataTop), TOPSOIL[0], TOPSOIL[1], TOPSOIL[2], 0);
+      world.soil.pushLayer(i, top - Math.max(bed, strataTop), TOPSOIL, 0);
     }
   }
 
@@ -158,14 +160,15 @@ export const defaultDesert: DesertOptions = {
   alluviumDepth: 10,
 };
 
-const WASH_SAND: Texture = [0.88, 0.08, 0.04];
-const DESERT_LOAM: Texture = [0.5, 0.36, 0.14];
+const WASH_SAND: Texture = [0.88, 0.08, 0.04, 0];
+/** Desert crust: almost no humus to start with. */
+const DESERT_LOAM: Texture = [0.5, 0.355, 0.14, 0.005];
 /** Alluvial fill: sandy channel deposits alternating with silty overbank layers. */
 const ALLUVIUM: readonly Texture[] = [
-  [0.8, 0.14, 0.06],
-  [0.35, 0.48, 0.17],
-  [0.7, 0.2, 0.1],
-  [0.25, 0.5, 0.25],
+  [0.8, 0.14, 0.06, 0],
+  [0.35, 0.475, 0.17, 0.005],
+  [0.7, 0.2, 0.1, 0],
+  [0.25, 0.495, 0.25, 0.005],
 ];
 
 /** The wash's centreline x (cells) at row y, and its bed elevation. */
@@ -225,12 +228,12 @@ export function generateDesertWash(world: World, opts: DesertOptions = defaultDe
       while (zz < fillTop - 1e-4) {
         const next = Math.min(fillTop, (band + 1) * 0.9);
         const tex = ALLUVIUM[((band % ALLUVIUM.length) + ALLUVIUM.length) % ALLUVIUM.length];
-        world.soil.pushLayer(i, next - zz, tex[0], tex[1], tex[2], 0);
+        world.soil.pushLayer(i, next - zz, tex, 0);
         zz = next;
         band++;
       }
       const surf = inWash > 0.5 ? WASH_SAND : DESERT_LOAM;
-      world.soil.pushLayer(i, top - Math.max(bed, fillTop), surf[0], surf[1], surf[2], 0);
+      world.soil.pushLayer(i, top - Math.max(bed, fillTop), surf, 0);
     }
   }
 

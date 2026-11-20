@@ -1,8 +1,9 @@
+import { GRAIN_CLASSES, type PerClass } from "./params";
 import { GRASS, PLANT_TYPES, SHRUB, type Vegetation } from "./vegetation";
 import type { World } from "./world";
 
 /** Texture of soil the player places with the fill tool (compacted loam). */
-const FILL_TEXTURE: readonly [number, number, number] = [0.35, 0.4, 0.25];
+const FILL_TEXTURE: Readonly<PerClass> = [0.35, 0.4, 0.245, 0.005];
 
 /**
  * Visit cells within `radius` (cells) of the fractional cell position (cx, cy) with a smooth
@@ -43,14 +44,9 @@ export function dig(world: World, cx: number, cy: number, radius: number, depth:
 
 /** Add compacted fill soil. */
 export function fill(world: World, cx: number, cy: number, radius: number, depth: number, epoch: number): void {
-  const [s, si, c] = FILL_TEXTURE;
-  forEachInBrush(world, cx, cy, radius, (i, wgt) => {
-    const a = depth * wgt;
-    world.soil.deposit(i, a * s, a * si, a * c, epoch);
-  });
+  forEachInBrush(world, cx, cy, radius, (i, wgt) => world.soil.deposit(i, FILL_TEXTURE, epoch, depth * wgt));
 }
 
-/** Pile loose rock. */
 /** Rock-layer thickness one poured rock adds where it comes to rest (m): a boulder plus its voids. */
 export const ROCK_PARCEL = 0.25;
 /** Poured rock tumbles off anything steeper than this fraction of loose rock's repose slope. */
@@ -139,7 +135,7 @@ export function smooth(world: World, cx: number, cy: number, radius: number, str
   });
   if (wsum === 0) return;
   mean /= wsum;
-  const removed = new Float64Array(3);
+  const removed = new Float64Array(GRAIN_CLASSES);
   const sinks: Array<[number, number]> = [];
   let need = 0;
   for (const [i, wgt] of targets) {
@@ -150,12 +146,12 @@ export function smooth(world: World, cx: number, cy: number, radius: number, str
       need += delta;
     }
   }
-  const have = removed[0] + removed[1] + removed[2];
+  const have = removed.reduce((a, b) => a + b, 0);
   if (have <= 0 || need <= 0) return;
   const scale = Math.min(1, have / need);
   for (const [i, delta] of sinks) {
     const k = (delta * scale) / have;
-    world.soil.deposit(i, removed[0] * k, removed[1] * k, removed[2] * k, epoch);
+    world.soil.deposit(i, removed, epoch, k);
   }
 }
 

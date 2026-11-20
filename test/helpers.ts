@@ -1,4 +1,4 @@
-import { defaultParams, type SimParams } from "../src/sim/params";
+import { defaultParams, type PerClass, type SimParams } from "../src/sim/params";
 import { World } from "../src/sim/world";
 
 /**
@@ -10,17 +10,17 @@ export function makeWorld(
   h: number,
   elevation: (x: number, y: number) => number,
   overrides: Partial<SimParams> = {},
-  texture: [number, number, number] = [0.34, 0.33, 0.33],
+  texture: Readonly<PerClass> = [0.34, 0.33, 0.33, 0],
   soilDepth = 2,
 ): World {
-  const params = { ...defaultParams(), infiltration: [0, 0, 0] as [number, number, number], ...overrides };
+  const params: SimParams = { ...defaultParams(), infiltration: [0, 0, 0, 0], ...overrides };
   const world = new World(w, h, params);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const i = world.index(x, y);
       const z = elevation(x, y);
       world.bedrock[i] = z - soilDepth;
-      world.soil.pushLayer(i, soilDepth, ...texture, 0);
+      world.soil.pushLayer(i, soilDepth, texture, 0);
     }
   }
   world.openEdges = { north: false, south: false, west: false, east: false };

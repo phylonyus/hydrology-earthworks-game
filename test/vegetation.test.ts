@@ -7,7 +7,7 @@ import { makeWorld } from "./helpers";
 const DAY = 86400;
 
 function setup(tableDepth: number): { w: World; gw: Groundwater; veg: Vegetation } {
-  const w = makeWorld(40, 40, () => 10, {}, [0.7, 0.2, 0.1], 8);
+  const w = makeWorld(40, 40, () => 10, {}, [0.7, 0.2, 0.1, 0], 8);
   w.pet = 6e-3 / DAY;
   const gw = new Groundwater(w);
   gw.initialise((_bx, _by, low) => low - tableDepth);

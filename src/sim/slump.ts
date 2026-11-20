@@ -58,7 +58,7 @@ export class SlumpSolver {
     for (let i = 0; i < w.cells; i++) {
       const m = this.moveOut[i];
       if (m <= 0) continue;
-      removed[0] = removed[1] = removed[2] = 0;
+      removed.fill(0);
       const got = w.soil.remove(i, m, removed);
       if (got <= 0) continue;
       w.bedChange[i] -= got;
@@ -66,7 +66,7 @@ export class SlumpSolver {
         const s = this.shares[i * N8 + d];
         if (s <= 0) continue;
         const j = i + DX[d] + DY[d] * W;
-        w.soil.deposit(j, removed[0] * s, removed[1] * s, removed[2] * s, epoch);
+        w.soil.deposit(j, removed, epoch, s);
         w.bedChange[j] += got * s;
       }
     }

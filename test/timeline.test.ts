@@ -15,7 +15,7 @@ const TEST_CLIMATE: ClimateRegime = {
 };
 
 function setup() {
-  const w = makeWorld(16, 64, (x, y) => 0.02 * (64 - y) + 0.05 * Math.abs(x - 8), { infiltration: [4e-5, 1e-5, 2e-6] }, [0.8, 0.15, 0.05], 6);
+  const w = makeWorld(16, 64, (x, y) => 0.02 * (64 - y) + 0.05 * Math.abs(x - 8), { infiltration: [4e-5, 1e-5, 2e-6, 6e-5] }, [0.8, 0.15, 0.05, 0], 6);
   w.openEdges.south = true;
   w.sources = [{ x: 8, y: 1, rate: 0, inlet: true }];
   const sim = new Simulation(w);

@@ -31,7 +31,8 @@ function inertialFlux(q: number, qBar: number, hf: number, slope: number, n: num
 /** Water and sediment that left the domain through open edges (m³), cumulative. */
 export interface OutflowTotals {
   water: number;
-  sediment: [number, number, number];
+  /** Per sediment class. */
+  sediment: number[];
 }
 
 /**
@@ -47,7 +48,7 @@ export class FlowSolver {
   private readonly sedDelta: Float32Array;
   private readonly qxPrev: Float32Array;
   private readonly qyPrev: Float32Array;
-  readonly outflow: OutflowTotals = { water: 0, sediment: [0, 0, 0] };
+  readonly outflow: OutflowTotals = { water: 0, sediment: new Array<number>(G).fill(0) };
 
   constructor(
     private readonly world: World,

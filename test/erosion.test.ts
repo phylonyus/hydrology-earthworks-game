@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { makeRng } from "../src/sim/noise";
-import { CLAY, SAND } from "../src/sim/params";
+import { CLAY, GRAIN_CLASSES, SAND } from "../src/sim/params";
 import { Simulation } from "../src/sim/simulation";
 import type { World } from "../src/sim/world";
 import { makeWorld, relErr } from "./helpers";
@@ -19,7 +19,7 @@ function depositCentroid(w: World, k: number): number {
     for (let l = 0; l < w.soil.count[i]; l++) {
       const s = i * L + l;
       if (w.soil.epoch[s] === 0) continue;
-      const a = w.soil.thick[s] * w.soil.frac[s * 3 + k];
+      const a = w.soil.thick[s] * w.soil.frac[s * GRAIN_CLASSES + k];
       sum += a * Math.floor(i / w.width);
       wsum += a;
     }
@@ -33,7 +33,7 @@ describe("erosion and deposition", () => {
     const N = 72;
     const th = Math.PI / 6;
     const rng = makeRng(5);
-    const w = makeWorld(N, N, (x, y) => 0.06 * (N * 1.5 - (x * Math.sin(th) + y * Math.cos(th))) + 0.01 * rng(), {}, [0.5, 0.35, 0.15], 4);
+    const w = makeWorld(N, N, (x, y) => 0.06 * (N * 1.5 - (x * Math.sin(th) + y * Math.cos(th))) + 0.01 * rng(), {}, [0.5, 0.35, 0.15, 0], 4);
     w.openEdges = { north: false, west: false, south: true, east: true };
     w.sources = [{ x: 12, y: 3, rate: 0.3 }];
     const z0 = Float32Array.from({ length: w.cells }, (_, i) => w.ground(i));

@@ -166,7 +166,7 @@ export class WaterView {
       info[i * 4] = h > dry ? h : 0;
       info[i * 4 + 1] = w.vx[i];
       info[i * 4 + 2] = w.vy[i];
-      info[i * 4 + 3] = water > dry ? (w.sediment[i * 3] + w.sediment[i * 3 + 1] + w.sediment[i * 3 + 2]) / water : 0;
+      info[i * 4 + 3] = water > dry ? w.suspendedLoad(i) / water : 0;
     }
     this.surface.update((i) => {
       if (info[i * 4] > 0) return w.waterLevel(i);
