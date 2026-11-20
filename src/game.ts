@@ -11,7 +11,7 @@ import { EditHistory } from "./sim/history";
 import { Metrics } from "./sim/metrics";
 import { defaultParams } from "./sim/params";
 import { Simulation } from "./sim/simulation";
-import { defaultValley, generateValley } from "./sim/terrain";
+import { defaultValley, generateValley, valleyForSeed } from "./sim/terrain";
 import { type RainLevel, Weather } from "./sim/weather";
 import { World } from "./sim/world";
 import { type ControlState, Controls, type GameActions } from "./ui/controls";
@@ -54,7 +54,7 @@ class Session implements ToolTarget {
 
   constructor(seed: number, sunDir: THREE.Vector3, onSectionClosed: () => void) {
     this.world = new World(MAP_SIZE, MAP_SIZE, defaultParams());
-    generateValley(this.world, { ...defaultValley, seed });
+    generateValley(this.world, valleyForSeed(seed));
     this.sim = new Simulation(this.world);
     this.sim.vegetation.seed(seed);
     this.sim.erosionEnabled = false;

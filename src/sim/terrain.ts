@@ -1,4 +1,4 @@
-import { fbm, makeNoise2D } from "./noise";
+import { fbm, makeNoise2D, makeRng } from "./noise";
 import type { World } from "./world";
 
 /** Grain fractions (sand, silt, clay). */
@@ -26,6 +26,10 @@ export interface ValleyOptions {
   headcutAt: number;
   /** Discharge of the creek entering at the north edge (m³/s). */
   inflow: number;
+  /** Meander amplitude as a fraction of map width. */
+  meander: number;
+  /** Number of meander half-waves along the valley. */
+  meanderWaves: number;
 }
 
 export const defaultValley: ValleyOptions = {
@@ -35,7 +39,26 @@ export const defaultValley: ValleyOptions = {
   gullyDepth: 1.6,
   headcutAt: 0.45,
   inflow: 0.5,
+  meander: 0.09,
+  meanderWaves: 2.2,
 };
+
+/** Valley options varied from the defaults by seed, so each "new valley" has its own character. */
+export function valleyForSeed(seed: number): ValleyOptions {
+  if (seed === defaultValley.seed) return defaultValley;
+  const rng = makeRng(seed * 7919);
+  const between = (a: number, b: number) => a + (b - a) * rng();
+  return {
+    seed,
+    longRelief: between(10, 24),
+    wallHeight: between(12, 28),
+    gullyDepth: between(1.0, 2.4),
+    headcutAt: between(0.3, 0.6),
+    inflow: between(0.3, 0.9),
+    meander: between(0.03, 0.14),
+    meanderWaves: between(1.2, 3.2),
+  };
+}
 
 /**
  * A degraded dryland valley: meandering floor, a gully incised into its lower half ending
@@ -52,7 +75,7 @@ export function generateValley(world: World, opts: ValleyOptions = defaultValley
   const headcutY = H * opts.headcutAt;
 
   const axis = (y: number) =>
-    W / 2 + W * 0.09 * Math.sin((y / H) * Math.PI * 2.2 + 0.6) + W * 0.05 * fbm(noise2, y / 40, 3.3, 3);
+    W / 2 + W * opts.meander * Math.sin((y / H) * Math.PI * opts.meanderWaves + 0.6) + W * 0.05 * fbm(noise2, y / 40, 3.3, 3);
 
   const surface = new Float32Array(W * H);
   for (let y = 0; y < H; y++) {
