@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { Milestones } from "./milestones";
+import { FallingRocksView } from "./render/fallingRocks";
 import { Markers } from "./render/markers";
 import { PlantView } from "./render/plantView";
 import { RainView } from "./render/rainView";
@@ -47,6 +48,7 @@ class Session implements ToolTarget {
   readonly terrain: TerrainView;
   readonly water: WaterView;
   readonly rocks: RockView;
+  readonly fallingRocks: FallingRocksView;
   readonly plants: PlantView;
   readonly walls: WallView;
   readonly markers: Markers;
@@ -74,6 +76,7 @@ class Session implements ToolTarget {
     this.terrain = new TerrainView(this.world, this.sim);
     this.water = new WaterView(this.world, sunDir);
     this.rocks = new RockView(this.world, this.terrain.heightAt);
+    this.fallingRocks = new FallingRocksView(this.world, this.terrain.heightAt);
     this.plants = new PlantView(this.world, this.sim.vegetation, this.terrain.heightAt);
     this.walls = new WallView(this.world, this.terrain.heightAt);
     this.markers = new Markers(this.world);
@@ -85,6 +88,7 @@ class Session implements ToolTarget {
       this.terrain.mesh,
       this.water.mesh,
       this.rocks.mesh,
+      this.fallingRocks.mesh,
       ...this.plants.meshes,
       this.walls.group,
       this.markers.group,

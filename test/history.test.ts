@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dig, forEachInBrush, placeRock } from "../src/sim/edits";
+import { dig, dropRock, forEachInBrush } from "../src/sim/edits";
 import { Groundwater } from "../src/sim/groundwater";
 import { EditHistory } from "../src/sim/history";
 import { Vegetation } from "../src/sim/vegetation";
@@ -14,8 +14,7 @@ describe("EditHistory", () => {
     for (let k = 0; k < 5; k++) {
       forEachInBrush(w, 10, 10, 4, (i) => h.touch(i));
       dig(w, 10, 10, 4, 0.3);
-      forEachInBrush(w, 10, 10, 2, (i) => h.touch(i));
-      placeRock(w, 10, 10, 2, 0.2);
+      dropRock(w, w.index(10, 10), Math.random, (i) => h.touch(i));
     }
     w.sources.push({ x: 1, y: 1, rate: 1 });
     h.end();

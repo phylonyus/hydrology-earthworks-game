@@ -3,14 +3,17 @@ import { hash2 } from "../sim/noise";
 import type { World } from "../sim/world";
 import { sceneX, sceneZ } from "./heightfieldGeometry";
 
-const MAX_ROCKS = 40000;
+const MAX_ROCKS = 60000;
+/** Stones drawn per cell at most, and the rock thickness each one stands for (m). */
+const MAX_STONES = 4;
+const STONE_THICKNESS = 0.25;
 /** Rock thicker than this gets a boulder drawn on it. */
 const MIN_VISIBLE = 0.04;
 
 /** Stable per-cell pseudo-random number in [0, 1). */
 const hash = (i: number, salt: number) => hash2(i, 0, salt);
 
-/** Instanced boulders on every cell carrying loose rock. */
+/** Instanced boulders on every cell carrying loose rock: one for a thin layer, a heap for a pile. */
 export class RockView {
   readonly mesh: THREE.InstancedMesh;
   private readonly dummy = new THREE.Object3D();
@@ -52,20 +55,29 @@ export class RockView {
       if (r < MIN_VISIBLE) continue;
       const x = i % W;
       const y = (i - x) / W;
-      const size = dx * (0.75 + 0.5 * hash(i, 1)) * Math.min(1.25, 0.55 + r * 0.9);
-      d.position.set(
-        sceneX(x + (hash(i, 2) - 0.5) * 0.4, W, dx),
-        this.surfaceAt(i) - size * 0.22,
-        sceneZ(y + (hash(i, 4) - 0.5) * 0.4, H, dx),
-      );
-      d.rotation.set(hash(i, 5) * 0.6, hash(i, 6) * Math.PI * 2, hash(i, 7) * 0.6);
-      d.scale.setScalar(size);
-      d.updateMatrix();
-      this.mesh.setMatrixAt(n, d.matrix);
-      const shade = 0.36 + 0.2 * hash(i, 8);
-      this.color.setRGB(shade * 1.02, shade, shade * 0.95);
-      this.mesh.setColorAt(n, this.color);
-      n++;
+      // Thin rock is one boulder sized by thickness; thicker piles show a heap of stones.
+      const stones = Math.min(MAX_STONES, Math.max(1, Math.round(r / STONE_THICKNESS)));
+      for (let k = 0; k < stones && n < MAX_ROCKS; k++) {
+        const salt = k * 16;
+        const size =
+          stones === 1
+            ? dx * (0.75 + 0.5 * hash(i, 1)) * Math.min(1.25, 0.55 + r * 0.9)
+            : dx * (0.6 + 0.35 * hash(i, 1 + salt));
+        const spread = stones === 1 ? 0.4 : 0.8;
+        d.position.set(
+          sceneX(x + (hash(i, 2 + salt) - 0.5) * spread, W, dx),
+          this.surfaceAt(i) - size * 0.22 - (k > 0 ? 0.1 + 0.2 * hash(i, 3 + salt) : 0),
+          sceneZ(y + (hash(i, 4 + salt) - 0.5) * spread, H, dx),
+        );
+        d.rotation.set(hash(i, 5 + salt) * 0.6, hash(i, 6 + salt) * Math.PI * 2, hash(i, 7 + salt) * 0.6);
+        d.scale.setScalar(size);
+        d.updateMatrix();
+        this.mesh.setMatrixAt(n, d.matrix);
+        const shade = 0.36 + 0.2 * hash(i, 8 + salt);
+        this.color.setRGB(shade * 1.02, shade, shade * 0.95);
+        this.mesh.setColorAt(n, this.color);
+        n++;
+      }
     }
     this.mesh.count = n;
     this.mesh.instanceMatrix.needsUpdate = true;

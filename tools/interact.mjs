@@ -34,9 +34,16 @@ const results = [];
 const check = (name, ok, detail) => results.push(`${ok ? "PASS" : "FAIL"} ${name} ${detail ?? ""}`);
 let before = await totals();
 await drag("4", [560, 420], [660, 420]);
+await page.waitForTimeout(2000); // poured rocks are still tumbling into place
 let after = await totals();
 check("rocks", after.rock > before.rock + 1, `${before.rock.toFixed(1)} -> ${after.rock.toFixed(1)}`);
-before = after;
+await page.keyboard.press("Control+z");
+const undone = await totals();
+check("rock undo", Math.abs(undone.rock - before.rock) < 1e-3, `${after.rock.toFixed(1)} -> ${undone.rock.toFixed(1)}`);
+await page.keyboard.press("Control+y"); // no redo: pour again so later checks see rock
+await drag("4", [560, 420], [660, 420]);
+await page.waitForTimeout(2000);
+before = await totals();
 await drag("1", [560, 480], [660, 480]);
 after = await totals();
 check("dig", after.soil < before.soil - 1, `${before.soil.toFixed(1)} -> ${after.soil.toFixed(1)}`);

@@ -51,10 +51,77 @@ export function fill(world: World, cx: number, cy: number, radius: number, depth
 }
 
 /** Pile loose rock. */
-export function placeRock(world: World, cx: number, cy: number, radius: number, depth: number): void {
-  forEachInBrush(world, cx, cy, radius, (i, wgt) => {
-    world.rock[i] += depth * wgt;
-  });
+/** Rock-layer thickness one poured rock adds where it comes to rest (m): a boulder plus its voids. */
+export const ROCK_PARCEL = 0.25;
+/** Poured rock tumbles off anything steeper than this fraction of loose rock's repose slope. */
+const ROLL_FRACTION = 0.8;
+const NEIGHBOURS: ReadonlyArray<readonly [number, number, number]> = [
+  [1, 0, 1],
+  [-1, 0, 1],
+  [0, 1, 1],
+  [0, -1, 1],
+  [1, 1, Math.SQRT2],
+  [1, -1, Math.SQRT2],
+  [-1, 1, Math.SQRT2],
+  [-1, -1, Math.SQRT2],
+];
+
+/**
+ * The cells a rock dropped on cell `start` tumbles through, ending where it comes to rest. It
+ * rolls on while resting where it is would leave a slope steeper than poured rock stands,
+ * picking among the too-steep neighbours in proportion to how steep. So rock poured on a
+ * headcut lip runs down the face into the pool, and piles build at their angle of repose.
+ * Doesn't change the world.
+ */
+export function rockPath(world: World, start: number, rand: () => number = Math.random): number[] {
+  const W = world.width;
+  const maxSlope = ROLL_FRACTION * world.params.rockRepose;
+  const path = [start];
+  let i = start;
+  const steep: number[] = [];
+  const excess: number[] = [];
+  for (let step = 0; step < 4 * (W + world.height); step++) {
+    const x = i % W;
+    const y = (i - x) / W;
+    const top = world.ground(i) + ROCK_PARCEL;
+    steep.length = excess.length = 0;
+    let total = 0;
+    for (const [ox, oy, dist] of NEIGHBOURS) {
+      const nx = x + ox;
+      const ny = y + oy;
+      if (nx < 0 || ny < 0 || nx >= W || ny >= world.height) continue;
+      const n = ny * W + nx;
+      const e = (top - world.ground(n)) / (dist * world.params.dx) - maxSlope;
+      if (e <= 0) continue;
+      steep.push(n);
+      excess.push(e);
+      total += e;
+    }
+    if (total === 0) break;
+    let pick = rand() * total;
+    let k = 0;
+    while (k < steep.length - 1 && pick >= excess[k]) pick -= excess[k++];
+    i = steep[k];
+    path.push(i);
+  }
+  return path;
+}
+
+/**
+ * Drop one rock on cell `start`: it tumbles downhill (see `rockPath`) and joins the rock layer
+ * where it stops. `beforeRest` sees the resting cell before it changes (for undo). Returns the path.
+ */
+export function dropRock(
+  world: World,
+  start: number,
+  rand: () => number = Math.random,
+  beforeRest?: (i: number) => void,
+): number[] {
+  const path = rockPath(world, start, rand);
+  const rest = path[path.length - 1];
+  beforeRest?.(rest);
+  world.rock[rest] += ROCK_PARCEL;
+  return path;
 }
 
 /**
