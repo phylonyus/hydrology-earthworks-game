@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { Milestones } from "./milestones";
 import { Markers } from "./render/markers";
 import { PlantView } from "./render/plantView";
 import { RainView } from "./render/rainView";
@@ -52,6 +53,7 @@ class Session implements ToolTarget {
   readonly section: CrossSectionPanel;
   readonly history: EditHistory;
   readonly metrics: Metrics;
+  milestones: Milestones;
   rockDirty = true;
   plantDirty = true;
   wallDirty = true;
@@ -78,6 +80,7 @@ class Session implements ToolTarget {
     this.section = new CrossSectionPanel(this.world, onSectionClosed);
     this.history = new EditHistory(this.world, this.sim.vegetation);
     this.metrics = new Metrics(this.sim);
+    this.milestones = new Milestones(this.sim, this.metrics);
     this.group.add(
       this.terrain.mesh,
       this.water.mesh,
@@ -136,6 +139,7 @@ class Session implements ToolTarget {
     this.sim.erosionEnabled = true;
     this.world.bedChange.fill(0);
     this.metrics.reset();
+    this.milestones = new Milestones(this.sim, this.metrics);
   }
 
   /** Centre elevation, for framing the camera. */
@@ -174,6 +178,7 @@ export class Game implements GameActions {
   private clock = 0;
   private wallClock = 0;
   private sectionClock = 0;
+  private milestoneClock = 0;
   private rockClock = 0;
   private plantClock = Infinity;
   /** Smoothed simulated seconds per real second. */
@@ -372,6 +377,12 @@ export class Game implements GameActions {
       this.wallClock = 0;
       s.wallDirty = false;
       s.walls.update();
+    }
+    this.milestoneClock += dt;
+    if (this.milestoneClock > 0.5) {
+      this.milestoneClock = 0;
+      const reached = s.milestones.check();
+      if (reached.length) this.controls.showBanner(reached.join("  "), 6);
     }
     this.sectionClock += dt;
     if (s.section.visible && this.sectionClock > SECTION_REFRESH_S) {
