@@ -41,7 +41,7 @@ export interface Stats {
 }
 
 const OVERLAYS: Overlay[] = ["none", "erosion", "depth", "speed", "sediment", "moisture", "cover"];
-const TOOLS: Tool[] = ["dig", "fill", "smooth", "rock", "spring", "section"];
+const TOOLS: Tool[] = ["dig", "fill", "smooth", "rock", "plant", "spring", "section"];
 
 const LEGENDS: Partial<Record<Overlay, { ramp: string; lo: string; hi: string }>> = {
   erosion: { ramp: "linear-gradient(90deg,#d9402c,#f2f2eb,#2f6fd6)", lo: "eroded", hi: "deposited" },

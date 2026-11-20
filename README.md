@@ -21,7 +21,7 @@ npm run build
 
 | Key | Action | Key | Action |
 | --- | --- | --- | --- |
-| 1–6 | dig, fill, smooth, rocks, spring, cross-section | Space | pause |
+| 1–7 | dig, fill, smooth, rocks, plant, spring, cross-section | Space | pause |
 | Ctrl+Z | undo last stroke | | |
 | `[` `]` | brush size | R | cycle rain |
 | T | storm (cloudburst plus creek flood) | O | cycle overlay |

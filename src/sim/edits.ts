@@ -91,6 +91,14 @@ export function smooth(world: World, cx: number, cy: number, radius: number, str
   }
 }
 
+/** Seed and plant vegetation: raise cover toward full (not on rock or under water). */
+export function plant(world: World, cx: number, cy: number, radius: number, amount: number): void {
+  forEachInBrush(world, cx, cy, radius, (i, wgt) => {
+    if (world.rock[i] > 0.05 || world.surfaceDepth(i) > 0.05) return;
+    world.cover[i] = Math.min(1, world.cover[i] + amount * wgt);
+  });
+}
+
 /** Add a spring at the cell, or remove the nearest spring within `radius` if one is there. */
 export function toggleSource(world: World, x: number, y: number, radius: number, rate: number): void {
   const near = world.sources.findIndex((s) => Math.hypot(s.x - x, s.y - y) <= radius);

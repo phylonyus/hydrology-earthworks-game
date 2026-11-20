@@ -46,6 +46,7 @@ class Session implements ToolTarget {
   readonly history: EditHistory;
   readonly metrics: Metrics;
   rockDirty = true;
+  plantDirty = true;
   wallDirty = true;
   /** Terrain and water meshes need rebuilding (sim advanced, edit, or overlay change). */
   surfaceDirty = true;
@@ -83,8 +84,9 @@ class Session implements ToolTarget {
     return this.sim.epoch;
   }
 
-  onEdit(kind: "terrain" | "rock" | "springs"): void {
+  onEdit(kind: "terrain" | "rock" | "plants" | "springs"): void {
     if (kind === "rock") this.rockDirty = true;
+    if (kind === "plants") this.plantDirty = true;
     if (kind === "springs") this.markers.updateSprings();
     this.wallDirty = true;
     this.surfaceDirty = true;
@@ -244,6 +246,7 @@ export class Game implements GameActions {
     const s = this.session;
     if (!s.history.undo()) return;
     s.onEdit("rock");
+    s.onEdit("plants");
     s.onEdit("springs");
   }
   setBrush(radius: number): void {
@@ -308,8 +311,9 @@ export class Game implements GameActions {
       s.rocks.update();
     }
     this.plantClock += dt;
-    if (this.plantClock > PLANT_REFRESH_S) {
+    if (this.plantClock > PLANT_REFRESH_S || (s.plantDirty && this.plantClock > 0.2)) {
       this.plantClock = 0;
+      s.plantDirty = false;
       s.plants.update();
     }
     this.wallClock += dt;

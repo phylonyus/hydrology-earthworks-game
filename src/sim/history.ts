@@ -4,7 +4,7 @@ import type { WaterSource, World } from "./world";
 const MAX_STROKES = 30;
 
 interface Stroke {
-  cells: Map<number, { soil: SoilColumn; rock: number }>;
+  cells: Map<number, { soil: SoilColumn; rock: number; cover: number }>;
   sources: WaterSource[];
 }
 
@@ -26,7 +26,7 @@ export class EditHistory {
   touch(i: number): void {
     const s = this.current;
     if (!s || s.cells.has(i)) return;
-    s.cells.set(i, { soil: this.world.soil.saveColumn(i), rock: this.world.rock[i] });
+    s.cells.set(i, { soil: this.world.soil.saveColumn(i), rock: this.world.rock[i], cover: this.world.cover[i] });
   }
 
   end(): void {
@@ -51,6 +51,7 @@ export class EditHistory {
     for (const [i, cell] of s.cells) {
       w.soil.restoreColumn(i, cell.soil);
       w.rock[i] = cell.rock;
+      w.cover[i] = cell.cover;
     }
     w.sources = s.sources;
     return true;

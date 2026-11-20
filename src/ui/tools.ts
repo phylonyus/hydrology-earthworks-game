@@ -1,17 +1,19 @@
 import * as THREE from "three";
 import type { Markers } from "../render/markers";
 import { type Pick, pickTerrain } from "../render/picking";
-import { dig, fill, forEachInBrush, placeRock, smooth, toggleSource } from "../sim/edits";
+import { dig, fill, forEachInBrush, placeRock, plant, smooth, toggleSource } from "../sim/edits";
 import type { EditHistory } from "../sim/history";
 import type { World } from "../sim/world";
 import type { CellPoint } from "./crossSection";
 
-export type Tool = "dig" | "fill" | "smooth" | "rock" | "spring" | "section";
+export type Tool = "dig" | "fill" | "smooth" | "rock" | "plant" | "spring" | "section";
 
 /** Peak edit rate at the brush centre (m per real second). */
 const DIG_RATE = 0.7;
 const FILL_RATE = 0.7;
 const ROCK_RATE = 1.0;
+/** Cover added per real second at the brush centre. */
+const PLANT_RATE = 1.5;
 const SPRING_RATE = 0.15; // m³/s
 /** Rocks place with a tighter footprint than the earth brush so lines of boulders stay narrow. */
 const ROCK_BRUSH_SCALE = 0.6;
@@ -21,6 +23,7 @@ const RING_COLORS: Record<Tool, number> = {
   fill: 0xffe082,
   smooth: 0xb0bec5,
   rock: 0xe0e0e0,
+  plant: 0x9ccc65,
   spring: 0x4fc3f7,
   section: 0xffd34d,
 };
@@ -32,7 +35,7 @@ export interface ToolTarget {
   history: EditHistory;
   epoch: number;
   /** Called after an edit changes terrain, rock, or springs. */
-  onEdit(kind: "terrain" | "rock" | "springs"): void;
+  onEdit(kind: "terrain" | "rock" | "plants" | "springs"): void;
   onSection(a: CellPoint, b: CellPoint): void;
 }
 
@@ -134,6 +137,10 @@ export class ToolController {
       case "rock":
         placeRock(t.world, h.x, h.y, radius, ROCK_RATE * dt);
         t.onEdit("rock");
+        break;
+      case "plant":
+        plant(t.world, h.x, h.y, radius, PLANT_RATE * dt);
+        t.onEdit("plants");
         break;
       default:
         break;
