@@ -14,6 +14,10 @@ const DY = [0, 0, -1, 1];
  */
 export class SlumpSolver {
   private readonly heights: Float32Array;
+  /** Height excess tolerated before material moves, per cell (m). */
+  private readonly talus: Float32Array;
+  /** Material available to move, per cell (m). */
+  private readonly available: Float32Array;
   private readonly moveOut: Float32Array;
   /** Share of moveOut going to each of 4 neighbours, index i * 4 + dir. */
   private readonly shares: Float32Array;
@@ -22,6 +26,8 @@ export class SlumpSolver {
   constructor(private readonly world: World) {
     const n = world.cells;
     this.heights = new Float32Array(n);
+    this.talus = new Float32Array(n);
+    this.available = new Float32Array(n);
     this.moveOut = new Float32Array(n);
     this.shares = new Float32Array(n * 4);
   }
@@ -34,11 +40,14 @@ export class SlumpSolver {
   private slumpSoil(epoch: number): void {
     const w = this.world;
     const p = w.params;
-    for (let i = 0; i < w.cells; i++) this.heights[i] = w.soilTop(i);
-    this.plan(
-      (i) => (w.water[i] > p.dryDepth ? p.soilReposeWet : p.soilReposeDry),
-      (i) => w.soil.total[i],
-    );
+    const talusDry = p.soilReposeDry * p.dx;
+    const talusWet = p.soilReposeWet * p.dx;
+    for (let i = 0; i < w.cells; i++) {
+      this.heights[i] = w.soilTop(i);
+      this.talus[i] = w.water[i] > p.dryDepth ? talusWet : talusDry;
+      this.available[i] = w.soil.total[i];
+    }
+    this.plan();
 
     const W = w.width;
     const removed = this.removed;
@@ -61,12 +70,16 @@ export class SlumpSolver {
 
   private slumpRock(): void {
     const w = this.world;
-    const p = w.params;
-    for (let i = 0; i < w.cells; i++) this.heights[i] = w.ground(i);
-    this.plan(
-      () => p.rockRepose,
-      (i) => w.rock[i],
-    );
+    const talus = w.params.rockRepose * w.params.dx;
+    let any = false;
+    for (let i = 0; i < w.cells; i++) {
+      this.heights[i] = w.ground(i);
+      this.talus[i] = talus;
+      this.available[i] = w.rock[i];
+      if (w.rock[i] > 0) any = true;
+    }
+    if (!any) return;
+    this.plan();
     const W = w.width;
     for (let i = 0; i < w.cells; i++) {
       const m = this.moveOut[i];
@@ -80,42 +93,44 @@ export class SlumpSolver {
   }
 
   /**
-   * Fill moveOut/shares from `heights`: each cell sheds part of its steepest excess slope,
-   * split among lower neighbours in proportion to their excess, limited by what it has.
+   * Fill moveOut/shares from heights/talus/available: each cell sheds part of its steepest
+   * excess slope, split among lower neighbours in proportion to their excess, limited by
+   * what it has.
    */
-  private plan(repose: (i: number) => number, available: (i: number) => number): void {
+  private plan(): void {
     const w = this.world;
-    const p = w.params;
+    const rate = w.params.slumpRate * 0.5;
     const W = w.width;
     const H = w.height;
     const h = this.heights;
-    const ex = [0, 0, 0, 0];
-    this.moveOut.fill(0);
+    const moveOut = this.moveOut;
+    const shares = this.shares;
+    moveOut.fill(0);
 
     for (let y = 0; y < H; y++) {
       for (let x = 0; x < W; x++) {
         const i = y * W + x;
-        const avail = available(i);
+        const avail = this.available[i];
         if (avail <= 0) continue;
-        const talus = repose(i) * p.dx;
-        let sum = 0;
-        let max = 0;
-        for (let d = 0; d < 4; d++) {
-          const nx = x + DX[d];
-          const ny = y + DY[d];
-          ex[d] = 0;
-          if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
-          const e = h[i] - h[ny * W + nx] - talus;
-          if (e > 0) {
-            ex[d] = e;
-            sum += e;
-            if (e > max) max = e;
-          }
-        }
-        if (sum <= 0) continue;
-        const move = Math.min(avail, p.slumpRate * max * 0.5);
-        this.moveOut[i] = move;
-        for (let d = 0; d < 4; d++) this.shares[i * 4 + d] = ex[d] / sum;
+        const hi = h[i] - this.talus[i];
+        // Excess over each neighbour (west, east, north, south); 0 at edges or when not steeper.
+        const e0 = x > 0 ? hi - h[i - 1] : 0;
+        const e1 = x < W - 1 ? hi - h[i + 1] : 0;
+        const e2 = y > 0 ? hi - h[i - W] : 0;
+        const e3 = y < H - 1 ? hi - h[i + W] : 0;
+        if (e0 <= 0 && e1 <= 0 && e2 <= 0 && e3 <= 0) continue;
+        const p0 = e0 > 0 ? e0 : 0;
+        const p1 = e1 > 0 ? e1 : 0;
+        const p2 = e2 > 0 ? e2 : 0;
+        const p3 = e3 > 0 ? e3 : 0;
+        const sum = p0 + p1 + p2 + p3;
+        const max = Math.max(p0, p1, p2, p3);
+        moveOut[i] = Math.min(avail, rate * max);
+        const o = i * 4;
+        shares[o] = p0 / sum;
+        shares[o + 1] = p1 / sum;
+        shares[o + 2] = p2 / sum;
+        shares[o + 3] = p3 / sum;
       }
     }
   }

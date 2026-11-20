@@ -69,4 +69,22 @@ describe("surface flow", () => {
     }
     expect(worst).toBeLessThan(0.05);
   });
+
+  it("closes the full water budget with rain, springs, infiltration and evaporation", () => {
+    const w = makeWorld(30, 30, (x, y) => 0.03 * y + 0.1 * Math.sin(x), {
+      infiltration: [4e-5, 1e-5, 2e-6],
+      evaporation: 1e-6,
+    });
+    w.openEdges.south = true;
+    w.rainRate = 2e-5;
+    w.sources = [{ x: 15, y: 2, rate: 0.05 }];
+    const sim = new Simulation(w);
+    sim.erosionEnabled = false;
+    const before = w.totalWater();
+    sim.advance(300);
+    const b = sim.hydrology.budget;
+    const expected = before + b.rain + b.sources - b.infiltrated - b.evaporated - sim.flow.outflow.water;
+    expect(b.infiltrated).toBeGreaterThan(0);
+    expect(relErr(w.totalWater(), expected)).toBeLessThan(1e-3);
+  });
 });

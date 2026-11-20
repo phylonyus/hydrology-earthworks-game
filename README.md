@@ -22,6 +22,7 @@ npm run build
 | Key | Action | Key | Action |
 | --- | --- | --- | --- |
 | 1–6 | dig, fill, smooth, rocks, spring, cross-section | Space | pause |
+| Ctrl+Z | undo last stroke | | |
 | `[` `]` | brush size | R | cycle rain |
 | T | storm (cloudburst plus creek flood) | O | cycle overlay |
 | H | toggle help | | |
@@ -56,12 +57,15 @@ src/sim/       Pure simulation, no DOM. Everything is flat typed arrays.
   simulation.ts  Adaptive substepping and process clocks
   terrain.ts     Procedural degraded valley
   edits.ts       Player edits
+  history.ts     Per-stroke undo journal
+  metrics.ts     Windowed outflow, sediment yield and cover readouts
   weather.ts     Rain levels and storms
-src/render/    Three.js views of the world (terrain, water, rocks, strata walls, markers, rain)
+src/render/    Three.js views of the world (terrain, water, rocks, shrubs, strata walls, markers, rain)
 src/ui/        DOM panels, tool input, cross-section panel
 src/game.ts    Session (world + views) and the frame loop
 test/          Physics invariants: mass conservation, lake at rest, Manning flow, pond stability,
-               grain sorting, dam ponding, headcut migration. Run `BENCH=1 npm test` for timing.
+               grain sorting, dam ponding, headcut migration, Zuni bowl armoring, undo.
+               Run `BENCH=1 npm test` for timing.
 tools/         Playwright screenshot and input smoke-test scripts (need `npm run dev` running)
 ```
 

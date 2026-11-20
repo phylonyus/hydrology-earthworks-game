@@ -7,7 +7,6 @@ export const SILT_COLOR: RGB = [0.58, 0.5, 0.4];
 export const CLAY_COLOR: RGB = [0.66, 0.36, 0.24];
 export const ROCK_COLOR: RGB = [0.48, 0.47, 0.45];
 export const BEDROCK_COLOR: RGB = [0.36, 0.34, 0.36];
-export const WATER_COLOR: RGB = [0.2, 0.45, 0.6];
 /** Dryland grass/shrub cover: dry and lush ends, mixed by local moisture. */
 export const VEG_DRY: RGB = [0.47, 0.5, 0.26];
 export const VEG_LUSH: RGB = [0.24, 0.42, 0.16];

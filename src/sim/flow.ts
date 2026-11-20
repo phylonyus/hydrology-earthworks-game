@@ -21,7 +21,8 @@ const THETA = 0.8;
  * `qBar` is the θ-weighted previous flux; friction uses the face's own previous flux `q`.
  */
 function inertialFlux(q: number, qBar: number, hf: number, slope: number, n: number, dt: number, g: number): number {
-  const qn = (qBar - g * hf * dt * slope) / (1 + (g * dt * n * n * Math.abs(q)) / Math.pow(hf, 7 / 3));
+  const hf73 = hf * hf * Math.cbrt(hf); // hf^(7/3), much cheaper than Math.pow
+  const qn = (qBar - g * hf * dt * slope) / (1 + (g * dt * n * n * Math.abs(q)) / hf73);
   const qMax = FROUDE_LIMIT * hf * Math.sqrt(g * hf);
   return qn > qMax ? qMax : qn < -qMax ? -qMax : qn;
 }
