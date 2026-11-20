@@ -33,7 +33,10 @@ export interface Stats {
   /** True while the opening fast-forward fills the creek. */
   warming: boolean;
   outflow: number;
-  sedimentOut: number;
+  /** m³/h */
+  sedimentYield: number;
+  /** 0..1 */
+  cover: number;
   waterOnLand: number;
 }
 
@@ -163,7 +166,8 @@ export class Controls {
         ? `${st.achievedSpeed.toFixed(0)}×`
         : "paused";
     $("stat-outflow").textContent = `${st.outflow.toFixed(2)} m³/s`;
-    $("stat-sediment").textContent = formatVolume(st.sedimentOut);
+    $("stat-sediment").textContent = `${st.sedimentYield.toFixed(st.sedimentYield < 10 ? 1 : 0)} m³/h`;
+    $("stat-cover").textContent = `${(st.cover * 100).toFixed(0)}%`;
     $("stat-water").textContent = formatVolume(st.waterOnLand);
   }
 }

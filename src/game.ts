@@ -8,6 +8,7 @@ import { type Overlay, TerrainView } from "./render/terrainView";
 import { WallView } from "./render/wallView";
 import { WaterView } from "./render/waterView";
 import { EditHistory } from "./sim/history";
+import { Metrics } from "./sim/metrics";
 import { defaultParams } from "./sim/params";
 import { Simulation } from "./sim/simulation";
 import { defaultValley, generateValley } from "./sim/terrain";
@@ -26,6 +27,8 @@ const ROCK_REFRESH_S = 0.5;
 const PLANT_REFRESH_S = 1.5;
 /** Simulated seconds fast-forwarded (without erosion) so a new valley opens with the creek flowing. */
 const WARMUP_S = 600;
+/** Half-width of the box around the camera target that rain streaks fill (m). */
+const RAIN_EXTENT = 140;
 
 /** One world and everything drawn from it; replaced wholesale on "New valley". */
 class Session implements ToolTarget {
@@ -41,6 +44,7 @@ class Session implements ToolTarget {
   readonly markers: Markers;
   readonly section: CrossSectionPanel;
   readonly history: EditHistory;
+  readonly metrics: Metrics;
   rockDirty = true;
   wallDirty = true;
   /** Terrain and water meshes need rebuilding (sim advanced, edit, or overlay change). */
@@ -63,6 +67,7 @@ class Session implements ToolTarget {
     this.markers = new Markers(this.world);
     this.section = new CrossSectionPanel(this.world, onSectionClosed);
     this.history = new EditHistory(this.world);
+    this.metrics = new Metrics(this.sim);
     this.group.add(
       this.terrain.mesh,
       this.water.mesh,
@@ -87,6 +92,40 @@ class Session implements ToolTarget {
 
   onSection(a: CellPoint, b: CellPoint): void {
     this.section.show(a, b);
+  }
+
+  get warming(): boolean {
+    return this.warmupLeft > 0;
+  }
+
+  /**
+   * Advance up to `target` simulated seconds, stopping early once `budgetMs` of real time is
+   * spent. While warming up, runs the warm-up instead. Returns simulated seconds advanced.
+   */
+  step(target: number, budgetMs = Infinity): number {
+    if (this.warming) target = this.warmupLeft;
+    const start = performance.now();
+    let done = 0;
+    while (done < target && performance.now() - start < budgetMs) {
+      const dt = this.sim.advance(Math.min(10, target - done), 1);
+      this.weather.update(dt);
+      done += dt;
+    }
+    if (this.warming) {
+      this.warmupLeft = Math.max(0, this.warmupLeft - done);
+      if (!this.warming) this.endWarmup();
+    }
+    if (done > 0) {
+      this.metrics.update();
+      this.wallDirty = this.surfaceDirty = true;
+    }
+    return done;
+  }
+
+  /** Erosion switches on, with a clean erosion record, once the creek has established. */
+  private endWarmup(): void {
+    this.sim.erosionEnabled = true;
+    this.world.bedChange.fill(0);
   }
 
   /** Centre elevation, for framing the camera. */
@@ -127,15 +166,13 @@ export class Game implements GameActions {
   private rockClock = 0;
   private plantClock = Infinity;
   private achievedSpeed = 0;
-  private outflowRate = 0;
-  private lastOutflow = 0;
   private lastStorming = false;
 
   constructor(canvas: HTMLCanvasElement) {
     this.stage = new Stage(canvas, MAP_SIZE, 8);
     this.session = this.createSession();
     this.stage.controls.target.y = this.session.centerHeight();
-    this.rain = new RainView(140);
+    this.rain = new RainView(RAIN_EXTENT);
     this.stage.scene.add(this.rain.lines);
     this.tools = new ToolController(canvas, this.stage.camera, () => this.session);
     this.controls = new Controls(this, () => this.controlState());
@@ -196,7 +233,6 @@ export class Game implements GameActions {
     this.session.dispose();
     this.seed++;
     this.session = this.createSession();
-    this.lastOutflow = 0;
     this.controls.sync();
   }
   setTool(tool: Tool): void {
@@ -218,19 +254,9 @@ export class Game implements GameActions {
   /** Synchronously advance the simulation (finishing any warm-up first). For scripts and testing. */
   fastForward(seconds: number): void {
     const s = this.session;
-    if (s.warmupLeft > 0) {
-      s.sim.advance(s.warmupLeft);
-      s.warmupLeft = 1e-9;
-      this.warmUp(s);
-    }
-    let done = 0;
-    while (done < seconds) {
-      const step = s.sim.advance(Math.min(10, seconds - done));
-      s.weather.update(step);
-      done += step;
-    }
-    s.rockDirty = s.wallDirty = s.surfaceDirty = true;
-    this.lastOutflow = s.sim.flow.outflow.water;
+    if (s.warming) s.step(Infinity);
+    if (seconds > 0) s.step(seconds);
+    s.rockDirty = true;
   }
 
   // --- Frame loop ---
@@ -241,16 +267,9 @@ export class Game implements GameActions {
     const s = this.session;
 
     this.tools.frame(dt);
-    const warming = s.warmupLeft > 0;
-    const simDone = warming ? this.warmUp(s) : this.paused ? 0 : this.stepSimulation(dt * this.speed);
+    const warming = s.warming;
+    const simDone = warming || !this.paused ? s.step(dt * this.speed, SIM_BUDGET_MS) : 0;
     this.achievedSpeed += ((dt > 0 ? simDone / dt : 0) - this.achievedSpeed) * 0.1;
-    if (simDone > 0) {
-      const out = s.sim.flow.outflow.water;
-      this.outflowRate += ((out - this.lastOutflow) / simDone - this.outflowRate) * 0.1;
-      this.lastOutflow = out;
-      s.wallDirty = true;
-      s.surfaceDirty = true;
-    }
 
     if (s.surfaceDirty) {
       s.surfaceDirty = false;
@@ -266,9 +285,10 @@ export class Game implements GameActions {
       timeSeconds: s.sim.time,
       achievedSpeed: this.paused && !warming ? 0 : this.achievedSpeed,
       warming,
-      outflow: this.outflowRate,
-      sedimentOut: s.sim.flow.outflow.sediment.reduce((a, b) => a + b, 0),
-      waterOnLand: s.world.totalWater(),
+      outflow: s.metrics.outflow,
+      sedimentYield: s.metrics.sedimentYield,
+      cover: s.metrics.cover,
+      waterOnLand: s.metrics.waterOnLand,
     });
     if (s.weather.storming !== this.lastStorming) {
       this.lastStorming = s.weather.storming;
@@ -278,31 +298,7 @@ export class Game implements GameActions {
     requestAnimationFrame((t) => this.frame(t));
   }
 
-  /** Run the warm-up fast-forward; erosion switches on (with a clean record) when it ends. */
-  private warmUp(s: Session): number {
-    const done = this.stepSimulation(s.warmupLeft);
-    s.warmupLeft -= done;
-    if (s.warmupLeft <= 1e-6) {
-      s.warmupLeft = 0;
-      s.sim.erosionEnabled = true;
-      s.world.bedChange.fill(0);
-    }
-    return done;
-  }
-
-  /** Advance the sim toward `target` seconds within the frame budget; returns seconds simulated. */
-  private stepSimulation(target: number): number {
-    const s = this.session;
-    const start = performance.now();
-    let done = 0;
-    while (done < target && performance.now() - start < SIM_BUDGET_MS) {
-      const step = s.sim.advance(target - done, 1);
-      s.weather.update(step);
-      done += step;
-    }
-    return done;
-  }
-
+  /** Refresh the slower-changing views on their own clocks. Rocks refresh regularly because slumping moves them. */
   private updatePeriodic(dt: number): void {
     const s = this.session;
     this.rockClock += dt;
