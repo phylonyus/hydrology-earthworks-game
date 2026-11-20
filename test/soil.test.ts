@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { GRAIN_CLASSES, ORGANIC } from "../src/sim/params";
-import { SoilLayers } from "../src/sim/soil";
+import { SoilLayers, TOPSOIL_DEPTH } from "../src/sim/soil";
 
 describe("SoilLayers", () => {
   it("merges deposits within an epoch and starts new layers across epochs", () => {
@@ -47,18 +47,32 @@ describe("SoilLayers", () => {
     expect(s.total[0]).toBeCloseTo(1.7);
   });
 
-  it("mixes litter into the top layer and decomposes it from there, conserving thickness", () => {
+  it("splits a thick top layer so litter builds a distinct 10 cm topsoil", () => {
     const s = new SoilLayers(1, 4);
-    s.pushLayer(0, 0.2, [1, 0, 0, 0], 0);
-    s.pushLayer(0, 0.1, [0, 1, 0, 0], 3);
-    s.mixIntoTop(0, ORGANIC, 0.01, 7); // a different epoch, but it still mixes in
+    s.pushLayer(0, 0.5, [1, 0, 0, 0], 0);
+    expect(s.mixIntoTopsoil(0, ORGANIC, 0.01)).toBe(true);
     expect(s.count[0]).toBe(2);
-    expect(s.topFrac(0, ORGANIC)).toBeCloseTo(0.01 / 0.11);
-    expect(s.total[0]).toBeCloseTo(0.31);
-    expect(s.removeFromTop(0, ORGANIC, 0.004)).toBeCloseTo(0.004);
-    expect(s.topFrac(0, ORGANIC)).toBeCloseTo(0.006 / 0.106);
-    expect(s.removeFromTop(0, ORGANIC, 1)).toBeCloseTo(0.006); // only what is there
-    expect(s.topFrac(0, ORGANIC)).toBeCloseTo(0);
-    expect(s.total[0]).toBeCloseTo(0.3);
+    expect(s.thick[1]).toBeCloseTo(TOPSOIL_DEPTH + 0.01);
+    expect(s.topFrac(0, ORGANIC)).toBeCloseTo(0.01 / (TOPSOIL_DEPTH + 0.01));
+    expect(s.total[0]).toBeCloseTo(0.51);
+    // Decomposition takes humus back out of the topsoil, never more than is there.
+    expect(s.removeFromTopsoil(0, ORGANIC, 0.004)).toBeCloseTo(0.004);
+    expect(s.thick[1] * s.frac[1 * GRAIN_CLASSES + ORGANIC]).toBeCloseTo(0.006);
+    const rest = s.topsoilAmount(0, ORGANIC);
+    expect(s.removeFromTopsoil(0, ORGANIC, 1)).toBeCloseTo(rest);
+    expect(s.topsoilFrac(0, ORGANIC)).toBeLessThan(0.005); // the thinned layer brings a little more into the window
+  });
+
+  it("shares litter among thin layers in the topsoil instead of swamping a fresh deposit", () => {
+    const s = new SoilLayers(1, 4);
+    s.pushLayer(0, 0.1, [1, 0, 0, 0], 0);
+    s.pushLayer(0, 0.02, [0, 1, 0, 0], 5); // a 2 cm flood deposit
+    s.mixIntoTopsoil(0, ORGANIC, 0.01);
+    expect(s.count[0]).toBe(2);
+    expect(s.total[0]).toBeCloseTo(0.13);
+    // The deposit holds a fifth of the topsoil, so it gets about a fifth of the litter.
+    expect(s.thick[1] * s.frac[1 * GRAIN_CLASSES + ORGANIC]).toBeCloseTo(0.002, 4);
+    // The 10 cm window now spans the 2.2 cm deposit and 7.8 cm of the thickened layer below.
+    expect(s.topsoilFrac(0, ORGANIC)).toBeCloseTo(0.002 / 0.1 + (0.078 * 0.008) / 0.108 / 0.1, 4);
   });
 });

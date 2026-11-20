@@ -1,4 +1,4 @@
-import { GRAIN_CLASSES, type SimParams } from "./params";
+import { GRAIN_CLASSES, ORGANIC, type SimParams } from "./params";
 import { SoilLayers } from "./soil";
 
 /** Which domain edges let water and sediment leave. */
@@ -128,6 +128,12 @@ export class World {
     let s = 0;
     for (let i = 0; i < this.cells; i++) s += this.water[i];
     return s * this.params.dx * this.params.dx;
+  }
+
+  /** Plant-available water the root zone holds when full (m): more where the topsoil has humus. */
+  moistureCapacityAt(i: number): number {
+    const p = this.params;
+    return p.moistureCapacity * (1 + p.organicWaterHolding * this.soil.topsoilFrac(i, ORGANIC));
   }
 
   /** Suspended load of all classes at cell i (m of solid thickness). */

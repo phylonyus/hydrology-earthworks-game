@@ -52,9 +52,12 @@ export interface Stats {
   soilLost: number;
   /** 0..1 */
   cover: number;
+  /** Topsoil organic fraction now and at the start (0..1). */
+  humus: number;
+  humusStart: number;
 }
 
-const OVERLAYS: Overlay[] = ["none", "erosion", "depth", "speed", "sediment", "moisture", "watertable", "cover"];
+const OVERLAYS: Overlay[] = ["none", "erosion", "depth", "speed", "sediment", "moisture", "watertable", "cover", "humus"];
 const TOOLS: Tool[] = ["dig", "fill", "smooth", "rock", "plant", "spring", "section"];
 
 const LEGENDS: Partial<Record<Overlay, { ramp: string; lo: string; hi: string }>> = {
@@ -64,6 +67,7 @@ const LEGENDS: Partial<Record<Overlay, { ramp: string; lo: string; hi: string }>
   sediment: { ramp: "linear-gradient(90deg,#eef2f7,#1559a0)", lo: "clear", hi: "muddy" },
   moisture: { ramp: "linear-gradient(90deg,#eef2f7,#1559a0)", lo: "dry", hi: "saturated" },
   cover: { ramp: "linear-gradient(90deg,#d9e6bf,#40731f)", lo: "sparse", hi: "full cover" },
+  humus: { ramp: "linear-gradient(90deg,#e8dcc0,#3d2a1a)", lo: "bare mineral", hi: "5%+ humus" },
   watertable: { ramp: "linear-gradient(90deg,#1559a0,#eef2f7)", lo: "at surface", hi: "8 m+ deep" },
 };
 
@@ -212,6 +216,10 @@ export class Controls {
     $("stat-soil").classList.toggle("up", soil > 1);
     $("stat-soil").classList.toggle("down", soil < -1);
     $("stat-cover").textContent = `${(st.cover * 100).toFixed(0)}%`;
+    const humusChange = (st.humus - st.humusStart) * 100;
+    $("stat-humus").textContent = `${(st.humus * 100).toFixed(2)}% (${signed(humusChange, 2, "")})`;
+    $("stat-humus").classList.toggle("up", humusChange > 0.005);
+    $("stat-humus").classList.toggle("down", humusChange < -0.005);
   }
 
   /** Briefly show a message across the top of the screen. */

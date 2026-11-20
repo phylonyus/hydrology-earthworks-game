@@ -1,4 +1,5 @@
 import type { Simulation } from "./simulation";
+import { ORGANIC } from "./params";
 import { GRASS, SHRUB, TREE } from "./vegetation";
 
 /**
@@ -27,6 +28,10 @@ export class Metrics {
   outflow = 0;
   /** Mean vegetation cover (0..1). */
   cover = 0;
+  /** Mean organic fraction of the topsoil (0..1): how healthy the soil is. */
+  humus = 0;
+  /** Topsoil organic fraction at the start. */
+  humusStart = 0;
   private headStart = 0;
   private rechargeStart = 0;
   private soilLostStart = 0;
@@ -42,6 +47,7 @@ export class Metrics {
     this.headStart = this.meanHead();
     this.rechargeStart = hydrology.budget.recharge;
     this.soilLostStart = this.netExport();
+    this.humusStart = this.meanHumus();
     this.update();
   }
 
@@ -56,6 +62,20 @@ export class Metrics {
     let cover = 0;
     for (let i = 0; i < world.cells; i++) cover += world.cover[i];
     this.cover = cover / world.cells;
+    this.humus = this.meanHumus();
+  }
+
+  /** Mean topsoil organic fraction over cells that have soil. */
+  private meanHumus(): number {
+    const soil = this.sim.world.soil;
+    let sum = 0;
+    let n = 0;
+    for (let i = 0; i < soil.cells; i++) {
+      if (soil.count[i] === 0) continue;
+      sum += soil.topsoilFrac(i, ORGANIC);
+      n++;
+    }
+    return n > 0 ? sum / n : 0;
   }
 
   private netExport(): number {

@@ -56,6 +56,7 @@ winter rains, and long dry spells in between.
 | Headcuts | Plunge-pool power from the fall height, cushioned by pool depth, plus wet/dry repose slumping | Steps migrate upstream. Armoring them (a Zuni bowl) stops them. |
 | Structures | Loose rock is a porous layer: pore storage plus high pore roughness. Placed by pouring: each rock rolls to rest at the repose angle. | Dams pond water and leak, get undercut, and get flanked. |
 | Flood sediment | Inlet surges carry 4% sediment by volume. The soil score is a net balance: trapped minus exported. | Check dams fill in from upstream, not only by eroding your own map. |
+| Soil organic matter | A fourth sediment class next to sand, silt and clay. Dead plants become litter mixed into the topsoil; plants a flood tears out become suspended organic load that settles in slack water. Humus decomposes (faster when moist), holds water, infiltrates fast and feeds growth. | Vegetation builds healthy soil, which grows more vegetation; ponds collect dark, rich muck. |
 | Infiltration | Root-zone bucket, with percolation straight through once it's full. Field-capacity drainage. Seasonal PET drives evaporation. | Ponded water recharges the aquifer, which is the core restoration loop. |
 | Groundwater | Dupuit unconfined aquifer on a 4× coarse grid. Recharge, root uptake, seepage where the table meets the surface, regional throughflow. | Raising the water table makes springs and lets riparian trees establish. |
 | Plants | Biomass fields for grass, shrub and riparian tree types. They differ in water stress, rooting depth, groundwater use, seed dispersal, competition, and flood damage. | Plants spread where your earthworks put water. Cover feeds back into roughness, cohesion and infiltration. |
@@ -90,7 +91,8 @@ src/ui/        DOM panels, tool input, cross-section panel
 src/game.ts    Session (scenario + views) and the frame loop
 test/          Invariants and behaviours: water, sediment and aquifer mass balance, lake at rest,
                Manning flow, pond stability, sorting, dam ponding, headcut migration, Zuni bowl,
-               plant growth and spread, phreatophytes, flood/dry cycling, undo.
+               isotropic channel cutting, poured-rock piles, plant growth and spread,
+               phreatophytes, litter/humus cycle, flood/dry cycling, undo.
                Run `BENCH=1 npm test` for timing.
 tools/         Playwright screenshot and input smoke-test scripts (need `npm run dev` running)
 ```

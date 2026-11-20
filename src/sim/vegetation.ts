@@ -1,4 +1,5 @@
 import type { Groundwater } from "./groundwater";
+import { GRAIN_CLASSES, ORGANIC } from "./params";
 import type { World } from "./world";
 
 const DAY = 86400;
@@ -118,6 +119,9 @@ export class Vegetation {
   private readonly seeds: Float32Array;
   private readonly scratch: Float32Array;
 
+  /** Organic matter flows (m³ of humus): litter into topsoil, plants washed away, decomposition. */
+  readonly organicBudget = { litter: 0, washedAway: 0, decomposed: 0 };
+
   constructor(
     private readonly world: World,
     private readonly groundwater: Groundwater,
@@ -158,6 +162,7 @@ export class Vegetation {
     const days = dt / DAY;
     this.disturb();
     for (let k = PLANT_TYPES.length - 1; k >= 0; k--) this.grow(k, days, dt);
+    this.decompose(dt);
     this.updateCover();
     this.rememberBed();
   }
@@ -184,6 +189,7 @@ export class Vegetation {
         const smother = k === TREE ? 1 : p.vegBurialDepth * (1 + 3 * k);
         if (bedChange > 0) keep *= Math.max(0, 1 - bedChange / smother);
         if (bedChange < -0.05) keep *= 0.2;
+        if (keep < 1) this.returnToSoil(i, b[i] * (1 - keep));
         b[i] *= keep;
       }
     }
@@ -193,7 +199,7 @@ export class Vegetation {
     const w = this.world;
     const t = PLANT_TYPES[k];
     const b = this.biomass[k];
-    const cap = w.params.moistureCapacity;
+    const p = w.params;
     const [lo, hi] = t.moistureRange;
     this.computeSeedPressure(k);
     const seeds = this.seeds;
@@ -201,6 +207,7 @@ export class Vegetation {
 
     for (let i = 0; i < w.cells; i++) {
       if (w.rock[i] > 0.05 || w.soil.count[i] === 0) {
+        if (b[i] > 0) this.returnToSoil(i, b[i]);
         b[i] = 0;
         continue;
       }
@@ -210,7 +217,7 @@ export class Vegetation {
       for (let j = k; j < PLANT_TYPES.length; j++) used += this.biomass[j][i] / PLANT_TYPES[j].maxBiomass;
       const space = Math.max(0, 1 - used);
 
-      const moist = w.moisture[i] / cap;
+      const moist = w.moisture[i] / w.moistureCapacityAt(i);
       const soilWater = smoothstep(lo, hi, moist);
       // Groundwater counts fully once the table is a metre inside rooting depth. Phreatophytes
       // lean on it, so dry soil alone only half-sustains them.
@@ -221,9 +228,15 @@ export class Vegetation {
       // Standing water drowns all but the trees.
       const flooded = k !== TREE && w.surfaceDepth(i) > 0.3 ? 0.05 : 0;
       const canEstablish = moist >= t.establishMoisture ? 1 : 0;
-      const gain = t.growth * water * occ * space + t.establishment * canEstablish * water * seeds[i] * space;
+      // Humus feeds growth.
+      const fertility = 1 + p.organicFertility * w.soil.topsoilFrac(i, ORGANIC);
+      const gain = (t.growth * water * occ * space + t.establishment * canEstablish * water * seeds[i] * space) * fertility;
       const loss = (t.dieback * (1 - water) + flooded) * occ;
-      b[i] = Math.max(0, b[i] + (gain - loss) * t.maxBiomass * days);
+      const grown = b[i] + gain * t.maxBiomass * days;
+      const died = Math.min(grown, loss * t.maxBiomass * days);
+      b[i] = grown - died;
+      // What dies back becomes litter.
+      if (died > 0) this.returnToSoil(i, died, false);
 
       // Transpiration: soil water first, the rest from the water table if roots reach it.
       const demand = transpire * occ * water;
@@ -234,6 +247,36 @@ export class Vegetation {
         if (gwWater > 0) w.gwUptake[i] += demand - fromSoil;
       }
     }
+  }
+
+  /**
+   * Dead plant matter (kg/m²) becomes organic matter: carried off as suspended load when a flood
+   * takes it (and `wash` is set), otherwise litter worked into the topsoil.
+   */
+  private returnToSoil(i: number, kg: number, wash = true): void {
+    const w = this.world;
+    const humus = kg / w.params.humusDensity;
+    if (humus <= 0) return;
+    if (wash && w.water[i] > w.params.dryDepth) {
+      w.sediment[i * GRAIN_CLASSES + ORGANIC] += humus;
+      this.organicBudget.washedAway += humus * w.params.dx * w.params.dx;
+    } else if (w.soil.mixIntoTopsoil(i, ORGANIC, humus)) {
+      this.organicBudget.litter += humus * w.params.dx * w.params.dx;
+    }
+  }
+
+  /** Topsoil humus decomposes, faster in moist soil. */
+  private decompose(dt: number): void {
+    const w = this.world;
+    const p = w.params;
+    let total = 0;
+    for (let i = 0; i < w.cells; i++) {
+      const have = w.soil.topsoilAmount(i, ORGANIC);
+      if (have <= 0) continue;
+      const wet = Math.min(1, w.moisture[i] / w.moistureCapacityAt(i));
+      total += w.soil.removeFromTopsoil(i, ORGANIC, have * Math.min(1, p.organicDecay * dt * (0.2 + 0.8 * wet)));
+    }
+    this.organicBudget.decomposed += total * p.dx * p.dx;
   }
 
   /** Seed pressure for type k: neighbourhood occupancy (box-blurred) plus seed rain from outside. */

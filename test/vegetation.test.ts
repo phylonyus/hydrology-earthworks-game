@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Groundwater } from "../src/sim/groundwater";
+import { GRAIN_CLASSES, ORGANIC } from "../src/sim/params";
 import { GRASS, SHRUB, TREE, Vegetation } from "../src/sim/vegetation";
 import type { World } from "../src/sim/world";
 import { makeWorld } from "./helpers";
@@ -68,5 +69,75 @@ describe("Vegetation", () => {
     w.peakShear.fill(40);
     veg.step(60);
     expect(veg.total(GRASS)).toBeLessThan(0.3 * w.cells * 0.2);
+  });
+});
+
+describe("Soil organic matter", () => {
+  /** World with a 20 cm topsoil over deep subsoil, so litter mixes into a realistic layer. */
+  function withTopsoil(): { w: World; veg: Vegetation } {
+    const { w, veg } = setup(8);
+    for (let i = 0; i < w.cells; i++) w.soil.pushLayer(i, 0.2, [0.7, 0.2, 0.1, 0], 0);
+    return { w, veg };
+  }
+
+  it("grass dying back in drought leaves litter that builds topsoil humus and water-holding capacity", () => {
+    const { w, veg } = withTopsoil();
+    const i = w.index(20, 20);
+    const capBefore = w.moistureCapacityAt(i);
+    veg.initialise((k) => (k === GRASS ? 0.4 : 0));
+    for (let d = 0; d < 60; d++) {
+      w.moisture.fill(0);
+      veg.step(DAY);
+    }
+    expect(veg.total(GRASS)).toBeLessThan(0.1 * w.cells);
+    expect(w.soil.topsoilFrac(i, ORGANIC)).toBeGreaterThan(0.005);
+    expect(w.moistureCapacityAt(i)).toBeGreaterThan(capBefore * 1.04);
+    expect(veg.organicBudget.litter).toBeGreaterThan(0);
+  });
+
+  it("plants a flood tears out become organic suspended load", () => {
+    const { w, veg } = withTopsoil();
+    veg.initialise((k) => (k === GRASS ? 0.4 : 0));
+    const i = w.index(20, 20);
+    w.water[i] = 0.3;
+    w.peakShear[i] = 40; // well past what grass withstands
+    veg.step(600);
+    expect(veg.biomass[GRASS][i]).toBeLessThan(0.1);
+    expect(w.sediment[i * GRAIN_CLASSES + ORGANIC]).toBeGreaterThan(0.2 / w.params.humusDensity);
+    expect(veg.organicBudget.washedAway).toBeGreaterThan(0);
+  });
+
+  it("humus decomposes, faster in moist soil", () => {
+    const decay = (moist: boolean) => {
+      const { w, veg } = withTopsoil();
+      for (let i = 0; i < w.cells; i++) w.soil.mixIntoTopsoil(i, ORGANIC, 0.01);
+      const i = w.index(20, 20);
+      const before = w.soil.topsoilAmount(i, ORGANIC);
+      for (let d = 0; d < 365; d++) {
+        // Damp but below what seedlings need, so no new plants add litter.
+        w.moisture.fill(moist ? 0.25 * w.moistureCapacityAt(i) : 0);
+        veg.step(DAY);
+      }
+      return 1 - w.soil.topsoilAmount(i, ORGANIC) / before;
+    };
+    const wet = decay(true);
+    const dry = decay(false);
+    expect(wet).toBeGreaterThan(0.05);
+    expect(wet).toBeLessThan(0.2);
+    expect(dry).toBeLessThan(wet * 0.6);
+  });
+
+  it("humus speeds plant growth", () => {
+    const grow = (humus: number) => {
+      const { w, veg } = withTopsoil();
+      for (let i = 0; i < w.cells; i++) w.soil.mixIntoTopsoil(i, ORGANIC, humus);
+      veg.initialise((k) => (k === SHRUB ? 0.2 : 0));
+      for (let d = 0; d < 60; d++) {
+        w.moisture.fill(w.moistureCapacityAt(0) * 0.8);
+        veg.step(DAY);
+      }
+      return veg.total(SHRUB);
+    };
+    expect(grow(0.01)).toBeGreaterThan(grow(0) * 1.05);
   });
 });

@@ -69,6 +69,16 @@ export interface SimParams {
    */
   surgeSediment: PerClass;
 
+  // --- Soil organic matter ---
+  /** Root-zone water-holding gain per unit topsoil organic fraction (capacity × (1 + this·f)). */
+  organicWaterHolding: number;
+  /** Plant growth gain per unit topsoil organic fraction (nutrients). */
+  organicFertility: number;
+  /** Plant matter that leaves 1 m³ of humus once the fresh litter has rotted (kg/m³). */
+  humusDensity: number;
+  /** Decomposition rate of topsoil organic matter in moist soil (fraction per s). */
+  organicDecay: number;
+
   // --- Hydrology ---
   /** Saturated infiltration rate per grain class (m/s), mixed by top-layer fractions. */
   infiltration: PerClass;
@@ -140,6 +150,10 @@ export function defaultParams(): SimParams {
     slumpInterval: 0.5,
 
     surgeSediment: [0.015, 0.018, 0.007, 0.002],
+    organicWaterHolding: 8,
+    organicFertility: 8,
+    humusDensity: 600,
+    organicDecay: 0.2 / (365 * 86400), // ~20%/yr when moist, a fifth of that bone dry
     infiltration: [4e-5, 1e-5, 2e-6, 6e-5],
     moistureCapacity: 0.05,
     fieldCapacity: 0.6,

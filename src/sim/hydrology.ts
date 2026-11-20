@@ -51,7 +51,6 @@ export class HydrologySolver {
     const w = this.world;
     const p = w.params;
     const area = p.dx * p.dx;
-    const cap = p.moistureCapacity;
     const rain = w.rainRate * dt;
     const openEvap = w.pet * p.openWaterEvaporation * dt;
     let infiltrated = 0;
@@ -84,7 +83,7 @@ export class HydrologySolver {
         if (water <= 0) continue;
         if (w.soil.count[i] > 0) {
           const amount = Math.min(water, this.infiltrationRate(i) * dt);
-          const toRoots = Math.min(amount, cap - w.moisture[i]);
+          const toRoots = Math.max(0, Math.min(amount, w.moistureCapacityAt(i) - w.moisture[i]));
           water -= amount;
           w.moisture[i] += toRoots;
           infiltrated += amount;
@@ -114,8 +113,6 @@ export class HydrologySolver {
     const w = this.world;
     const p = w.params;
     const area = p.dx * p.dx;
-    const cap = p.moistureCapacity;
-    const fieldCap = p.fieldCapacity * cap;
     const drain = Math.min(1, p.drainageRate * dt);
     const soilEvap = w.pet * p.bareSoilEvaporation * dt;
     let soilEvaporated = 0;
@@ -123,6 +120,8 @@ export class HydrologySolver {
     for (let i = 0; i < w.cells; i++) {
       let m = w.moisture[i];
       if (m <= 0) continue;
+      const cap = w.moistureCapacityAt(i);
+      const fieldCap = p.fieldCapacity * cap;
       if (m > fieldCap) {
         const d = (m - fieldCap) * drain;
         m -= d;

@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { ARMOR_THICKNESS } from "../sim/erosion";
-import { GRAIN_CLASSES } from "../sim/params";
+import { GRAIN_CLASSES, ORGANIC } from "../sim/params";
 import type { World } from "../sim/world";
 import { bsplineGlsl, displaceByHeightfield, HeightTexture, makeGridGeometry } from "./heightfieldGeometry";
 import type { Simulation } from "../sim/simulation";
@@ -58,7 +58,16 @@ function mix(c: RGB, r: number, g: number, b: number, t: number): void {
   c[2] += (b - c[2]) * t;
 }
 
-export type Overlay = "none" | "erosion" | "depth" | "speed" | "moisture" | "sediment" | "watertable" | "cover";
+export type Overlay =
+  | "none"
+  | "erosion"
+  | "depth"
+  | "speed"
+  | "moisture"
+  | "sediment"
+  | "watertable"
+  | "cover"
+  | "humus";
 
 /** Strength of the overlay tint over the natural colours. */
 const OVERLAY_MIX = 0.82;
@@ -202,13 +211,21 @@ export class TerrainView {
         out[1] = 0.9 - 0.35 * w.cover[i];
         out[2] = 0.75 - 0.6 * w.cover[i];
         return 1;
+      case "humus": {
+        if (w.soil.count[i] === 0) return 0;
+        const t = Math.min(1, w.soil.topsoilFrac(i, ORGANIC) / 0.05);
+        out[0] = 0.91 - 0.67 * t;
+        out[1] = 0.86 - 0.7 * t;
+        out[2] = 0.75 - 0.65 * t;
+        return 1;
+      }
       case "watertable": {
         const depth = this.sim.groundwater.depthToWater(i);
         sequentialColor(1 - Math.min(1, Math.max(0, depth) / 8), out);
         return 1;
       }
       case "moisture":
-        sequentialColor(w.moisture[i] / w.params.moistureCapacity, out);
+        sequentialColor(w.moisture[i] / w.moistureCapacityAt(i), out);
         return 1;
       case "sediment": {
         const water = w.water[i];

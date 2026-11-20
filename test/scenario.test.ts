@@ -59,7 +59,8 @@ function run(label: string, build: (sc: Scenario) => void): Metrics {
       log(
         `${label} day ${t.day.toFixed(0)} woody ${(metrics.biomassChange * 100).toFixed(1)}% ` +
           `grass ${v.total(GRASS).toFixed(0)} shrub ${v.total(SHRUB).toFixed(0)} tree ${v.total(TREE).toFixed(1)} ` +
-          `table ${metrics.waterTableChange.toFixed(3)} recharge ${metrics.recharge.toFixed(0)} soilLost ${metrics.soilLost.toFixed(0)}`,
+          `table ${metrics.waterTableChange.toFixed(3)} recharge ${metrics.recharge.toFixed(0)} soilLost ${metrics.soilLost.toFixed(0)} ` +
+          `humus ${(metrics.humus * 100).toFixed(3)}% (start ${(metrics.humusStart * 100).toFixed(3)}%)`,
       );
     }
   }

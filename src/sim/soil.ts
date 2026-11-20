@@ -9,6 +9,9 @@ export interface SoilColumn {
   epoch: Uint32Array;
 }
 
+/** Depth of the biologically active topsoil that litter is mixed through (m). */
+export const TOPSOIL_DEPTH = 0.1;
+
 /** Layers thinner than this are dropped when exposed at the top. */
 const MIN_LAYER = 1e-5;
 
@@ -26,7 +29,6 @@ export class SoilLayers {
   readonly count: Uint8Array;
   /** Cached total soil thickness per cell. */
   readonly total: Float32Array;
-  private readonly unit = new Float64Array(G);
 
   constructor(cells: number, maxLayers: number) {
     this.cells = cells;
@@ -75,48 +77,6 @@ export class SoilLayers {
       this.epoch[s] = epoch;
       this.count[i] = c + 1;
     }
-    this.addToSlot(i, s, amounts, scale, amount);
-  }
-
-  /**
-   * Mix `amount` (m) of class k into the top layer whatever its epoch, as roots and burrowing
-   * stir litter into topsoil. Starts a layer on bare bedrock.
-   */
-  mixIntoTop(i: number, k: number, amount: number, epoch: number): void {
-    if (amount <= 0) return;
-    const one = this.unit;
-    one.fill(0);
-    one[k] = 1;
-    const s = this.topSlot(i);
-    if (s < 0) this.deposit(i, one, epoch, amount);
-    else this.addToSlot(i, s, one, amount, amount);
-  }
-
-  /** Remove up to `amount` (m) of class k from the top layer only (e.g. decomposing litter). Returns what was removed. */
-  removeFromTop(i: number, k: number, amount: number): number {
-    const s = this.topSlot(i);
-    if (s < 0 || amount <= 0) return 0;
-    const t = this.thick[s];
-    const have = t * this.frac[s * G + k];
-    const take = Math.min(have, amount);
-    if (take <= 0) return 0;
-    const nt = t - take;
-    if (nt <= MIN_LAYER) {
-      this.thick[s] = 0;
-      this.count[i]--;
-      this.total[i] = Math.max(0, this.total[i] - t);
-      return take;
-    }
-    for (let c = 0; c < G; c++) {
-      const a = t * this.frac[s * G + c] - (c === k ? take : 0);
-      this.frac[s * G + c] = a / nt;
-    }
-    this.thick[s] = nt;
-    this.total[i] -= take;
-    return take;
-  }
-
-  private addToSlot(i: number, s: number, amounts: ArrayLike<number>, scale: number, amount: number): void {
     const t = this.thick[s];
     const nt = t + amount;
     const f = s * G;
@@ -124,6 +84,99 @@ export class SoilLayers {
     this.thick[s] = nt;
     this.total[i] += amount;
   }
+
+  /**
+   * Fraction of class k in the topsoil: the top TOPSOIL_DEPTH, thickness-weighted across the
+   * layers it spans (sand if bare). This is what roots and soil life experience, so a
+   * millimetre-thin fresh deposit doesn't define the soil.
+   */
+  topsoilFrac(i: number, k: number): number {
+    let inside = 0;
+    let amount = 0;
+    this.forTopsoil(i, (s, part) => {
+      inside += part;
+      amount += part * this.frac[s * G + k];
+    });
+    return inside > 0 ? amount / inside : k === 0 ? 1 : 0;
+  }
+
+  /** Thickness of class k within the topsoil (m). */
+  topsoilAmount(i: number, k: number): number {
+    let amount = 0;
+    this.forTopsoil(i, (s, part) => (amount += part * this.frac[s * G + k]));
+    return amount;
+  }
+
+  /**
+   * Mix `amount` (m) of class k through the topsoil, as roots and burrowing stir litter in,
+   * shared among the layers it spans whatever their epoch. Returns false on bare bedrock.
+   */
+  mixIntoTopsoil(i: number, k: number, amount: number): boolean {
+    this.splitTopsoil(i);
+    let inside = 0;
+    this.forTopsoil(i, (_s, part) => (inside += part));
+    if (inside <= 0) return false;
+    if (amount <= 0) return true;
+    this.forTopsoil(i, (s, part) => this.changeClass(i, s, k, (amount * part) / inside));
+    return true;
+  }
+
+  /** Remove up to `amount` (m) of class k from the topsoil (decomposition). Returns what was removed. */
+  removeFromTopsoil(i: number, k: number, amount: number): number {
+    const have = this.topsoilAmount(i, k);
+    if (have <= 0 || amount <= 0) return 0;
+    const share = Math.min(1, amount / have);
+    let removed = 0;
+    this.forTopsoil(i, (s, part) => {
+      // Keep a sliver so a layer of pure humus never vanishes from the middle of the stack.
+      const take = Math.min(part * this.frac[s * G + k] * share, this.thick[s] - MIN_LAYER);
+      if (take > 0) {
+        this.changeClass(i, s, k, -take);
+        removed += take;
+      }
+    });
+    return removed;
+  }
+
+  /**
+   * Layers are uniform, so litter mixed into a thick top layer would spread through all of it.
+   * Split such a layer so its top TOPSOIL_DEPTH becomes a layer of its own (an A horizon).
+   */
+  private splitTopsoil(i: number): void {
+    const L = this.maxLayers;
+    if (this.count[i] === 0 || this.thick[i * L + this.count[i] - 1] <= 1.5 * TOPSOIL_DEPTH) return;
+    if (this.count[i] === L) this.mergeThinnestPair(i);
+    const c = this.count[i];
+    const below = i * L + c - 1;
+    const top = below + 1;
+    this.thick[below] -= TOPSOIL_DEPTH;
+    this.thick[top] = TOPSOIL_DEPTH;
+    this.epoch[top] = this.epoch[below];
+    for (let k = 0; k < G; k++) this.frac[top * G + k] = this.frac[below * G + k];
+    this.count[i] = c + 1;
+  }
+
+  /** Visit the layers within TOPSOIL_DEPTH of the surface with how much of each lies inside it. */
+  private forTopsoil(i: number, fn: (slot: number, part: number) => void): void {
+    let left = TOPSOIL_DEPTH;
+    for (let c = this.count[i] - 1; c >= 0 && left > 0; c--) {
+      const s = i * this.maxLayers + c;
+      const part = Math.min(this.thick[s], left);
+      left -= part;
+      if (part > 0) fn(s, part);
+    }
+  }
+
+  /** Add (or with a negative amount, remove) class-k material in layer slot s of cell i. */
+  private changeClass(i: number, s: number, k: number, amount: number): void {
+    const t = this.thick[s];
+    const nt = t + amount;
+    for (let c = 0; c < G; c++) this.frac[s * G + c] = (this.frac[s * G + c] * t + (c === k ? amount : 0)) / nt;
+    this.thick[s] = nt;
+    this.total[i] += amount;
+  }
+
+
 
   /** Always start a new layer (used to build initial stratigraphy). `fractions` are normalised. */
   pushLayer(i: number, thickness: number, fractions: ArrayLike<number>, epoch: number): void {

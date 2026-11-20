@@ -352,6 +352,8 @@ export class Game implements GameActions {
       recharge: m.recharge,
       soilLost: m.soilLost,
       cover: m.cover,
+      humus: m.humus,
+      humusStart: m.humusStart,
     });
     if (s.weather.storming !== this.lastStorming) {
       this.lastStorming = s.weather.storming;
