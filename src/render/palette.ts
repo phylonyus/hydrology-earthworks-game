@@ -11,8 +11,8 @@ export const BEDROCK_COLOR: RGB = [0.36, 0.34, 0.36];
 export const VEG_DRY: RGB = [0.47, 0.5, 0.26];
 export const VEG_LUSH: RGB = [0.24, 0.42, 0.16];
 /** Grass layer: cured straw when dormant, green when growing. */
-export const GRASS_STRAW: RGB = [0.76, 0.68, 0.45];
-export const GRASS_GREEN: RGB = [0.4, 0.56, 0.2];
+export const GRASS_STRAW: RGB = [0.86, 0.79, 0.56];
+export const GRASS_GREEN: RGB = [0.45, 0.6, 0.22];
 /** Leaf litter and shade under trees. */
 export const LITTER: RGB = [0.35, 0.36, 0.22];
 /** Tree canopy foliage. */

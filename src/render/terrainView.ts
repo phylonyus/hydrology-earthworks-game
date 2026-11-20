@@ -127,7 +127,8 @@ export class TerrainView {
       else base[0] = base[1] = base[2] = 0.38;
 
       // Grass layer (green while growing, straw when dormant), then shade under shrubs and trees.
-      const grass = Math.min(1, (veg.biomass[GRASS][i] / grassMax) * 1.4);
+      // sqrt: even a thin desert flush should read on the ground.
+      const grass = Math.min(1, Math.sqrt(veg.biomass[GRASS][i] / grassMax) * 1.2);
       if (grass > 0.01) {
         const v = veg.vigor[i];
         mix(base, GRASS_STRAW[0] + (GRASS_GREEN[0] - GRASS_STRAW[0]) * v, GRASS_STRAW[1] + (GRASS_GREEN[1] - GRASS_STRAW[1]) * v, GRASS_STRAW[2] + (GRASS_GREEN[2] - GRASS_STRAW[2]) * v, grass);

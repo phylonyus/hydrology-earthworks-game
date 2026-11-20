@@ -1,15 +1,21 @@
 import type { Simulation } from "./simulation";
+import { GRASS, SHRUB, TREE } from "./vegetation";
 
 /**
  * Restoration scoreboard, in the spirit of the design doc: how much is alive compared with
- * the start (biomass), whether the water table is rising, how much water soaked in to
- * recharge it, and how much soil has been carried away.
+ * the start, whether the water table is rising, how much water soaked in to recharge it, and
+ * how much soil has been carried away.
+ *
+ * The headline is woody biomass (shrubs and trees): annual grass booms after every storm and
+ * cures in drought, so it would swamp the lasting change. Grass is reported on its own.
  */
 export class Metrics {
-  /** Living biomass now (kg). */
+  /** Woody (shrub + tree) biomass now (kg). */
   biomass = 0;
-  /** Living biomass at the start (kg). */
+  /** Woody biomass at the start (kg). */
   biomassStart = 0;
+  /** Grass biomass now (kg). */
+  grass = 0;
   /** Mean water-table rise since the start (m). */
   waterTableChange = 0;
   /** Water that has percolated toward the water table since the start (m³). */
@@ -30,8 +36,8 @@ export class Metrics {
 
   /** Make the current state the baseline (e.g. once the map has settled after warm-up). */
   reset(): void {
-    const { hydrology, flow, vegetation } = this.sim;
-    this.biomassStart = vegetation.total();
+    const { hydrology, flow } = this.sim;
+    this.biomassStart = this.woody();
     this.headStart = this.meanHead();
     this.rechargeStart = hydrology.budget.recharge;
     this.soilLostStart = flow.outflow.sediment.reduce((a, b) => a + b, 0);
@@ -40,7 +46,8 @@ export class Metrics {
 
   update(): void {
     const { world, hydrology, flow, vegetation } = this.sim;
-    this.biomass = vegetation.total();
+    this.biomass = this.woody();
+    this.grass = vegetation.total(GRASS);
     this.waterTableChange = this.meanHead() - this.headStart;
     this.recharge = hydrology.budget.recharge - this.rechargeStart;
     this.soilLost = flow.outflow.sediment.reduce((a, b) => a + b, 0) - this.soilLostStart;
@@ -50,7 +57,12 @@ export class Metrics {
     this.cover = cover / world.cells;
   }
 
-  /** Biomass change since the start, as a fraction of the starting biomass. */
+  private woody(): number {
+    const v = this.sim.vegetation;
+    return v.total(SHRUB) + v.total(TREE);
+  }
+
+  /** Woody biomass change since the start, as a fraction of the starting amount. */
   get biomassChange(): number {
     return this.biomassStart > 0 ? this.biomass / this.biomassStart - 1 : 0;
   }

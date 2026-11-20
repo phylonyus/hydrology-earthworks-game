@@ -337,6 +337,7 @@ export class Game implements GameActions {
       daysToStorm: t.daysToStorm,
       rate: running ? this.achievedRate : 0,
       biomass: m.biomass,
+      grass: m.grass,
       biomassChange: m.biomassChange,
       waterTableChange: m.waterTableChange,
       recharge: m.recharge,

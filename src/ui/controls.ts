@@ -38,8 +38,10 @@ export interface Stats {
   daysToStorm: number;
   /** Simulated seconds per real second. */
   rate: number;
-  /** kg */
+  /** Woody biomass, kg */
   biomass: number;
+  /** Grass biomass, kg */
+  grass: number;
   /** Fraction change since the start. */
   biomassChange: number;
   /** m */
@@ -200,6 +202,7 @@ export class Controls {
     $("stat-biomass").textContent = `${formatMass(st.biomass)} (${signed(st.biomassChange * 100, 0, "%")})`;
     $("stat-biomass").classList.toggle("up", st.biomassChange > 0.005);
     $("stat-biomass").classList.toggle("down", st.biomassChange < -0.005);
+    $("stat-grass").textContent = formatMass(st.grass);
     $("stat-table").textContent = signed(st.waterTableChange, 2, " m");
     $("stat-recharge").textContent = formatVolume(st.recharge);
     $("stat-soil").textContent = formatVolume(st.soilLost);

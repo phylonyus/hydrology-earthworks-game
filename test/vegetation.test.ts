@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Groundwater } from "../src/sim/groundwater";
-import { GRASS, TREE, Vegetation } from "../src/sim/vegetation";
+import { GRASS, SHRUB, TREE, Vegetation } from "../src/sim/vegetation";
 import type { World } from "../src/sim/world";
 import { makeWorld } from "./helpers";
 
@@ -32,14 +32,21 @@ describe("Vegetation", () => {
   });
 
   it("spreads outward from an established patch", () => {
-    const { w, veg } = setup(8);
-    veg.initialise((k, i) => (k === GRASS && i === w.index(20, 20) ? 0.4 : 0));
-    const far = w.index(26, 20);
-    for (let d = 0; d < 30; d++) {
-      w.moisture.fill(w.params.moistureCapacity * 0.8);
-      veg.step(DAY);
-    }
-    expect(veg.biomass[GRASS][far]).toBeGreaterThan(0.01);
+    const grow = (withParent: boolean) => {
+      const { w, veg } = setup(8);
+      veg.initialise((k, i) => {
+        if (k !== SHRUB || !withParent) return 0;
+        const x = i % 40;
+        const y = Math.floor(i / 40);
+        return Math.abs(x - 12) <= 2 && Math.abs(y - 20) <= 2 ? 2.5 : 0;
+      });
+      for (let d = 0; d < 120; d++) {
+        w.moisture.fill(w.params.moistureCapacity * 0.8);
+        veg.step(DAY);
+      }
+      return veg.biomass[SHRUB][w.index(17, 20)];
+    };
+    expect(grow(true)).toBeGreaterThan(grow(false) * 2);
   });
 
   it("trees thrive only where groundwater is within reach", () => {

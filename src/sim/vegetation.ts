@@ -42,8 +42,8 @@ export const PLANT_TYPES: readonly PlantType[] = [
   {
     name: "grass",
     maxBiomass: 0.4,
-    growth: 0.15,
-    establishment: 0.01,
+    growth: 0.25,
+    establishment: 0.05,
     dieback: 0.03,
     rootDepth: 0.5,
     moistureRange: [0.05, 0.4],
@@ -51,7 +51,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     groundwaterUse: 0,
     coverPerKg: 4,
     seedRadius: 8,
-    seedRain: 0.01,
+    seedRain: 0.08, // a persistent soil seed bank: annuals germinate en masse after rain
     scourTolerance: 1,
     transpiration: 0.8,
   },
