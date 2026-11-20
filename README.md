@@ -95,6 +95,7 @@ tools/         Playwright screenshot and input smoke-test scripts (need `npm run
 
 ```sh
 node tools/interact.mjs            # drives every tool with real pointer input and asserts the world changed
+SCENARIO=1 npx vitest run test/scenario.test.ts   # ~25 min: a year of desert with vs without check dams
 node tools/screenshot.mjs out.png 4 script.js
 ```
 

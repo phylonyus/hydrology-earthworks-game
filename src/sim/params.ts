@@ -134,7 +134,7 @@ export function defaultParams(): SimParams {
     openWaterEvaporation: 1.1,
 
     specificYield: 0.2,
-    hydraulicConductivity: 2e-5,
+    hydraulicConductivity: 5e-6,
     seepageRate: 2e-6,
 
     vegScourShear: 8,

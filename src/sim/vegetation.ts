@@ -60,7 +60,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     maxBiomass: 2.5,
     growth: 0.004,
     establishment: 0.0008,
-    dieback: 0.0006,
+    dieback: 0.0009,
     rootDepth: 3.5,
     moistureRange: [0.04, 0.35],
     establishMoisture: 0.35,
@@ -79,7 +79,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     dieback: 0.006,
     rootDepth: 4.5,
     moistureRange: [0.5, 1],
-    establishMoisture: 0.6,
+    establishMoisture: 0.45, // moist bars for the week after a flood, longer by ponds
     groundwaterUse: 1,
     coverPerKg: 0.15,
     seedRadius: 5,
