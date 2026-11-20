@@ -1,65 +1,128 @@
+import type { ActiveRegion } from "./active";
 import type { World } from "./world";
 
 /** Cumulative water budget terms (m³). */
 export interface WaterBudget {
   rain: number;
   sources: number;
+  /** Surface water that soaked into the ground (to the root zone or straight past it). */
   infiltrated: number;
+  /** Open-water evaporation. */
   evaporated: number;
+  /** Evaporation from bare moist soil. */
+  soilEvaporation: number;
+  /** Water that drained below the root zone toward the water table. */
+  recharge: number;
 }
 
 /**
- * Vertical water exchange: rain, point sources, infiltration into a single-bucket vadose
- * store, soil-moisture loss, and open-water evaporation.
+ * Vertical water exchange: rain, sources and storm surges, infiltration into a root-zone
+ * bucket, percolation past it to the water table, and evaporation driven by the season's PET.
+ * Plant transpiration is handled by the vegetation model.
+ *
+ * Every term is clamped to what's available, so the same steps work for a sub-second
+ * flood substep and for a whole dry-season day.
  */
 export class HydrologySolver {
-  readonly budget: WaterBudget = { rain: 0, sources: 0, infiltrated: 0, evaporated: 0 };
+  readonly budget: WaterBudget = { rain: 0, sources: 0, infiltrated: 0, evaporated: 0, soilEvaporation: 0, recharge: 0 };
+  /** Simulated time since soil-moisture processes were last applied (s). */
+  private soilClock = 0;
 
   constructor(private readonly world: World) {}
 
-  step(dt: number): void {
+  /** Saturated infiltration rate at cell i (m/s): soil texture, boosted by roots and burrows. */
+  infiltrationRate(i: number): number {
+    const w = this.world;
+    const [k0, k1, k2] = w.params.infiltration;
+    const f0 = w.soil.topFrac(i, 0);
+    const f1 = w.soil.topFrac(i, 1);
+    return (f0 * k0 + f1 * k1 + (1 - f0 - f1) * k2) * (1 + w.params.vegInfiltration * w.cover[i]);
+  }
+
+  /**
+   * Surface exchange for `dt` seconds: sources, rain, infiltration of standing water and
+   * open-water evaporation. Without rain only cells in `region` can hold water, so only those
+   * are visited; rain wets every cell (excess rain joins the region on the next substep). Root-zone drainage and soil evaporation are slower; they accumulate and are
+   * applied by `soilStep`.
+   */
+  step(dt: number, region: ActiveRegion | null = null): void {
     const w = this.world;
     const p = w.params;
     const area = p.dx * p.dx;
-    const [k0, k1, k2] = p.infiltration;
     const cap = p.moistureCapacity;
-    const loss = Math.min(1, p.moistureLoss * dt);
     const rain = w.rainRate * dt;
-    const evap = p.evaporation * dt;
-    let infil = 0;
+    const openEvap = w.pet * p.openWaterEvaporation * dt;
+    let infiltrated = 0;
     let evaporated = 0;
+    let recharged = 0;
 
     for (const s of w.sources) {
       if (s.x < 0 || s.y < 0 || s.x >= w.width || s.y >= w.height) continue;
-      const volume = s.rate * w.inflowScale * dt;
+      const volume = (s.rate + (s.inlet ? w.surge : 0)) * dt;
       w.water[w.index(s.x, s.y)] += volume / area;
       this.budget.sources += volume;
     }
 
-    for (let i = 0; i < w.cells; i++) {
-      let water = w.water[i] + rain;
-      let m = w.moisture[i] * (1 - loss);
-
-      if (water > 0 && w.soil.count[i] > 0 && m < cap) {
-        const f0 = w.soil.topFrac(i, 0);
-        const f1 = w.soil.topFrac(i, 1);
-        const ks = (f0 * k0 + f1 * k1 + (1 - f0 - f1) * k2) * (1 + p.vegInfiltration * w.cover[i]);
-        // Infiltration slows as the bucket fills.
-        const amount = Math.min(water, ks * dt * (1 - m / cap), cap - m);
-        water -= amount;
-        m += amount;
-        infil += amount;
-      }
-      if (water > 0) {
-        const e = water < evap ? water : evap;
-        water -= e;
+    const W = w.width;
+    const everywhere = rain > 0 || region === null;
+    for (let y = 0; y < w.height; y++) {
+      const x0 = everywhere ? 0 : region.lo[y];
+      const x1 = everywhere ? W - 1 : region.hi[y];
+      for (let i = y * W + x0, end = y * W + x1; i <= end; i++) {
+        let water = w.water[i] + rain;
+        if (water <= 0) continue;
+        if (w.soil.count[i] > 0) {
+          const amount = Math.min(water, this.infiltrationRate(i) * dt);
+          const toRoots = Math.min(amount, cap - w.moisture[i]);
+          water -= amount;
+          w.moisture[i] += toRoots;
+          infiltrated += amount;
+          const down = amount - toRoots; // root zone full: the rest percolates straight through
+          if (down > 0) {
+            w.recharge[i] += down;
+            recharged += down;
+          }
+        }
+        const e = water < openEvap ? water : openEvap;
+        w.water[i] = water - e;
         evaporated += e;
       }
-      w.water[i] = water;
-      w.moisture[i] = m;
     }
     this.budget.rain += rain * w.cells * area;
-    this.budget.infiltrated += infil * area;
+    this.budget.infiltrated += infiltrated * area;
     this.budget.evaporated += evaporated * area;
+    this.budget.recharge += recharged * area;
+    this.soilClock += dt;
+  }
+
+  /** Apply root-zone drainage (to recharge) and bare-soil evaporation for the time since the last call. */
+  soilStep(): void {
+    const dt = this.soilClock;
+    this.soilClock = 0;
+    if (dt <= 0) return;
+    const w = this.world;
+    const p = w.params;
+    const area = p.dx * p.dx;
+    const cap = p.moistureCapacity;
+    const fieldCap = p.fieldCapacity * cap;
+    const drain = Math.min(1, p.drainageRate * dt);
+    const soilEvap = w.pet * p.bareSoilEvaporation * dt;
+    let soilEvaporated = 0;
+    let recharged = 0;
+    for (let i = 0; i < w.cells; i++) {
+      let m = w.moisture[i];
+      if (m <= 0) continue;
+      if (m > fieldCap) {
+        const d = (m - fieldCap) * drain;
+        m -= d;
+        w.recharge[i] += d;
+        recharged += d;
+      }
+      const e = Math.min(m, soilEvap * (m / cap) * (1 - w.cover[i]));
+      w.moisture[i] = m - e;
+      soilEvaporated += e;
+    }
+    this.budget.soilEvaporation += soilEvaporated * area;
+    this.budget.recharge += recharged * area;
   }
 }

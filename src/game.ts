@@ -8,12 +8,13 @@ import { type Overlay, TerrainView } from "./render/terrainView";
 import { WallView } from "./render/wallView";
 import { WaterView } from "./render/waterView";
 import { EditHistory } from "./sim/history";
+import { buildScenario, type MapKind } from "./sim/maps";
 import { Metrics } from "./sim/metrics";
-import { defaultParams } from "./sim/params";
-import { Simulation } from "./sim/simulation";
-import { defaultValley, generateValley, valleyForSeed } from "./sim/terrain";
-import { type RainLevel, Weather } from "./sim/weather";
-import { World } from "./sim/world";
+import type { Simulation } from "./sim/simulation";
+import type { Advance, Mode, Timeline } from "./sim/timeline";
+import type { Vegetation } from "./sim/vegetation";
+import type { RainLevel, Weather } from "./sim/weather";
+import type { World } from "./sim/world";
 import { type ControlState, Controls, type GameActions } from "./ui/controls";
 import { type CellPoint, CrossSectionPanel } from "./ui/crossSection";
 import { type Tool, ToolController, type ToolTarget } from "./ui/tools";
@@ -21,20 +22,26 @@ import { type Tool, ToolController, type ToolTarget } from "./ui/tools";
 const MAP_SIZE = 256;
 /** Real milliseconds per frame the simulation may use before rendering. */
 const SIM_BUDGET_MS = 11;
+/** In dry spells, game days per real second at 1× speed. */
+const DRY_DAYS_PER_SECOND = 0.25;
+/** Floods start no faster than this, so the player sees the water hit their work. */
+const FLOOD_SPEED_CAP = 30;
 const WALL_REFRESH_S = 1;
 const SECTION_REFRESH_S = 0.25;
 const ROCK_REFRESH_S = 0.5;
-const PLANT_REFRESH_S = 1.5;
-/** Simulated seconds fast-forwarded (without erosion) so a new valley opens with the creek flowing. */
-const WARMUP_S = 600;
+const PLANT_REFRESH_S = 1;
+/** Simulated seconds fast-forwarded (without erosion) so a perennial creek is flowing at the start. */
+const CREEK_WARMUP_S = 600;
 /** Half-width of the box around the camera target that rain streaks fill (m). */
 const RAIN_EXTENT = 140;
 
-/** One world and everything drawn from it; replaced wholesale on "New valley". */
+/** One scenario and everything drawn from it; replaced wholesale on "New map". */
 class Session implements ToolTarget {
+  readonly kind: MapKind;
   readonly world: World;
   readonly sim: Simulation;
   readonly weather: Weather;
+  readonly timeline: Timeline;
   readonly group = new THREE.Group();
   readonly terrain: TerrainView;
   readonly water: WaterView;
@@ -51,29 +58,31 @@ class Session implements ToolTarget {
   /** Terrain and water meshes need rebuilding (sim advanced, edit, or overlay change). */
   surfaceDirty = true;
   /** Simulated seconds of warm-up still to run. */
-  warmupLeft = WARMUP_S;
+  warmupLeft: number;
 
-  constructor(seed: number, sunDir: THREE.Vector3, onSectionClosed: () => void) {
-    this.world = new World(MAP_SIZE, MAP_SIZE, defaultParams());
-    generateValley(this.world, valleyForSeed(seed));
-    this.sim = new Simulation(this.world);
-    this.sim.vegetation.seed(seed);
-    this.sim.erosionEnabled = false;
-    this.weather = new Weather(this.world);
-    this.terrain = new TerrainView(this.world);
+  constructor(kind: MapKind, seed: number, sunDir: THREE.Vector3, onSectionClosed: () => void) {
+    const scenario = buildScenario(kind, seed);
+    this.kind = kind;
+    this.world = scenario.world;
+    this.sim = scenario.sim;
+    this.weather = scenario.weather;
+    this.timeline = scenario.timeline;
+    this.warmupLeft = kind === "creek" ? CREEK_WARMUP_S : 0;
+    this.sim.erosionEnabled = !this.warming;
+    this.terrain = new TerrainView(this.world, this.sim);
     this.water = new WaterView(this.world, sunDir);
     this.rocks = new RockView(this.world, this.terrain.heightAt);
-    this.plants = new PlantView(this.world, this.terrain.heightAt);
+    this.plants = new PlantView(this.world, this.sim.vegetation, this.terrain.heightAt);
     this.walls = new WallView(this.world, this.terrain.heightAt);
     this.markers = new Markers(this.world);
     this.section = new CrossSectionPanel(this.world, onSectionClosed);
-    this.history = new EditHistory(this.world);
+    this.history = new EditHistory(this.world, this.sim.vegetation);
     this.metrics = new Metrics(this.sim);
     this.group.add(
       this.terrain.mesh,
       this.water.mesh,
       this.rocks.mesh,
-      this.plants.mesh,
+      ...this.plants.meshes,
       this.walls.group,
       this.markers.group,
     );
@@ -82,6 +91,10 @@ class Session implements ToolTarget {
 
   get epoch(): number {
     return this.sim.epoch;
+  }
+
+  get vegetation(): Vegetation {
+    return this.sim.vegetation;
   }
 
   onEdit(kind: "terrain" | "rock" | "plants" | "springs"): void {
@@ -101,30 +114,24 @@ class Session implements ToolTarget {
   }
 
   /**
-   * Advance up to `target` simulated seconds, stopping early once `budgetMs` of real time is
-   * spent. While warming up, runs the warm-up instead. Returns simulated seconds advanced.
+   * Advance by up to `floodSeconds` of flowing-water time or `dryDays` of dry-spell time,
+   * within `budgetMs` of real time. While warming up, runs the warm-up instead.
    */
-  step(target: number, budgetMs = Infinity): number {
-    if (this.warming) target = this.warmupLeft;
-    const start = performance.now();
-    let done = 0;
-    while (done < target && performance.now() - start < budgetMs) {
-      const dt = this.sim.advance(Math.min(10, target - done), 1);
-      this.weather.update(dt);
-      done += dt;
-    }
+  step(floodSeconds: number, dryDays: number, budgetMs = Infinity): Advance {
+    if (this.warming) floodSeconds = this.warmupLeft;
+    const result = this.timeline.advance(floodSeconds, dryDays, budgetMs);
     if (this.warming) {
-      this.warmupLeft = Math.max(0, this.warmupLeft - done);
+      this.warmupLeft = Math.max(0, this.warmupLeft - result.seconds);
       if (!this.warming) this.endWarmup();
     }
-    if (done > 0) {
+    if (result.seconds > 0) {
       this.metrics.update();
       this.wallDirty = this.surfaceDirty = true;
     }
-    return done;
+    return result;
   }
 
-  /** Erosion switches on, with a clean erosion record, once the creek has established. */
+  /** Erosion switches on, with a clean record and scoreboard, once the creek has established. */
   private endWarmup(): void {
     this.sim.erosionEnabled = true;
     this.world.bedChange.fill(0);
@@ -156,7 +163,8 @@ export class Game implements GameActions {
   private readonly tools: ToolController;
   private readonly controls: Controls;
   private readonly rain: RainView;
-  private seed = defaultValley.seed;
+  private mapKind: MapKind = "desert";
+  private seed = 1;
 
   private paused = false;
   private speed = 8;
@@ -168,8 +176,10 @@ export class Game implements GameActions {
   private sectionClock = 0;
   private rockClock = 0;
   private plantClock = Infinity;
-  private achievedSpeed = 0;
+  /** Smoothed simulated seconds per real second. */
+  private achievedRate = 0;
   private lastStorming = false;
+  private lastMode: Mode = "dry";
 
   constructor(canvas: HTMLCanvasElement) {
     this.stage = new Stage(canvas, MAP_SIZE, 8);
@@ -184,21 +194,24 @@ export class Game implements GameActions {
   }
 
   private createSession(): Session {
-    const s = new Session(this.seed, this.stage.sunDir, () => this.setTool("dig"));
+    const s = new Session(this.mapKind, this.seed, this.stage.sunDir, () => this.setTool("dig"));
     s.terrain.overlay = this.overlay;
     this.stage.scene.add(s.group);
     return s;
   }
 
   private controlState(): ControlState {
+    const s = this.session;
     return {
       paused: this.paused,
       speed: this.speed,
-      rain: this.session.weather.rainLevel,
-      storming: this.session.weather.storming,
+      rain: s.weather.rainLevel,
+      storming: s.weather.storming,
+      skipping: s.timeline.skipping,
       overlay: this.overlay,
       tool: this.tools.tool,
       brush: this.tools.brush,
+      map: this.mapKind,
     };
   }
 
@@ -217,7 +230,12 @@ export class Game implements GameActions {
     this.controls.sync();
   }
   startStorm(): void {
-    this.session.weather.startStorm();
+    this.session.timeline.startStorm();
+    this.onFloodStart();
+  }
+  skipToStorm(): void {
+    const t = this.session.timeline;
+    t.skipping = t.mode === "dry" && !t.skipping;
     this.paused = false;
     this.controls.sync();
   }
@@ -231,10 +249,11 @@ export class Game implements GameActions {
     this.session.world.bedChange.fill(0);
     this.session.surfaceDirty = true;
   }
-  newMap(): void {
+  newMap(kind: MapKind = this.mapKind): void {
     this.stage.scene.remove(this.session.group);
     this.session.dispose();
-    this.seed++;
+    if (kind === this.mapKind) this.seed++;
+    this.mapKind = kind;
     this.session = this.createSession();
     this.controls.sync();
   }
@@ -255,12 +274,25 @@ export class Game implements GameActions {
     this.controls.sync();
   }
 
-  /** Synchronously advance the simulation (finishing any warm-up first). For scripts and testing. */
-  fastForward(seconds: number): void {
+  /** Synchronously advance (finishing any warm-up first): flowing time in seconds, dry time in days. For scripts. */
+  fastForward(floodSeconds: number, dryDays = 0): void {
     const s = this.session;
-    if (s.warming) s.step(Infinity);
-    if (seconds > 0) s.step(seconds);
+    if (s.warming) s.step(Infinity, 0);
+    let guard = 0;
+    while ((floodSeconds > 0 || dryDays > 0) && guard++ < 1e6) {
+      const r = s.step(floodSeconds, dryDays);
+      if (s.timeline.mode === "flood") floodSeconds -= r.seconds;
+      else dryDays -= r.seconds / 86400;
+      if (r.seconds === 0 && !r.floodStarted && !r.floodEnded) break;
+    }
     s.rockDirty = s.plantDirty = true;
+  }
+
+  private onFloodStart(): void {
+    this.paused = false;
+    if (this.speed > FLOOD_SPEED_CAP) this.speed = FLOOD_SPEED_CAP;
+    this.controls.showBanner(this.session.kind === "desert" ? "Flash flood! Here comes the water." : "Storm!", 4);
+    this.controls.sync();
   }
 
   // --- Frame loop ---
@@ -271,9 +303,20 @@ export class Game implements GameActions {
     const s = this.session;
 
     this.tools.frame(dt);
-    const warming = s.warming;
-    const simDone = warming || !this.paused ? s.step(dt * this.speed, SIM_BUDGET_MS) : 0;
-    this.achievedSpeed += ((dt > 0 ? simDone / dt : 0) - this.achievedSpeed) * 0.1;
+    const running = s.warming || !this.paused;
+    const result = running
+      ? s.step(dt * this.speed, dt * this.speed * DRY_DAYS_PER_SECOND, SIM_BUDGET_MS)
+      : { seconds: 0, floodStarted: false, floodEnded: false };
+    if (result.floodStarted) this.onFloodStart();
+    if (result.floodEnded) {
+      this.controls.showBanner("The water has settled. Time speeds up until the next storm.", 3);
+      this.controls.sync();
+    }
+    // Smooth the displayed rate, but restart it when the clock changes gear (flood <-> dry).
+    const rate = dt > 0 ? result.seconds / dt : 0;
+    if (s.timeline.mode !== this.lastMode) this.achievedRate = rate;
+    else this.achievedRate += (rate - this.achievedRate) * 0.1;
+    this.lastMode = s.timeline.mode;
 
     if (s.surfaceDirty) {
       s.surfaceDirty = false;
@@ -285,21 +328,27 @@ export class Game implements GameActions {
     this.rain.update(s.weather.visualIntensity, dt, this.stage.controls.target);
     this.stage.setWeather(s.weather.visualIntensity, dt);
 
+    const t = s.timeline;
+    const m = s.metrics;
     this.controls.showStats({
-      timeSeconds: s.sim.time,
-      achievedSpeed: this.paused && !warming ? 0 : this.achievedSpeed,
-      warming,
-      outflow: s.metrics.outflow,
-      sedimentYield: s.metrics.sedimentYield,
-      cover: s.metrics.cover,
-      waterOnLand: s.metrics.waterOnLand,
+      year: t.year,
+      dayOfYear: t.dayOfYear,
+      mode: s.warming ? "warming" : t.mode,
+      daysToStorm: t.daysToStorm,
+      rate: running ? this.achievedRate : 0,
+      biomass: m.biomass,
+      biomassChange: m.biomassChange,
+      waterTableChange: m.waterTableChange,
+      recharge: m.recharge,
+      soilLost: m.soilLost,
+      cover: m.cover,
     });
     if (s.weather.storming !== this.lastStorming) {
       this.lastStorming = s.weather.storming;
       this.controls.sync();
     }
     this.stage.render();
-    requestAnimationFrame((t) => this.frame(t));
+    requestAnimationFrame((time) => this.frame(time));
   }
 
   /** Refresh the slower-changing views on their own clocks. Rocks refresh regularly because slumping moves them. */

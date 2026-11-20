@@ -8,15 +8,17 @@
   </head>
   <body>
     <canvas id="view"></canvas>
+    <div id="banner" class="banner hidden" role="status" aria-live="polite"></div>
 
     <header id="hud" class="panel">
       <h1>Earthworks</h1>
+      <div id="stat-date" class="date">Year 1</div>
+      <div id="stat-mode" class="mode">—</div>
       <div class="stats">
-        <div><span class="label">Time</span><span id="stat-time">0:00</span></div>
-        <div><span class="label">Speed</span><span id="stat-speed">—</span></div>
-        <div title="Discharge leaving the valley, last 10 sim-minutes"><span class="label">Outflow</span><span id="stat-outflow">0</span></div>
-        <div title="Soil carried out of the valley, last 10 sim-minutes"><span class="label">Sediment yield</span><span id="stat-sediment">0</span></div>
-        <div title="Surface water held on the land"><span class="label">Water on land</span><span id="stat-water">0</span></div>
+        <div title="Living plant biomass, and change since you started"><span class="label">Biomass</span><span id="stat-biomass">0</span></div>
+        <div title="Average rise of the water table since you started"><span class="label">Water table</span><span id="stat-table">0</span></div>
+        <div title="Water that soaked deep enough to recharge the aquifer"><span class="label">Recharge</span><span id="stat-recharge">0</span></div>
+        <div title="Soil carried out of the map by floods"><span class="label">Soil lost</span><span id="stat-soil">0</span></div>
         <div title="Mean plant cover"><span class="label">Plant cover</span><span id="stat-cover">0</span></div>
       </div>
     </header>
@@ -34,7 +36,8 @@
         <button data-rain="0">Off</button>
         <button data-rain="1">Light</button>
         <button data-rain="2">Heavy</button>
-        <button id="btn-storm" title="Ten-minute cloudburst and creek flood (T)">⛈ Storm</button>
+        <button id="btn-storm" title="Bring a big storm now (T)">⛈ Storm</button>
+        <button id="btn-skip" title="Fast-forward through the dry spell to the next storm (N)">⏭ Next storm</button>
       </div>
       <div class="row">
         <label class="label" for="overlay">Overlay</label>
@@ -45,12 +48,20 @@
           <option value="speed">Flow speed</option>
           <option value="sediment">Suspended sediment</option>
           <option value="moisture">Soil moisture</option>
+          <option value="watertable">Depth to water table</option>
           <option value="cover">Plant cover</option>
         </select>
       </div>
       <div class="row">
-        <button id="btn-reset-overlay" title="Zero the erosion/deposition record">Reset record</button>
-        <button id="btn-new-map" title="Generate a new valley">New valley</button>
+        <label class="label" for="map">Map</label>
+        <select id="map">
+          <option value="desert">Desert wash</option>
+          <option value="creek">Creek valley</option>
+        </select>
+        <button id="btn-new-map" title="Generate a new map of this kind">New</button>
+      </div>
+      <div class="row">
+        <button id="btn-reset-overlay" title="Zero the erosion/deposition record">Reset erosion record</button>
       </div>
       <div id="legend" class="legend"></div>
     </section>

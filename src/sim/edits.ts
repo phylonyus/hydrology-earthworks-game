@@ -1,3 +1,4 @@
+import { GRASS, PLANT_TYPES, SHRUB, type Vegetation } from "./vegetation";
 import type { World } from "./world";
 
 /** Texture of soil the player places with the fill tool (compacted loam). */
@@ -91,12 +92,22 @@ export function smooth(world: World, cx: number, cy: number, radius: number, str
   }
 }
 
-/** Seed and plant vegetation: raise cover toward full (not on rock or under water). */
-export function plant(world: World, cx: number, cy: number, radius: number, amount: number): void {
+/**
+ * Seed and plant natives (not on rock or under water): mostly grass, plus shrub seedlings.
+ * `amount` is the fraction of a full grass stand added at the brush centre. They still need
+ * water to survive.
+ */
+export function plant(world: World, vegetation: Vegetation, cx: number, cy: number, radius: number, amount: number): void {
+  const grass = vegetation.biomass[GRASS];
+  const shrub = vegetation.biomass[SHRUB];
+  const grassMax = PLANT_TYPES[GRASS].maxBiomass;
+  const shrubMax = PLANT_TYPES[SHRUB].maxBiomass;
   forEachInBrush(world, cx, cy, radius, (i, wgt) => {
     if (world.rock[i] > 0.05 || world.surfaceDepth(i) > 0.05) return;
-    world.cover[i] = Math.min(1, world.cover[i] + amount * wgt);
+    grass[i] = Math.min(grassMax, grass[i] + amount * wgt * grassMax);
+    shrub[i] = Math.min(shrubMax, shrub[i] + amount * wgt * shrubMax * 0.02);
   });
+  vegetation.updateCover();
 }
 
 /** Add a spring at the cell, or remove the nearest spring within `radius` if one is there. */

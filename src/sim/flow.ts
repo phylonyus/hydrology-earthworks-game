@@ -1,3 +1,4 @@
+import type { ActiveRegion } from "./active";
 import { GRAIN_CLASSES } from "./params";
 import type { World } from "./world";
 
@@ -36,7 +37,8 @@ export interface OutflowTotals {
 /**
  * Shallow-water surface flow using the local inertial approximation (Bates et al. 2010,
  * as used in LISFLOOD-FP / CAESAR-Lisflood) on a staggered grid, with upwind sediment advection.
- * Mass-conservative for both water and suspended sediment.
+ * Mass-conservative for both water and suspended sediment. Works only inside the active
+ * region (rows' x-ranges around water); everything outside it is dry and still.
  */
 export class FlowSolver {
   private readonly level: Float32Array;
@@ -47,7 +49,10 @@ export class FlowSolver {
   private readonly qyPrev: Float32Array;
   readonly outflow: OutflowTotals = { water: 0, sediment: [0, 0, 0] };
 
-  constructor(private readonly world: World) {
+  constructor(
+    private readonly world: World,
+    private readonly region: ActiveRegion,
+  ) {
     const n = world.cells;
     this.level = new Float32Array(n);
     this.bed = new Float32Array(n);
@@ -67,13 +72,25 @@ export class FlowSolver {
     const w = this.world;
     const p = w.params;
     const poreFactor = 1 / p.rockPorosity;
+    const { lo, hi } = this.region;
     let hMax = 0;
-    for (let i = 0; i < w.cells; i++) {
-      let h = w.waterLevel(i) - w.soilTop(i);
-      if (w.rock[i] > 0) h *= poreFactor;
-      if (h > hMax) hMax = h;
+    for (let y = 0; y < w.height; y++) {
+      for (let i = y * w.width + lo[y], end = y * w.width + hi[y]; i <= end; i++) {
+        let h = w.waterLevel(i) - w.soilTop(i);
+        if (w.rock[i] > 0) h *= poreFactor;
+        if (h > hMax) hMax = h;
+      }
     }
     return hMax > 0 ? Math.min(p.maxDt, (p.courant * p.dx) / Math.sqrt(p.gravity * hMax)) : p.maxDt;
+  }
+
+  /** Zero all discharges and velocities (water left standing, e.g. when the land goes quiet). */
+  halt(): void {
+    const w = this.world;
+    w.qx.fill(0);
+    w.qy.fill(0);
+    w.vx.fill(0);
+    w.vy.fill(0);
   }
 
   step(dt: number): void {
@@ -87,11 +104,14 @@ export class FlowSolver {
 
   private cacheLevels(): void {
     const w = this.world;
-    for (let i = 0; i < w.cells; i++) {
-      const top = w.soilTop(i);
-      this.bed[i] = top;
-      this.rockTop[i] = w.rock[i] > 0 ? top + w.rock[i] : -Infinity;
-      this.level[i] = w.waterLevel(i);
+    const { lo, hi } = this.region;
+    for (let y = 0; y < w.height; y++) {
+      for (let i = y * w.width + lo[y], end = y * w.width + hi[y]; i <= end; i++) {
+        const top = w.soilTop(i);
+        this.bed[i] = top;
+        this.rockTop[i] = w.rock[i] > 0 ? top + w.rock[i] : -Infinity;
+        this.level[i] = w.waterLevel(i);
+      }
     }
   }
 
@@ -147,26 +167,32 @@ export class FlowSolver {
     const W1 = W + 1;
     const side = (1 - THETA) / 2;
 
+    const { lo, hi } = this.region;
+
+    // Faces between two active cells; the region's margin keeps flow off its edges.
     for (let y = 0; y < H; y++) {
+      if (hi[y] < lo[y]) continue;
       const row = y * W;
       const frow = y * W1;
-      for (let x = 1; x < W; x++) {
+      for (let x = lo[y] + 1; x <= hi[y]; x++) {
         const f = frow + x;
         const qBar = THETA * px[f] + side * (px[f - 1] + px[f + 1]);
         qx[f] = this.faceFlux(px[f], qBar, row + x - 1, row + x, dt);
       }
-      qx[frow] = open.west ? this.boundaryFlux(qx[frow], row, -1, dt) : 0;
-      qx[frow + W] = open.east ? this.boundaryFlux(qx[frow + W], row + W - 1, 1, dt) : 0;
+      if (lo[y] === 0) qx[frow] = open.west ? this.boundaryFlux(qx[frow], row, -1, dt) : 0;
+      if (hi[y] === W - 1) qx[frow + W] = open.east ? this.boundaryFlux(qx[frow + W], row + W - 1, 1, dt) : 0;
     }
     for (let y = 1; y < H; y++) {
-      for (let x = 0; x < W; x++) {
+      const x0 = Math.max(lo[y - 1], lo[y]);
+      const x1 = Math.min(hi[y - 1], hi[y]);
+      for (let x = x0; x <= x1; x++) {
         const f = y * W + x;
         const qBar = THETA * py[f] + side * (py[f - W] + py[f + W]);
         qy[f] = this.faceFlux(py[f], qBar, f - W, f, dt);
       }
     }
-    for (let x = 0; x < W; x++) {
-      qy[x] = open.north ? this.boundaryFlux(qy[x], x, -1, dt) : 0;
+    for (let x = lo[0]; x <= hi[0]; x++) qy[x] = open.north ? this.boundaryFlux(qy[x], x, -1, dt) : 0;
+    for (let x = lo[H - 1]; x <= hi[H - 1]; x++) {
       const fs = H * W + x;
       qy[fs] = open.south ? this.boundaryFlux(qy[fs], (H - 1) * W + x, 1, dt) : 0;
     }
@@ -181,9 +207,10 @@ export class FlowSolver {
     const qx = w.qx;
     const qy = w.qy;
     const k = dt / w.params.dx;
+    const { lo, hi } = this.region;
 
     for (let y = 0; y < H; y++) {
-      for (let x = 0; x < W; x++) {
+      for (let x = lo[y]; x <= hi[y]; x++) {
         const i = y * W + x;
         const fw = y * W1 + x;
         const fe = fw + 1;
@@ -215,7 +242,8 @@ export class FlowSolver {
     const W1 = W + 1;
     const sed = w.sediment;
     const d = this.sedDelta;
-    d.fill(0);
+    const { lo, hi } = this.region;
+    for (let y = 0; y < H; y++) if (hi[y] >= lo[y]) d.fill(0, (y * W + lo[y]) * G, (y * W + hi[y] + 1) * G);
     const k = dt / w.params.dx;
     const cellArea = w.params.dx * w.params.dx;
 
@@ -237,25 +265,30 @@ export class FlowSolver {
       }
     };
 
+    // Every non-zero face lies within the region (including its west/east/north/south edges).
     for (let y = 0; y < H; y++) {
+      if (hi[y] < lo[y]) continue;
       const row = y * W;
       const frow = y * W1;
-      for (let x = 0; x <= W; x++) {
+      for (let x = lo[y]; x <= hi[y] + 1; x++) {
         const q = w.qx[frow + x];
         if (q === 0) continue;
         transfer(q, x > 0 ? row + x - 1 : -1, x < W ? row + x : -1);
       }
     }
     for (let y = 0; y <= H; y++) {
-      for (let x = 0; x < W; x++) {
+      const r = Math.min(y, H - 1);
+      for (let x = lo[r]; x <= hi[r]; x++) {
         const q = w.qy[y * W + x];
         if (q === 0) continue;
         transfer(q, y > 0 ? (y - 1) * W + x : -1, y < H ? y * W + x : -1);
       }
     }
-    for (let j = 0; j < sed.length; j++) {
-      const v = sed[j] + d[j];
-      sed[j] = v > 0 ? v : 0;
+    for (let y = 0; y < H; y++) {
+      for (let j = (y * W + lo[y]) * G, end = (y * W + hi[y] + 1) * G; j < end; j++) {
+        const v = sed[j] + d[j];
+        sed[j] = v > 0 ? v : 0;
+      }
     }
   }
 
@@ -267,9 +300,10 @@ export class FlowSolver {
     const k = dt / w.params.dx;
     const cellArea = w.params.dx * w.params.dx;
     let out = 0;
+    const { lo, hi } = this.region;
 
     for (let y = 0; y < H; y++) {
-      for (let x = 0; x < W; x++) {
+      for (let x = lo[y]; x <= hi[y]; x++) {
         const i = y * W + x;
         const fw = y * W1 + x;
         const net = w.qx[fw] - w.qx[fw + 1] + w.qy[i] - w.qy[i + W];
@@ -293,8 +327,9 @@ export class FlowSolver {
     const H = w.height;
     const W1 = W + 1;
     const dry = w.params.dryDepth;
+    const { lo, hi } = this.region;
     for (let y = 0; y < H; y++) {
-      for (let x = 0; x < W; x++) {
+      for (let x = lo[y]; x <= hi[y]; x++) {
         const i = y * W + x;
         const h = w.surfaceDepth(i);
         if (h < dry) {

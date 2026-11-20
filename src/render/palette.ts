@@ -7,9 +7,16 @@ export const SILT_COLOR: RGB = [0.58, 0.5, 0.4];
 export const CLAY_COLOR: RGB = [0.66, 0.36, 0.24];
 export const ROCK_COLOR: RGB = [0.48, 0.47, 0.45];
 export const BEDROCK_COLOR: RGB = [0.36, 0.34, 0.36];
-/** Dryland grass/shrub cover: dry and lush ends, mixed by local moisture. */
+/** Shrub foliage: dry-season and well-watered ends. */
 export const VEG_DRY: RGB = [0.47, 0.5, 0.26];
 export const VEG_LUSH: RGB = [0.24, 0.42, 0.16];
+/** Grass layer: cured straw when dormant, green when growing. */
+export const GRASS_STRAW: RGB = [0.76, 0.68, 0.45];
+export const GRASS_GREEN: RGB = [0.4, 0.56, 0.2];
+/** Leaf litter and shade under trees. */
+export const LITTER: RGB = [0.35, 0.36, 0.22];
+/** Tree canopy foliage. */
+export const CANOPY: RGB = [0.27, 0.45, 0.17];
 
 /** Colour of soil with grain fractions f0 (sand), f1 (silt), f2 (clay), written into out. */
 export function soilColor(f0: number, f1: number, f2: number, out: RGB): RGB {

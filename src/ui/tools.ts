@@ -3,6 +3,7 @@ import type { Markers } from "../render/markers";
 import { type Pick, pickTerrain } from "../render/picking";
 import { dig, fill, forEachInBrush, placeRock, plant, smooth, toggleSource } from "../sim/edits";
 import type { EditHistory } from "../sim/history";
+import type { Vegetation } from "../sim/vegetation";
 import type { World } from "../sim/world";
 import type { CellPoint } from "./crossSection";
 
@@ -33,6 +34,7 @@ export interface ToolTarget {
   world: World;
   markers: Markers;
   history: EditHistory;
+  vegetation: Vegetation;
   epoch: number;
   /** Called after an edit changes terrain, rock, or springs. */
   onEdit(kind: "terrain" | "rock" | "plants" | "springs"): void;
@@ -139,7 +141,7 @@ export class ToolController {
         t.onEdit("rock");
         break;
       case "plant":
-        plant(t.world, h.x, h.y, radius, PLANT_RATE * dt);
+        plant(t.world, t.vegetation, h.x, h.y, radius, PLANT_RATE * dt);
         t.onEdit("plants");
         break;
       default:

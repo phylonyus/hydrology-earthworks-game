@@ -1,77 +1,279 @@
-import { fbm, makeNoise2D } from "./noise";
+import type { Groundwater } from "./groundwater";
 import type { World } from "./world";
 
+const DAY = 86400;
+
+/** Traits of a plant functional type. Rates are per day. */
+export interface PlantType {
+  name: string;
+  /** Biomass at full occupancy of a cell (kg/m²). */
+  maxBiomass: number;
+  /** Relative growth rate with ample water. */
+  growth: number;
+  /** New plants per day under full seed pressure, as a fraction of maxBiomass. */
+  establishment: number;
+  /** Relative die-back rate under full water stress. */
+  dieback: number;
+  /** Rooting depth (m): groundwater within reach supplies water. */
+  rootDepth: number;
+  /** Root-zone moisture (fraction of capacity) where water stress starts easing / is gone. */
+  moistureRange: [number, number];
+  /** Seedlings also need this much root-zone moisture (fraction of capacity) to establish. */
+  establishMoisture: number;
+  /** How much of its water can come from groundwater (0 = soil only, 1 = phreatophyte). */
+  groundwaterUse: number;
+  /** Contribution to ground cover per kg/m². */
+  coverPerKg: number;
+  /** Seed dispersal radius (cells). */
+  seedRadius: number;
+  /** Seeds arriving from outside the map (wind, birds, floods), as seed pressure. */
+  seedRain: number;
+  /** Multiple of the base scour shear the plants withstand. */
+  scourTolerance: number;
+  /** Fraction of PET transpired at full occupancy without stress. */
+  transpiration: number;
+}
+
 /**
- * Ground cover as a density field (0 = bare, 1 = full cover). Deliberately a single
- * functional type for now: it grows where the soil holds moisture, is scoured by fast flow,
- * and is smothered by burial. Cover feeds back into the physics via the World arrays it
- * owns: root cohesion (critical shear), roughness, and infiltration.
+ * Plant functional types, from fast and shallow to slow and deep. Order matters: later
+ * (taller) types overtop earlier ones, so they compete only with types at or after them.
+ */
+export const PLANT_TYPES: readonly PlantType[] = [
+  {
+    name: "grass",
+    maxBiomass: 0.4,
+    growth: 0.15,
+    establishment: 0.01,
+    dieback: 0.03,
+    rootDepth: 0.5,
+    moistureRange: [0.05, 0.4],
+    establishMoisture: 0.3,
+    groundwaterUse: 0,
+    coverPerKg: 4,
+    seedRadius: 8,
+    seedRain: 0.01,
+    scourTolerance: 1,
+    transpiration: 0.8,
+  },
+  {
+    name: "shrub",
+    maxBiomass: 2.5,
+    growth: 0.006,
+    establishment: 0.0008,
+    dieback: 0.0005,
+    rootDepth: 3,
+    moistureRange: [0.04, 0.35],
+    establishMoisture: 0.35,
+    groundwaterUse: 0.5,
+    coverPerKg: 0.7,
+    seedRadius: 4,
+    seedRain: 0.003,
+    scourTolerance: 2.5,
+    transpiration: 0.5,
+  },
+  {
+    name: "tree",
+    maxBiomass: 20,
+    growth: 0.008,
+    establishment: 0.002,
+    dieback: 0.006,
+    rootDepth: 4,
+    moistureRange: [0.5, 1],
+    establishMoisture: 0.6,
+    groundwaterUse: 1,
+    coverPerKg: 0.15,
+    seedRadius: 5,
+    seedRain: 0.002,
+    scourTolerance: 4,
+    transpiration: 1,
+  },
+];
+
+export const GRASS = 0;
+export const SHRUB = 1;
+export const TREE = 2;
+
+const smoothstep = (lo: number, hi: number, v: number) => {
+  const t = Math.min(1, Math.max(0, (v - lo) / (hi - lo)));
+  return t * t * (3 - 2 * t);
+};
+
+/**
+ * Vegetation as biomass density fields, one per functional type. Plants grow where water is
+ * available (root-zone moisture, or groundwater within rooting depth), spread by seed from
+ * neighbours, die back under drought, and are scoured, drowned, or buried by floods. They
+ * transpire, drawing down soil moisture and the water table, and feed back into the physics
+ * through ground cover (roughness, root cohesion, infiltration).
  */
 export class Vegetation {
-  /** Bed level at the last update, to detect burial. */
+  /** Biomass per type (kg/m²). */
+  readonly biomass: Float32Array[];
+  /** Water status of the herbaceous layer (0..1): how green it looks. */
+  readonly vigor: Float32Array;
+  /** Bed level at the last update, to detect burial and digging. */
   private readonly lastBed: Float32Array;
+  private readonly seeds: Float32Array;
+  private readonly scratch: Float32Array;
 
-  constructor(private readonly world: World) {
-    this.lastBed = new Float32Array(world.cells);
-    for (let i = 0; i < world.cells; i++) this.lastBed[i] = world.soilTop(i);
+  constructor(
+    private readonly world: World,
+    private readonly groundwater: Groundwater,
+  ) {
+    const n = world.cells;
+    this.biomass = PLANT_TYPES.map(() => new Float32Array(n));
+    this.vigor = new Float32Array(n);
+    this.lastBed = new Float32Array(n);
+    this.seeds = new Float32Array(n);
+    this.scratch = new Float32Array(n);
+    this.rememberBed();
   }
 
-  /** Patchy initial cover: denser on gentle ground, sparse in channels and on steep slopes. */
-  seed(seed: number): void {
+  /** Set initial biomass per type and cell (kg/m²). */
+  initialise(biomassAt: (type: number, i: number) => number): void {
+    for (let k = 0; k < PLANT_TYPES.length; k++) {
+      const b = this.biomass[k];
+      for (let i = 0; i < b.length; i++) b[i] = Math.max(0, biomassAt(k, i));
+    }
+    this.rememberBed();
+    this.updateCover();
+  }
+
+  /** Total living biomass (kg). */
+  total(type?: number): number {
+    const area = this.world.params.dx * this.world.params.dx;
+    let s = 0;
+    for (let k = 0; k < PLANT_TYPES.length; k++) {
+      if (type !== undefined && k !== type) continue;
+      const b = this.biomass[k];
+      for (let i = 0; i < b.length; i++) s += b[i];
+    }
+    return s * area;
+  }
+
+  /** Advance by `dt` simulated seconds. */
+  step(dt: number): void {
+    const days = dt / DAY;
+    this.disturb();
+    for (let k = PLANT_TYPES.length - 1; k >= 0; k--) this.grow(k, days, dt);
+    this.updateCover();
+    this.rememberBed();
+  }
+
+  /** Floods scour and drown plants, deposits bury them, digging uproots them. */
+  private disturb(): void {
     const w = this.world;
-    const noise = makeNoise2D(seed + 303);
-    const W = w.width;
-    for (let y = 0; y < w.height; y++) {
-      for (let x = 0; x < W; x++) {
-        const i = y * W + x;
-        const xl = Math.max(0, x - 1);
-        const xr = Math.min(W - 1, x + 1);
-        const yu = Math.max(0, y - 1);
-        const yd = Math.min(w.height - 1, y + 1);
-        const sx = (w.ground(y * W + xr) - w.ground(y * W + xl)) / ((xr - xl) * w.params.dx);
-        const sy = (w.ground(yd * W + x) - w.ground(yu * W + x)) / ((yd - yu) * w.params.dx);
-        const slope = Math.hypot(sx, sy);
-        const patch = 0.5 + 0.5 * fbm(noise, x / 14, y / 14, 3) + 0.25 * fbm(noise, x / 3, y / 3, 1);
-        const c = patch * (1 - Math.min(1, slope / 1.2)) - 0.1;
-        w.cover[i] = Math.max(0, Math.min(1, c * 1.6));
-        this.lastBed[i] = w.soilTop(i);
+    const p = w.params;
+    for (let i = 0; i < w.cells; i++) {
+      const tau = w.peakShear[i];
+      w.peakShear[i] = 0;
+      const bedChange = w.soilTop(i) - this.lastBed[i];
+      for (let k = 0; k < PLANT_TYPES.length; k++) {
+        const b = this.biomass[k];
+        if (b[i] <= 0) continue;
+        const t = PLANT_TYPES[k];
+        let keep = 1;
+        const threshold = p.vegScourShear * t.scourTolerance;
+        if (tau > threshold) keep *= Math.exp(-0.7 * (tau / threshold - 1));
+        // Burial smothers small plants; trees shrug off anything short of a metre.
+        const smother = k === TREE ? 1 : p.vegBurialDepth * (1 + 3 * k);
+        if (bedChange > 0) keep *= Math.max(0, 1 - bedChange / smother);
+        if (bedChange < -0.05) keep *= 0.2;
+        b[i] *= keep;
       }
     }
   }
 
-  /** Advance by `dt` simulated seconds (call on a slow clock). */
-  step(dt: number): void {
+  private grow(k: number, days: number, dt: number): void {
     const w = this.world;
-    const p = w.params;
-    const rhoG = p.waterDensity * p.gravity;
-    const n2 = p.manningSoil * p.manningSoil;
-    const cap = p.moistureCapacity;
+    const t = PLANT_TYPES[k];
+    const b = this.biomass[k];
+    const cap = w.params.moistureCapacity;
+    const [lo, hi] = t.moistureRange;
+    this.computeSeedPressure(k);
+    const seeds = this.seeds;
+    const transpire = w.pet * dt * t.transpiration;
+
     for (let i = 0; i < w.cells; i++) {
-      let c = w.cover[i];
-      const bed = w.soilTop(i);
-      const buried = bed - this.lastBed[i];
-      this.lastBed[i] = bed;
-
-      // Growth is logistic, limited by soil moisture; a little seed rain lets bare ground recolonise.
-      const wet = Math.min(1, w.moisture[i] / (cap * 0.5));
-      if (w.rock[i] < 0.05 && w.soil.count[i] > 0) {
-        c += dt * p.vegGrowth * wet * (c + 0.02) * (1 - c);
+      if (w.rock[i] > 0.05 || w.soil.count[i] === 0) {
+        b[i] = 0;
+        continue;
       }
+      const occ = b[i] / t.maxBiomass;
+      // Space left: this type competes with itself and anything taller.
+      let used = 0;
+      for (let j = k; j < PLANT_TYPES.length; j++) used += this.biomass[j][i] / PLANT_TYPES[j].maxBiomass;
+      const space = Math.max(0, 1 - used);
 
-      // Scour by fast flow and smothering by fresh deposits.
-      const h = w.surfaceDepth(i);
-      if (h > p.dryDepth) {
-        const u2 = w.vx[i] * w.vx[i] + w.vy[i] * w.vy[i];
-        const tau = (rhoG * n2 * u2) / Math.cbrt(h);
-        if (tau > p.vegScourShear) c -= dt * p.vegScourRate * (tau / p.vegScourShear - 1) * c;
-        // Long inundation drowns dryland plants.
-        if (h > 0.3) c -= dt * p.vegDrownRate * c;
+      const moist = w.moisture[i] / cap;
+      const soilWater = smoothstep(lo, hi, moist);
+      // Groundwater counts fully once the table is a metre inside rooting depth. Phreatophytes
+      // lean on it, so dry soil alone only half-sustains them.
+      const gwWater = t.groundwaterUse > 0 ? Math.min(1, Math.max(0, t.rootDepth - this.groundwater.depthToWater(i))) : 0;
+      const water = Math.max(soilWater * (1 - 0.5 * t.groundwaterUse), gwWater);
+      if (k === GRASS) this.vigor[i] = water;
+
+      // Standing water drowns all but the trees.
+      const flooded = k !== TREE && w.surfaceDepth(i) > 0.3 ? 0.05 : 0;
+      const canEstablish = moist >= t.establishMoisture ? 1 : 0;
+      const gain = t.growth * water * occ * space + t.establishment * canEstablish * water * seeds[i] * space;
+      const loss = (t.dieback * (1 - water) + flooded) * occ;
+      b[i] = Math.max(0, b[i] + (gain - loss) * t.maxBiomass * days);
+
+      // Transpiration: soil water first, the rest from the water table if roots reach it.
+      const demand = transpire * occ * water;
+      if (demand > 0) {
+        const soilShare = gwWater > 0 ? 1 - t.groundwaterUse : 1;
+        const fromSoil = Math.min(w.moisture[i], demand * soilShare);
+        w.moisture[i] -= fromSoil;
+        if (gwWater > 0) w.gwUptake[i] += demand - fromSoil;
       }
-      if (buried > 0) c -= Math.min(1, buried / p.vegBurialDepth) * c;
-      // Digging removes plants too.
-      if (buried < -0.02) c *= 0.2;
+    }
+  }
 
-      w.cover[i] = c < 0 ? 0 : c > 1 ? 1 : c;
+  /** Seed pressure for type k: neighbourhood occupancy (box-blurred) plus seed rain from outside. */
+  private computeSeedPressure(k: number): void {
+    const t = PLANT_TYPES[k];
+    const b = this.biomass[k];
+    const s = this.seeds;
+    for (let i = 0; i < s.length; i++) s[i] = Math.min(1, b[i] / t.maxBiomass);
+    boxBlur(s, this.scratch, this.world.width, this.world.height, t.seedRadius);
+    for (let i = 0; i < s.length; i++) s[i] = Math.min(1, s[i] * 4 + t.seedRain);
+  }
+
+  /** Recompute ground cover from biomass (after direct edits too). */
+  updateCover(): void {
+    const w = this.world;
+    for (let i = 0; i < w.cells; i++) {
+      let c = 0;
+      for (let k = 0; k < PLANT_TYPES.length; k++) c += this.biomass[k][i] * PLANT_TYPES[k].coverPerKg;
+      w.cover[i] = 1 - Math.exp(-c);
+    }
+  }
+
+  private rememberBed(): void {
+    const w = this.world;
+    for (let i = 0; i < w.cells; i++) this.lastBed[i] = w.soilTop(i);
+  }
+}
+
+/** In-place separable box blur of radius r (cells) using running sums; `tmp` is scratch. */
+function boxBlur(a: Float32Array, tmp: Float32Array, W: number, H: number, r: number): void {
+  const norm = 1 / (2 * r + 1);
+  for (let y = 0; y < H; y++) {
+    const row = y * W;
+    let sum = 0;
+    for (let x = -r; x <= r; x++) sum += a[row + Math.min(W - 1, Math.max(0, x))];
+    for (let x = 0; x < W; x++) {
+      tmp[row + x] = sum * norm;
+      sum += a[row + Math.min(W - 1, x + r + 1)] - a[row + Math.max(0, x - r)];
+    }
+  }
+  for (let x = 0; x < W; x++) {
+    let sum = 0;
+    for (let y = -r; y <= r; y++) sum += tmp[Math.min(H - 1, Math.max(0, y)) * W + x];
+    for (let y = 0; y < H; y++) {
+      a[y * W + x] = sum * norm;
+      sum += tmp[Math.min(H - 1, y + r + 1) * W + x] - tmp[Math.max(0, y - r) * W + x];
     }
   }
 }

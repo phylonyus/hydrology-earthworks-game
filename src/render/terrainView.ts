@@ -2,7 +2,19 @@ import * as THREE from "three";
 import { ARMOR_THICKNESS } from "../sim/erosion";
 import type { World } from "../sim/world";
 import { displaceByHeightfield, HeightTexture, makeGridGeometry } from "./heightfieldGeometry";
-import { divergingColor, ROCK_COLOR, type RGB, sequentialColor, soilColor, VEG_DRY, VEG_LUSH } from "./palette";
+import type { Simulation } from "../sim/simulation";
+import { GRASS, PLANT_TYPES, SHRUB, TREE } from "../sim/vegetation";
+import {
+  divergingColor,
+  GRASS_GREEN,
+  GRASS_STRAW,
+  LITTER,
+  ROCK_COLOR,
+  type RGB,
+  sequentialColor,
+  soilColor,
+  VEG_DRY,
+} from "./palette";
 
 /**
  * Fragment shader patch adding world-space procedural mottling to the albedo, so ground stays
@@ -36,7 +48,14 @@ function addSurfaceDetail(shader: THREE.WebGLProgramParametersWithUniforms): voi
     );
 }
 
-export type Overlay = "none" | "erosion" | "depth" | "speed" | "moisture" | "sediment" | "cover";
+/** Blend `c` toward (r, g, b) by t. */
+function mix(c: RGB, r: number, g: number, b: number, t: number): void {
+  c[0] += (r - c[0]) * t;
+  c[1] += (g - c[1]) * t;
+  c[2] += (b - c[2]) * t;
+}
+
+export type Overlay = "none" | "erosion" | "depth" | "speed" | "moisture" | "sediment" | "watertable" | "cover";
 
 /** Strength of the overlay tint over the natural colours. */
 const OVERLAY_MIX = 0.82;
@@ -55,7 +74,10 @@ export class TerrainView {
   private readonly tmp: RGB = [0, 0, 0];
   private readonly tmp2: RGB = [0, 0, 0];
 
-  constructor(private readonly world: World) {
+  constructor(
+    private readonly world: World,
+    private readonly sim: Simulation,
+  ) {
     const { width, height, params } = world;
     this.heights = new HeightTexture(width, height, params.dx);
     this.colorData = new Uint8Array(world.cells * 4);
@@ -94,21 +116,27 @@ export class TerrainView {
     const dry = w.params.dryDepth;
     const soil = w.soil;
     const G = 3;
+    const veg = this.sim.vegetation;
+    const grassMax = PLANT_TYPES[GRASS].maxBiomass;
+    const shrubMax = PLANT_TYPES[SHRUB].maxBiomass;
+    const treeMax = PLANT_TYPES[TREE].maxBiomass;
 
     for (let i = 0; i < w.cells; i++) {
       const s = soil.topSlot(i);
       if (s >= 0) soilColor(soil.frac[s * G], soil.frac[s * G + 1], soil.frac[s * G + 2], base);
       else base[0] = base[1] = base[2] = 0.38;
 
-      // Plant cover, greener where the soil is moist.
-      const cov = w.cover[i];
-      if (cov > 0) {
-        const lush = Math.min(1, w.moisture[i] / moistCap);
-        const t = Math.min(1, cov * 1.1);
-        base[0] += (VEG_DRY[0] + (VEG_LUSH[0] - VEG_DRY[0]) * lush - base[0]) * t;
-        base[1] += (VEG_DRY[1] + (VEG_LUSH[1] - VEG_DRY[1]) * lush - base[1]) * t;
-        base[2] += (VEG_DRY[2] + (VEG_LUSH[2] - VEG_DRY[2]) * lush - base[2]) * t;
+      // Grass layer (green while growing, straw when dormant), then shade under shrubs and trees.
+      const grass = Math.min(1, (veg.biomass[GRASS][i] / grassMax) * 1.4);
+      if (grass > 0.01) {
+        const v = veg.vigor[i];
+        mix(base, GRASS_STRAW[0] + (GRASS_GREEN[0] - GRASS_STRAW[0]) * v, GRASS_STRAW[1] + (GRASS_GREEN[1] - GRASS_STRAW[1]) * v, GRASS_STRAW[2] + (GRASS_GREEN[2] - GRASS_STRAW[2]) * v, grass);
       }
+      const shrub = veg.biomass[SHRUB][i] / shrubMax;
+      if (shrub > 0.01) mix(base, VEG_DRY[0], VEG_DRY[1], VEG_DRY[2], Math.min(0.5, shrub * 0.6));
+      const tree = veg.biomass[TREE][i] / treeMax;
+      if (tree > 0.01) mix(base, LITTER[0], LITTER[1], LITTER[2], Math.min(0.85, tree * 1.5));
+      const cov = w.cover[i];
 
       // Rock armour reads as grey gravel under the instanced boulders.
       const r = w.rock[i];
@@ -170,6 +198,11 @@ export class TerrainView {
         out[1] = 0.9 - 0.35 * w.cover[i];
         out[2] = 0.75 - 0.6 * w.cover[i];
         return 1;
+      case "watertable": {
+        const depth = this.sim.groundwater.depthToWater(i);
+        sequentialColor(1 - Math.min(1, Math.max(0, depth) / 8), out);
+        return 1;
+      }
       case "moisture":
         sequentialColor(w.moisture[i] / w.params.moistureCapacity, out);
         return 1;

@@ -59,23 +59,29 @@ export interface SimParams {
   // --- Hydrology ---
   /** Saturated infiltration rate per grain class (m/s), mixed by top-layer fractions. */
   infiltration: [number, number, number];
-  /** Soil moisture storage capacity (m of water). */
+  /** Plant-available water the root zone holds when full (m of water). */
   moistureCapacity: number;
-  /** Rate soil moisture drains/evaporates (fraction per s). */
-  moistureLoss: number;
-  /** Open-water evaporation (m/s). */
-  evaporation: number;
+  /** Fraction of capacity above which root-zone water drains downward. */
+  fieldCapacity: number;
+  /** Drainage rate of root-zone water above field capacity (fraction per s). */
+  drainageRate: number;
+  /** Bare moist soil evaporation as a fraction of PET. */
+  bareSoilEvaporation: number;
+  /** Open-water evaporation as a multiple of PET. */
+  openWaterEvaporation: number;
+
+  // --- Groundwater ---
+  /** Drainable porosity of the alluvial aquifer. */
+  specificYield: number;
+  /** Aquifer hydraulic conductivity (m/s). */
+  hydraulicConductivity: number;
+  /** Seepage rate where the water table is above ground (1/s per m of excess head). */
+  seepageRate: number;
 
   // --- Vegetation ---
-  /** Logistic growth rate of cover at full moisture (1/s). */
-  vegGrowth: number;
-  /** Bed shear (Pa) above which flow strips plants. */
+  /** Bed shear (Pa) above which flow strips grass; woodier types tolerate multiples of it. */
   vegScourShear: number;
-  /** Stripping rate per unit excess shear ratio (1/s). */
-  vegScourRate: number;
-  /** Die-off rate under deep standing water (1/s). */
-  vegDrownRate: number;
-  /** Burial depth (m) that smothers all cover. */
+  /** Burial depth (m) that smothers small plants. */
   vegBurialDepth: number;
   /** Added critical shear (Pa) at full cover, from root cohesion. */
   vegCohesion: number;
@@ -83,8 +89,8 @@ export interface SimParams {
   vegRoughness: number;
   /** Infiltration multiplier bonus at full cover (macropores, no crust). */
   vegInfiltration: number;
-  /** Sim seconds between vegetation updates. */
-  vegInterval: number;
+  /** Sim seconds between groundwater and vegetation updates while water is flowing. */
+  slowInterval: number;
 
   // --- Stratigraphy ---
   /** Max soil layers stored per cell. */
@@ -121,19 +127,22 @@ export function defaultParams(): SimParams {
     slumpInterval: 0.5,
 
     infiltration: [4e-5, 1e-5, 2e-6],
-    moistureCapacity: 0.06,
-    moistureLoss: 2e-4,
-    evaporation: 2e-7,
+    moistureCapacity: 0.05,
+    fieldCapacity: 0.6,
+    drainageRate: 2e-5,
+    bareSoilEvaporation: 0.35,
+    openWaterEvaporation: 1.1,
 
-    vegGrowth: 2e-4,
+    specificYield: 0.2,
+    hydraulicConductivity: 5e-5,
+    seepageRate: 2e-6,
+
     vegScourShear: 8,
-    vegScourRate: 0.01,
-    vegDrownRate: 1e-4,
     vegBurialDepth: 0.12,
     vegCohesion: 6,
     vegRoughness: 0.05,
     vegInfiltration: 2,
-    vegInterval: 5,
+    slowInterval: 600,
 
     maxLayers: 16,
     epochSeconds: 600,

@@ -322,3 +322,45 @@ button.active kbd {
   color: var(--accent-text);
   padding: 6px 18px;
 }
+
+/* HUD date and mode */
+#hud .date {
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+#hud .mode {
+  color: var(--muted);
+  font-size: 11px;
+  margin-bottom: 6px;
+}
+
+#stat-biomass.up {
+  color: #9ccc65;
+}
+
+#stat-biomass.down {
+  color: #ef8a62;
+}
+
+/* Event banner */
+.banner {
+  position: fixed;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(24, 28, 32, 0.85);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 8px 18px;
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3);
+  pointer-events: none;
+}
+
+#btn-skip.active {
+  background: var(--accent);
+  color: var(--accent-text);
+}

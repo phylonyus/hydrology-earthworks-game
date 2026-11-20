@@ -1,33 +1,44 @@
+import { ActiveRegion } from "./active";
 import { ErosionSolver } from "./erosion";
 import { FlowSolver } from "./flow";
+import { Groundwater } from "./groundwater";
 import { HydrologySolver } from "./hydrology";
 import { SlumpSolver } from "./slump";
 import { Vegetation } from "./vegetation";
 import type { World } from "./world";
 
 /**
- * Advances a World through time. Surface processes subcycle at the flow solver's
- * stable timestep; mass wasting runs on its own slower clock.
+ * Advances a World through time on several clocks. While water flows, surface processes
+ * subcycle at the flow solver's stable timestep, mass wasting runs every `slumpInterval`,
+ * and groundwater and vegetation every `slowInterval`. When the land is dry, `dryStep`
+ * advances only the slow processes, a whole day at a time if wanted.
  */
 export class Simulation {
+  /** Where surface water is; surface solvers work only there. */
+  readonly region: ActiveRegion;
   readonly flow: FlowSolver;
   readonly erosion: ErosionSolver;
   readonly slump: SlumpSolver;
   readonly hydrology: HydrologySolver;
+  readonly groundwater: Groundwater;
   readonly vegetation: Vegetation;
 
   /** Simulated seconds elapsed. */
   time = 0;
   erosionEnabled = true;
   private slumpClock = 0;
-  private vegClock = 0;
+  private slowClock = 0;
 
   constructor(readonly world: World) {
-    this.flow = new FlowSolver(world);
-    this.erosion = new ErosionSolver(world);
+    this.region = new ActiveRegion(world);
+    this.flow = new FlowSolver(world, this.region);
+    this.erosion = new ErosionSolver(world, this.region);
     this.slump = new SlumpSolver(world);
     this.hydrology = new HydrologySolver(world);
-    this.vegetation = new Vegetation(world);
+    this.groundwater = new Groundwater(world);
+    // Until a map sets one, the aquifer starts empty (water table on bedrock).
+    this.groundwater.initialise(() => -Infinity);
+    this.vegetation = new Vegetation(world, this.groundwater);
   }
 
   /** Strata epoch for newly deposited material (initial terrain is epoch 0). */
@@ -43,6 +54,7 @@ export class Simulation {
     let done = 0;
     let steps = 0;
     while (done < seconds - 1e-9 && steps < maxSubsteps) {
+      this.region.update();
       const dt = Math.min(this.flow.stableDt(), seconds - done);
       this.substep(dt);
       done += dt;
@@ -52,7 +64,7 @@ export class Simulation {
   }
 
   private substep(dt: number): void {
-    this.hydrology.step(dt);
+    this.hydrology.step(dt, this.region);
     this.flow.step(dt);
     if (this.erosionEnabled) {
       this.erosion.step(dt, this.epoch);
@@ -62,11 +74,24 @@ export class Simulation {
         this.slump.step(this.epoch);
       }
     }
-    this.vegClock += dt;
-    if (this.vegClock >= this.world.params.vegInterval) {
-      this.vegetation.step(this.vegClock);
-      this.vegClock = 0;
-    }
+    this.slowClock += dt;
+    if (this.slowClock >= this.world.params.slowInterval) this.stepSlow();
     this.time += dt;
+  }
+
+  /** Advance only the slow processes (no surface flow): for dry spells, typically a day at a time. */
+  dryStep(dt: number): void {
+    this.hydrology.step(dt);
+    this.hydrology.soilStep();
+    this.slowClock += dt;
+    this.stepSlow();
+    this.time += dt;
+  }
+
+  private stepSlow(): void {
+    this.hydrology.soilStep();
+    this.groundwater.step(this.slowClock);
+    this.vegetation.step(this.slowClock);
+    this.slowClock = 0;
   }
 }

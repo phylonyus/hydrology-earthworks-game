@@ -1,4 +1,5 @@
 import type { Overlay } from "../render/terrainView";
+import type { MapKind } from "../sim/maps";
 import type { RainLevel } from "../sim/weather";
 import type { Tool } from "./tools";
 
@@ -8,9 +9,10 @@ export interface GameActions {
   setSpeed(speed: number): void;
   setRain(level: RainLevel): void;
   startStorm(): void;
+  skipToStorm(): void;
   setOverlay(overlay: Overlay): void;
   resetRecord(): void;
-  newMap(): void;
+  newMap(kind?: MapKind): void;
   setTool(tool: Tool): void;
   setBrush(radius: number): void;
   undo(): void;
@@ -22,25 +24,35 @@ export interface ControlState {
   speed: number;
   rain: RainLevel;
   storming: boolean;
+  skipping: boolean;
   overlay: Overlay;
   tool: Tool;
   brush: number;
+  map: MapKind;
 }
 
 export interface Stats {
-  timeSeconds: number;
-  achievedSpeed: number;
-  /** True while the opening fast-forward fills the creek. */
-  warming: boolean;
-  outflow: number;
-  /** m³/h */
-  sedimentYield: number;
+  year: number;
+  dayOfYear: number;
+  mode: "flood" | "dry" | "warming";
+  daysToStorm: number;
+  /** Simulated seconds per real second. */
+  rate: number;
+  /** kg */
+  biomass: number;
+  /** Fraction change since the start. */
+  biomassChange: number;
+  /** m */
+  waterTableChange: number;
+  /** m³ */
+  recharge: number;
+  /** m³ */
+  soilLost: number;
   /** 0..1 */
   cover: number;
-  waterOnLand: number;
 }
 
-const OVERLAYS: Overlay[] = ["none", "erosion", "depth", "speed", "sediment", "moisture", "cover"];
+const OVERLAYS: Overlay[] = ["none", "erosion", "depth", "speed", "sediment", "moisture", "watertable", "cover"];
 const TOOLS: Tool[] = ["dig", "fill", "smooth", "rock", "plant", "spring", "section"];
 
 const LEGENDS: Partial<Record<Overlay, { ramp: string; lo: string; hi: string }>> = {
@@ -50,16 +62,28 @@ const LEGENDS: Partial<Record<Overlay, { ramp: string; lo: string; hi: string }>
   sediment: { ramp: "linear-gradient(90deg,#eef2f7,#1559a0)", lo: "clear", hi: "muddy" },
   moisture: { ramp: "linear-gradient(90deg,#eef2f7,#1559a0)", lo: "dry", hi: "saturated" },
   cover: { ramp: "linear-gradient(90deg,#d9e6bf,#40731f)", lo: "sparse", hi: "full cover" },
+  watertable: { ramp: "linear-gradient(90deg,#1559a0,#eef2f7)", lo: "at surface", hi: "8 m+ deep" },
 };
 
-const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTH_START = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
 
-function formatTime(s: number): string {
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const sec = Math.floor(s % 60);
-  return h > 0 ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}:${String(sec).padStart(2, "0")}`;
+function formatDate(year: number, doy: number): string {
+  const d = Math.floor(doy);
+  let m = 11;
+  while (MONTH_START[m] > d) m--;
+  return `Year ${year} · ${MONTHS[m]} ${d - MONTH_START[m] + 1}`;
 }
+
+function formatMass(kg: number): string {
+  return kg >= 1000 ? `${(kg / 1000).toFixed(kg < 10000 ? 2 : 1)} t` : `${kg.toFixed(0)} kg`;
+}
+
+function signed(v: number, digits: number, unit: string): string {
+  return `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(digits)}${unit}`;
+}
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 function formatVolume(m3: number): string {
   return m3 >= 1000 ? `${(m3 / 1000).toFixed(1)}k m³` : `${m3.toFixed(m3 < 10 ? 1 : 0)} m³`;
@@ -69,6 +93,8 @@ function formatVolume(m3: number): string {
 export class Controls {
   private readonly overlaySelect = $<HTMLSelectElement>("overlay");
   private readonly brushInput = $<HTMLInputElement>("brush-size");
+  private readonly mapSelect = $<HTMLSelectElement>("map");
+  private bannerTimer = 0;
 
   constructor(private readonly actions: GameActions, private readonly state: () => ControlState) {
     $("btn-pause").addEventListener("click", () => actions.togglePause());
@@ -79,9 +105,11 @@ export class Controls {
       b.addEventListener("click", () => actions.setRain(Number(b.dataset.rain) as RainLevel)),
     );
     $("btn-storm").addEventListener("click", () => actions.startStorm());
+    $("btn-skip").addEventListener("click", () => actions.skipToStorm());
     this.overlaySelect.addEventListener("change", () => actions.setOverlay(this.overlaySelect.value as Overlay));
     $("btn-reset-overlay").addEventListener("click", () => actions.resetRecord());
     $("btn-new-map").addEventListener("click", () => actions.newMap());
+    this.mapSelect.addEventListener("change", () => actions.newMap(this.mapSelect.value as MapKind));
     document.querySelectorAll<HTMLButtonElement>("[data-tool]").forEach((b) =>
       b.addEventListener("click", () => actions.setTool(b.dataset.tool as Tool)),
     );
@@ -131,6 +159,7 @@ export class Controls {
     else if (e.key === "]") a.setBrush(Math.min(14, s.brush + 0.5));
     else if (e.key === "r" || e.key === "R") a.setRain(((s.rain + 1) % 3) as RainLevel);
     else if (e.key === "t" || e.key === "T") a.startStorm();
+    else if (e.key === "n" || e.key === "N") a.skipToStorm();
     else if (e.key === "o" || e.key === "O") a.setOverlay(OVERLAYS[(OVERLAYS.indexOf(s.overlay) + 1) % OVERLAYS.length]);
     else if (e.key === "h" || e.key === "H") $("help").classList.toggle("hidden");
   }
@@ -147,6 +176,8 @@ export class Controls {
       b.classList.toggle("active", Number(b.dataset.rain) === s.rain),
     );
     $("btn-storm").classList.toggle("active", s.storming);
+    $("btn-skip").classList.toggle("active", s.skipping);
+    this.mapSelect.value = s.map;
     document.querySelectorAll<HTMLButtonElement>("[data-tool]").forEach((b) =>
       b.classList.toggle("active", b.dataset.tool === s.tool),
     );
@@ -159,15 +190,28 @@ export class Controls {
   }
 
   showStats(st: Stats): void {
-    $("stat-time").textContent = formatTime(st.timeSeconds);
-    $("stat-speed").textContent = st.warming
-      ? "filling creek…"
-      : st.achievedSpeed > 0
-        ? `${st.achievedSpeed.toFixed(0)}×`
-        : "paused";
-    $("stat-outflow").textContent = `${st.outflow.toFixed(2)} m³/s`;
-    $("stat-sediment").textContent = `${st.sedimentYield.toFixed(st.sedimentYield < 10 ? 1 : 0)} m³/h`;
+    $("stat-date").textContent = formatDate(st.year, st.dayOfYear);
+    let mode: string;
+    if (st.mode === "warming") mode = "filling creek…";
+    else if (st.rate === 0) mode = "paused";
+    else if (st.mode === "flood") mode = `water flowing · ${st.rate.toFixed(0)}×`;
+    else mode = `dry · ${(st.rate / 86400).toFixed(1)} days/s · storm in ~${Math.ceil(st.daysToStorm)} d`;
+    $("stat-mode").textContent = mode;
+    $("stat-biomass").textContent = `${formatMass(st.biomass)} (${signed(st.biomassChange * 100, 0, "%")})`;
+    $("stat-biomass").classList.toggle("up", st.biomassChange > 0.005);
+    $("stat-biomass").classList.toggle("down", st.biomassChange < -0.005);
+    $("stat-table").textContent = signed(st.waterTableChange, 2, " m");
+    $("stat-recharge").textContent = formatVolume(st.recharge);
+    $("stat-soil").textContent = formatVolume(st.soilLost);
     $("stat-cover").textContent = `${(st.cover * 100).toFixed(0)}%`;
-    $("stat-water").textContent = formatVolume(st.waterOnLand);
+  }
+
+  /** Briefly show a message across the top of the screen. */
+  showBanner(text: string, seconds: number): void {
+    const el = $("banner");
+    el.textContent = text;
+    el.classList.remove("hidden");
+    window.clearTimeout(this.bannerTimer);
+    this.bannerTimer = window.setTimeout(() => el.classList.add("hidden"), seconds * 1000);
   }
 }

@@ -1,3 +1,4 @@
+import type { ActiveRegion } from "./active";
 import { GRAIN_CLASSES } from "./params";
 import type { World } from "./world";
 
@@ -16,7 +17,10 @@ export const ARMOR_THICKNESS = 0.02;
 export class ErosionSolver {
   private readonly removed = new Float64Array(G);
 
-  constructor(private readonly world: World) {}
+  constructor(
+    private readonly world: World,
+    private readonly region: ActiveRegion,
+  ) {}
 
   step(dt: number, epoch: number): void {
     const w = this.world;
@@ -33,8 +37,9 @@ export class ErosionSolver {
     const maxChange = p.maxBedChangePerStep;
     const removed = this.removed;
 
+    const { lo, hi } = this.region;
     for (let y = 0; y < H; y++) {
-      for (let x = 0; x < W; x++) {
+      for (let x = lo[y]; x <= hi[y]; x++) {
         const i = y * W + x;
         const o = i * G;
         const s0 = sed[o];
@@ -61,6 +66,7 @@ export class ErosionSolver {
           tau = (rhoG * n2 * u2) / Math.cbrt(h);
         }
         const plunge = this.plungePower(i, x, y, W, W1, H, rhoG);
+        if (tau > w.peakShear[i]) w.peakShear[i] = tau;
 
         // --- Erosion ---
         let eroded = 0;

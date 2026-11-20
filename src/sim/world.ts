@@ -12,8 +12,10 @@ export interface OpenEdges {
 export interface WaterSource {
   x: number;
   y: number;
-  /** Discharge (m³/s). */
+  /** Base discharge (m³/s). */
   rate: number;
+  /** The map's upstream inlet: storm surges enter here on top of the base rate. */
+  inlet?: boolean;
 }
 
 /**
@@ -46,15 +48,23 @@ export class World {
   readonly moisture: Float32Array;
   /** Cumulative bed elevation change since last reset (m), for the erosion overlay. */
   readonly bedChange: Float32Array;
-  /** Vegetation cover fraction (0..1). */
+  /** Vegetation cover fraction (0..1), derived from biomass; drives roughness, cohesion, infiltration. */
   readonly cover: Float32Array;
+  /** Water that percolated below the root zone since the groundwater last collected it (m). */
+  readonly recharge: Float32Array;
+  /** Water drawn from the water table by deep roots since the groundwater last collected it (m). */
+  readonly gwUptake: Float32Array;
+  /** Peak bed shear stress (Pa) since vegetation last looked, so short floods still scour plants. */
+  readonly peakShear: Float32Array;
 
   openEdges: OpenEdges = { north: false, south: true, west: false, east: false };
   sources: WaterSource[] = [];
   /** Rainfall intensity (m/s). */
   rainRate = 0;
-  /** Multiplier on all source discharges (storm floods). */
-  inflowScale = 1;
+  /** Storm surge discharge added at inlet sources (m³/s). */
+  surge = 0;
+  /** Potential evapotranspiration (m/s), set by the climate for the season. */
+  pet = 0;
 
   constructor(width: number, height: number, params: SimParams) {
     this.width = width;
@@ -74,6 +84,9 @@ export class World {
     this.moisture = new Float32Array(n);
     this.bedChange = new Float32Array(n);
     this.cover = new Float32Array(n);
+    this.recharge = new Float32Array(n);
+    this.gwUptake = new Float32Array(n);
+    this.peakShear = new Float32Array(n);
   }
 
   index(x: number, y: number): number {

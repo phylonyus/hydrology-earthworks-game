@@ -127,5 +127,112 @@ export function generateValley(world: World, opts: ValleyOptions = defaultValley
   }
 
   world.openEdges = { north: false, south: true, west: false, east: false };
-  world.sources = [{ x: Math.round(axis(1)), y: 1, rate: opts.inflow }];
+  world.sources = [{ x: Math.round(axis(1)), y: 1, rate: opts.inflow, inlet: true }];
+}
+
+export interface DesertOptions {
+  seed: number;
+  /** Drop along the wash from north to south (m). */
+  longRelief: number;
+  /** Height of the low hills flanking the plain (m). */
+  hillHeight: number;
+  /** Half-width of the wash bed (m). */
+  washHalfWidth: number;
+  /** Depth of the arroyo below the terraces upstream / downstream of the headcut (m). */
+  incisionAbove: number;
+  incisionBelow: number;
+  /** Fraction of the way down where the arroyo's headcut sits. */
+  headcutAt: number;
+  /** Depth of alluvium over bedrock (m). */
+  alluviumDepth: number;
+}
+
+export const defaultDesert: DesertOptions = {
+  seed: 11,
+  longRelief: 5,
+  hillHeight: 7,
+  washHalfWidth: 9,
+  incisionAbove: 0.7,
+  incisionBelow: 2.2,
+  headcutAt: 0.5,
+  alluviumDepth: 10,
+};
+
+const WASH_SAND: Texture = [0.88, 0.08, 0.04];
+const DESERT_LOAM: Texture = [0.5, 0.36, 0.14];
+/** Alluvial fill: sandy channel deposits alternating with silty overbank layers. */
+const ALLUVIUM: readonly Texture[] = [
+  [0.8, 0.14, 0.06],
+  [0.35, 0.48, 0.17],
+  [0.7, 0.2, 0.1],
+  [0.25, 0.5, 0.25],
+];
+
+/** The wash's centreline x (cells) at row y, and its bed elevation. */
+export interface DesertLayout {
+  axis(y: number): number;
+  /** Elevation of the surrounding plain (terrace level) at row y. */
+  plain(y: number): number;
+}
+
+/**
+ * A desert arroyo: a broad sandy wash meandering across a gently sloping alluvial plain between
+ * low hills, cut deeper below an active headcut. Deep alluvium, sandy bed, silty terraces with a
+ * thin loamy crust. Dry most of the year; storm surges enter at the north inlet.
+ */
+export function generateDesertWash(world: World, opts: DesertOptions = defaultDesert): DesertLayout {
+  const W = world.width;
+  const H = world.height;
+  const noise = makeNoise2D(opts.seed);
+  const noise2 = makeNoise2D(opts.seed + 57);
+  const headcutY = H * opts.headcutAt;
+
+  const axis = (y: number) =>
+    W / 2 + W * 0.12 * Math.sin((y / H) * Math.PI * 1.7 + 1.1) + W * 0.06 * fbm(noise2, y / 50, 7.7, 3);
+  const plain = (y: number) => opts.longRelief * (1 - y / (H - 1));
+  const halfWidth = (y: number) => opts.washHalfWidth * (0.75 + 0.5 * (0.5 + 0.5 * fbm(noise2, y / 30, 2.2, 2)));
+  const incision = (y: number) => {
+    const t = Math.min(1, Math.max(0, (y - headcutY) / 2)); // a 2 m-long step
+    return opts.incisionAbove + (opts.incisionBelow - opts.incisionAbove) * t;
+  };
+
+  for (let y = 0; y < H; y++) {
+    const cx = axis(y);
+    const hw = halfWidth(y);
+    const cut = incision(y);
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      const dist = Math.abs(x - cx);
+      // Plain rising gently into hills at the map sides.
+      const side = Math.max(0, dist - W * 0.22) / (W * 0.28);
+      let z = plain(y) + opts.hillHeight * side * side + 0.35 * fbm(noise, x / 25, y / 25, 3);
+      // Arroyo: flat braided bed between steep banks.
+      const bank = Math.min(1, Math.max(0, (dist - hw) / 2.5));
+      const inWash = 1 - bank * bank * (3 - 2 * bank);
+      z -= cut * inWash;
+      z += inWash * 0.12 * fbm(noise, x / 4, y / 9, 2); // bars and braids
+      const top = z;
+      const bed = top - opts.alluviumDepth - 1.5 * fbm(noise2, x / 40, y / 40, 2);
+      world.bedrock[i] = bed;
+
+      // Horizontal alluvial layers, then a surface layer: loose sand in the wash, crusted loam outside.
+      const surfaceThickness = inWash > 0.5 ? 0.6 : 0.3;
+      const fillTop = top - surfaceThickness;
+      let zz = bed;
+      let band = Math.floor(zz / 0.9);
+      while (zz < fillTop - 1e-4) {
+        const next = Math.min(fillTop, (band + 1) * 0.9);
+        const tex = ALLUVIUM[((band % ALLUVIUM.length) + ALLUVIUM.length) % ALLUVIUM.length];
+        world.soil.pushLayer(i, next - zz, tex[0], tex[1], tex[2], 0);
+        zz = next;
+        band++;
+      }
+      const surf = inWash > 0.5 ? WASH_SAND : DESERT_LOAM;
+      world.soil.pushLayer(i, top - Math.max(bed, fillTop), surf[0], surf[1], surf[2], 0);
+    }
+  }
+
+  world.openEdges = { north: false, south: true, west: false, east: false };
+  world.sources = [{ x: Math.round(axis(1)), y: 1, rate: 0, inlet: true }];
+  return { axis, plain };
 }

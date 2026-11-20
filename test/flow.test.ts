@@ -73,8 +73,8 @@ describe("surface flow", () => {
   it("closes the full water budget with rain, springs, infiltration and evaporation", () => {
     const w = makeWorld(30, 30, (x, y) => 0.03 * y + 0.1 * Math.sin(x), {
       infiltration: [4e-5, 1e-5, 2e-6],
-      evaporation: 1e-6,
     });
+    w.pet = 1e-6;
     w.openEdges.south = true;
     w.rainRate = 2e-5;
     w.sources = [{ x: 15, y: 2, rate: 0.05 }];

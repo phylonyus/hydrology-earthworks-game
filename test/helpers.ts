@@ -3,7 +3,7 @@ import { World } from "../src/sim/world";
 
 /**
  * World with uniform soil over bedrock and a ground surface given by `elevation(x, y)`.
- * All edges closed, no infiltration or evaporation unless overridden.
+ * All edges closed, no infiltration unless overridden, and no evaporation (pet stays 0).
  */
 export function makeWorld(
   w: number,
@@ -13,7 +13,7 @@ export function makeWorld(
   texture: [number, number, number] = [0.34, 0.33, 0.33],
   soilDepth = 2,
 ): World {
-  const params = { ...defaultParams(), infiltration: [0, 0, 0] as [number, number, number], evaporation: 0, ...overrides };
+  const params = { ...defaultParams(), infiltration: [0, 0, 0] as [number, number, number], ...overrides };
   const world = new World(w, h, params);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
