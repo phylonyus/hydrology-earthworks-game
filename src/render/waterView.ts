@@ -30,6 +30,7 @@ const vertexShader = /* glsl */ `
 
 const fragmentShader = /* glsl */ `
   uniform float uTime;
+  uniform float uLight;
   uniform vec3 uSunDir;
   uniform vec3 uSunColor;
   uniform vec3 uSkyColor;
@@ -93,6 +94,7 @@ const fragmentShader = /* glsl */ `
     float foam = smoothstep(0.55, 0.85, foamN) * smoothstep(1.0, 2.4, speed);
     lit = mix(lit, vec3(0.95), foam * 0.85);
 
+    lit *= uLight;
     float edge = smoothstep(0.002, 0.05, vDepth);
     float alpha = edge * mix(0.62, 0.95, max(depthT, clamp(vTurbidity * 10.0, 0.0, 1.0)));
     alpha = max(alpha, foam * edge);
@@ -134,6 +136,7 @@ export class WaterView {
         THREE.UniformsLib.fog,
         {
           uTime: { value: 0 },
+          uLight: { value: 1 },
           uSunDir: { value: sunDir.clone().normalize() },
           uSunColor: { value: new THREE.Color(1.0, 0.96, 0.88) },
           uSkyColor: { value: new THREE.Color(0.7, 0.82, 0.92) },
@@ -145,8 +148,9 @@ export class WaterView {
   }
 
   /** Advance ripple and foam animation (cheap; runs every frame, even when paused). */
-  animate(time: number): void {
+  animate(time: number, light: number): void {
     this.material.uniforms.uTime.value = time;
+    this.material.uniforms.uLight.value = light;
   }
 
   /** Rebuild the surface from the world state. */

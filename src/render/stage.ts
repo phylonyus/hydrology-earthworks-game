@@ -3,6 +3,9 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 
 const SKY_TOP = new THREE.Color(0.42, 0.62, 0.85);
 const SKY_HORIZON = new THREE.Color(0.86, 0.88, 0.86);
+const STORM_FOG = new THREE.Color(0.5, 0.53, 0.56);
+const SUN_INTENSITY = 2.3;
+const HEMI_INTENSITY = 1.1;
 
 /** Renderer, camera, controls, lighting and sky for a square map `extent` metres across. */
 export class Stage {
@@ -11,6 +14,13 @@ export class Stage {
   readonly camera: THREE.PerspectiveCamera;
   readonly controls: OrbitControls;
   readonly sun: THREE.DirectionalLight;
+  private readonly hemi: THREE.HemisphereLight;
+  private gloom = 0;
+
+  /** Overall brightness relative to clear weather, for materials that light themselves. */
+  get lightLevel(): number {
+    return 1 - 0.5 * this.gloom;
+  }
   readonly sunDir = new THREE.Vector3(-0.45, 0.75, -0.35).normalize();
 
   constructor(
@@ -46,8 +56,9 @@ export class Stage {
     };
     this.controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
 
-    this.scene.add(new THREE.HemisphereLight(0xcfe3ff, 0x6b5a45, 1.1));
-    this.sun = new THREE.DirectionalLight(0xfff1dc, 2.3);
+    this.hemi = new THREE.HemisphereLight(0xcfe3ff, 0x6b5a45, HEMI_INTENSITY);
+    this.scene.add(this.hemi);
+    this.sun = new THREE.DirectionalLight(0xfff1dc, SUN_INTENSITY);
     this.sun.position.copy(this.sunDir).multiplyScalar(extent);
     this.sun.castShadow = true;
     const s = extent * 0.62;
@@ -65,6 +76,16 @@ export class Stage {
 
     window.addEventListener("resize", () => this.resize());
     this.resize();
+  }
+
+  /** Darken sky and light for bad weather; `t` in [0, 1], eased toward over time. */
+  setWeather(t: number, dt: number): void {
+    this.gloom += (t - this.gloom) * Math.min(1, dt * 1.5);
+    const g = this.gloom;
+    this.sun.intensity = SUN_INTENSITY * (1 - 0.7 * g);
+    this.hemi.intensity = HEMI_INTENSITY * (1 - 0.35 * g);
+    this.scene.backgroundIntensity = 1 - 0.5 * g;
+    (this.scene.fog as THREE.Fog).color.copy(SKY_HORIZON).lerp(STORM_FOG, g);
   }
 
   resize(): void {

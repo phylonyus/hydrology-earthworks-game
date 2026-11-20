@@ -236,9 +236,10 @@ export class Game implements GameActions {
       s.terrain.update();
       s.water.update();
     }
-    s.water.animate(this.clock);
+    s.water.animate(this.clock, this.stage.lightLevel);
     this.updatePeriodic(dt);
     this.rain.update(s.weather.visualIntensity, dt, this.stage.controls.target);
+    this.stage.setWeather(s.weather.visualIntensity, dt);
 
     this.controls.showStats({
       timeSeconds: s.sim.time,
