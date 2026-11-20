@@ -7,6 +7,9 @@ import { SlumpSolver } from "./slump";
 import { Vegetation } from "./vegetation";
 import type { World } from "./world";
 
+/** Every this many slump passes, one covers the whole map instead of just around the water. */
+const FULL_SLUMP_EVERY = 10;
+
 /**
  * Advances a World through time on several clocks. While water flows, surface processes
  * subcycle at the flow solver's stable timestep, mass wasting runs every `slumpInterval`,
@@ -27,6 +30,7 @@ export class Simulation {
   time = 0;
   erosionEnabled = true;
   private slumpClock = 0;
+  private slumpPasses = 0;
   private slowClock = 0;
 
   constructor(readonly world: World) {
@@ -71,7 +75,9 @@ export class Simulation {
       this.slumpClock += dt;
       if (this.slumpClock >= this.world.params.slumpInterval) {
         this.slumpClock = 0;
-        this.slump.step(this.epoch);
+        // Mostly where water is working the banks; now and then everywhere.
+        this.slumpPasses++;
+        this.slump.step(this.epoch, this.slumpPasses % FULL_SLUMP_EVERY === 0 ? null : this.region);
       }
     }
     this.slowClock += dt;

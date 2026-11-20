@@ -17,6 +17,23 @@ const FROUDE_LIMIT = 0.9;
 const THETA = 0.8;
 
 /**
+ * Each cell exchanges water with all 8 neighbours. Widths (fractions of a cell) follow the
+ * isotropic 9-point Laplacian (axis 2/3, diagonal 1/6 per unit distance), normalised so a
+ * straight channel along an axis conveys exactly as before. With axis faces alone, flow at
+ * an angle to the grid can only move as a staircase of x and y steps; water leaving a point
+ * (a leak through rock, an overflow) fans out into a wedge bounded by the grid axes, and
+ * erosion carves its edges into straight axis-aligned banks.
+ */
+const RAW_AXIS = 2 / 3;
+const RAW_DIAG = Math.SQRT2 / 6;
+/** Axis-aligned conveyance with the raw widths, under Manning friction (q ∝ √slope). */
+const RAW_CONVEYANCE = RAW_AXIS + 2 * RAW_DIAG * 2 ** -0.25;
+/** Width of an interior axis face, as a fraction of the cell size. Domain-edge faces are full width. */
+export const AXIS_WIDTH = RAW_AXIS / RAW_CONVEYANCE;
+/** Width of a diagonal connection, as a fraction of the cell size. */
+export const DIAG_WIDTH = RAW_DIAG / RAW_CONVEYANCE;
+
+/**
  * Bates et al. (2010) semi-implicit inertial update of unit discharge across a face with
  * flow depth hf and water-surface slope `slope` (positive = surface rises in +axis direction).
  * `qBar` is the θ-weighted previous flux; friction uses the face's own previous flux `q`.
@@ -48,6 +65,8 @@ export class FlowSolver {
   private readonly sedDelta: Float32Array;
   private readonly qxPrev: Float32Array;
   private readonly qyPrev: Float32Array;
+  private readonly qsePrev: Float32Array;
+  private readonly qswPrev: Float32Array;
   readonly outflow: OutflowTotals = { water: 0, sediment: new Array<number>(G).fill(0) };
 
   constructor(
@@ -61,6 +80,8 @@ export class FlowSolver {
     this.sedDelta = new Float32Array(n * G);
     this.qxPrev = new Float32Array(world.qx.length);
     this.qyPrev = new Float32Array(world.qy.length);
+    this.qsePrev = new Float32Array(world.qse.length);
+    this.qswPrev = new Float32Array(world.qsw.length);
   }
 
   /**
@@ -91,6 +112,8 @@ export class FlowSolver {
     const w = this.world;
     w.qx.fill(0);
     w.qy.fill(0);
+    w.qse.fill(0);
+    w.qsw.fill(0);
     w.vx.fill(0);
     w.vy.fill(0);
   }
@@ -119,13 +142,12 @@ export class FlowSolver {
 
   /**
    * Manning's n on a face: soil plus vegetation drag, blended with pore flow through rock
-   * below the rock crest.
+   * below the rock crest `rt` (-Infinity when there is no rock).
    */
-  private faceManning(a: number, b: number, etaMax: number, hf: number): number {
+  private faceManning(a: number, b: number, rt: number, etaMax: number, hf: number): number {
     const w = this.world;
     const p = w.params;
     const surface = p.manningSoil + 0.5 * (w.cover[a] + w.cover[b]) * p.vegRoughness;
-    const rt = Math.max(this.rockTop[a], this.rockTop[b]);
     if (rt === -Infinity) return surface;
     const over = Math.min(1, Math.max(0, (etaMax - rt) / hf));
     return p.manningRockPores + (surface - p.manningRockPores) * over;
@@ -140,8 +162,30 @@ export class FlowSolver {
     const zMax = this.bed[a] > this.bed[b] ? this.bed[a] : this.bed[b];
     const hf = etaMax - zMax;
     if (hf <= MIN_FACE_DEPTH) return 0;
-    const n = this.faceManning(a, b, etaMax, hf);
+    const n = this.faceManning(a, b, Math.max(this.rockTop[a], this.rockTop[b]), etaMax, hf);
     return inertialFlux(q, qBar, hf, (eb - ea) / p.dx, n, dt, p.gravity);
+  }
+
+  /**
+   * Inertial update of the diagonal connection from cell a to b, whose shared corner is
+   * pinched between cells c1 and c2. Water passes the corner only over the lower of the two,
+   * so a dam laid as a diagonal line of rocks doesn't leak between them.
+   */
+  private diagFlux(q: number, qBar: number, a: number, b: number, c1: number, c2: number, dt: number): number {
+    const p = this.world.params;
+    const ea = this.level[a];
+    const eb = this.level[b];
+    const etaMax = ea > eb ? ea : eb;
+    const zMax = Math.max(this.bed[a], this.bed[b], Math.min(this.bed[c1], this.bed[c2]));
+    const hf = etaMax - zMax;
+    if (hf <= MIN_FACE_DEPTH) return 0;
+    // Rock in the corner: the lower of the two pinch cells' tops, where it stands above the soil.
+    const top1 = Math.max(this.bed[c1], this.rockTop[c1]);
+    const top2 = Math.max(this.bed[c2], this.rockTop[c2]);
+    const cornerTop = top1 < top2 ? top1 : top2;
+    const rt = Math.max(this.rockTop[a], this.rockTop[b], cornerTop > zMax ? cornerTop : -Infinity);
+    const n = this.faceManning(a, b, rt, etaMax, hf);
+    return inertialFlux(q, qBar, hf, (eb - ea) / (Math.SQRT2 * p.dx), n, dt, p.gravity);
   }
 
   /** Free-outfall boundary face: ghost cell has the same bed and no water. `sign` = +1 if outward is +axis. */
@@ -198,6 +242,42 @@ export class FlowSolver {
       const fs = H * W + x;
       qy[fs] = open.south ? this.boundaryFlux(qy[fs], (H - 1) * W + x, 1, dt) : 0;
     }
+    this.updateDiagonalFluxes(dt);
+  }
+
+  /** Diagonal connections, where both ends and both pinch cells are in the region (all interior). */
+  private updateDiagonalFluxes(dt: number): void {
+    const w = this.world;
+    const W = w.width;
+    const H = w.height;
+    const qse = w.qse;
+    const qsw = w.qsw;
+    const pse = this.qsePrev;
+    const psw = this.qswPrev;
+    pse.set(qse);
+    psw.set(qsw);
+    const side = (1 - THETA) / 2;
+    const { lo, hi } = this.region;
+    for (let y = 0; y < H - 1; y++) {
+      if (hi[y] < lo[y]) continue;
+      const lo1 = lo[y + 1];
+      const hi1 = hi[y + 1];
+      for (let x = lo[y]; x <= hi[y]; x++) {
+        const i = y * W + x;
+        // South-east: to (x+1, y+1), pinched by (x+1, y) and (x, y+1).
+        if (x + 1 <= hi[y] && x >= lo1 && x + 1 <= hi1) {
+          const prev = y > 0 && x > 0 ? pse[i - W - 1] : 0;
+          const next = y < H - 2 && x < W - 2 ? pse[i + W + 1] : 0;
+          qse[i] = this.diagFlux(pse[i], THETA * pse[i] + side * (prev + next), i, i + W + 1, i + 1, i + W, dt);
+        } else qse[i] = 0;
+        // South-west: to (x-1, y+1), pinched by (x-1, y) and (x, y+1).
+        if (x - 1 >= lo[y] && x - 1 >= lo1 && x <= hi1) {
+          const prev = y > 0 && x < W - 1 ? psw[i - W + 1] : 0;
+          const next = y < H - 2 && x > 1 ? psw[i + W - 1] : 0;
+          qsw[i] = this.diagFlux(psw[i], THETA * psw[i] + side * (prev + next), i, i + W - 1, i - 1, i + W, dt);
+        } else qsw[i] = 0;
+      }
+    }
   }
 
   /** Scale outgoing fluxes so no cell loses more water than it holds. */
@@ -208,30 +288,43 @@ export class FlowSolver {
     const W1 = W + 1;
     const qx = w.qx;
     const qy = w.qy;
+    const qse = w.qse;
+    const qsw = w.qsw;
     const k = dt / w.params.dx;
+    const A = AXIS_WIDTH;
+    const D = DIAG_WIDTH;
     const { lo, hi } = this.region;
 
     for (let y = 0; y < H; y++) {
+      const wy0 = y === 0 ? 1 : A;
+      const wy1 = y === H - 1 ? 1 : A;
       for (let x = lo[y]; x <= hi[y]; x++) {
         const i = y * W + x;
         const fw = y * W1 + x;
-        const fe = fw + 1;
-        const fn = i;
-        const fs = i + W;
+        // Outward discharge × width over all 8 connections.
         let out = 0;
-        if (qx[fw] < 0) out -= qx[fw];
-        if (qx[fe] > 0) out += qx[fe];
-        if (qy[fn] < 0) out -= qy[fn];
-        if (qy[fs] > 0) out += qy[fs];
+        if (qx[fw] < 0) out -= qx[fw] * (x === 0 ? 1 : A);
+        if (qx[fw + 1] > 0) out += qx[fw + 1] * (x === W - 1 ? 1 : A);
+        if (qy[i] < 0) out -= qy[i] * wy0;
+        if (qy[i + W] > 0) out += qy[i + W] * wy1;
+        const nw = y > 0 && x > 0 ? i - W - 1 : -1;
+        const ne = y > 0 && x < W - 1 ? i - W + 1 : -1;
+        if (qse[i] > 0) out += qse[i] * D;
+        if (qsw[i] > 0) out += qsw[i] * D;
+        if (nw >= 0 && qse[nw] < 0) out -= qse[nw] * D;
+        if (ne >= 0 && qsw[ne] < 0) out -= qsw[ne] * D;
         out *= k;
         const avail = w.water[i];
-        if (out > avail && out > 0) {
-          const s = avail / out;
-          if (qx[fw] < 0) qx[fw] *= s;
-          if (qx[fe] > 0) qx[fe] *= s;
-          if (qy[fn] < 0) qy[fn] *= s;
-          if (qy[fs] > 0) qy[fs] *= s;
-        }
+        if (out <= avail || out <= 0) continue;
+        const s = avail / out;
+        if (qx[fw] < 0) qx[fw] *= s;
+        if (qx[fw + 1] > 0) qx[fw + 1] *= s;
+        if (qy[i] < 0) qy[i] *= s;
+        if (qy[i + W] > 0) qy[i + W] *= s;
+        if (qse[i] > 0) qse[i] *= s;
+        if (qsw[i] > 0) qsw[i] *= s;
+        if (nw >= 0 && qse[nw] < 0) qse[nw] *= s;
+        if (ne >= 0 && qsw[ne] < 0) qsw[ne] *= s;
       }
     }
   }
@@ -249,8 +342,8 @@ export class FlowSolver {
     const k = dt / w.params.dx;
     const cellArea = w.params.dx * w.params.dx;
 
+    /** Move load along a connection carrying q·width (m²/s) from a to b (negative: b to a); -1 is outside. */
     const transfer = (q: number, a: number, b: number) => {
-      // q > 0 moves a -> b; b === -1 means out of the domain.
       const donor = q > 0 ? a : b;
       const recv = q > 0 ? b : a;
       if (donor < 0) return;
@@ -275,15 +368,25 @@ export class FlowSolver {
       for (let x = lo[y]; x <= hi[y] + 1; x++) {
         const q = w.qx[frow + x];
         if (q === 0) continue;
-        transfer(q, x > 0 ? row + x - 1 : -1, x < W ? row + x : -1);
+        const width = x === 0 || x === W ? 1 : AXIS_WIDTH;
+        transfer(q * width, x > 0 ? row + x - 1 : -1, x < W ? row + x : -1);
       }
     }
     for (let y = 0; y <= H; y++) {
       const r = Math.min(y, H - 1);
+      const width = y === 0 || y === H ? 1 : AXIS_WIDTH;
       for (let x = lo[r]; x <= hi[r]; x++) {
         const q = w.qy[y * W + x];
         if (q === 0) continue;
-        transfer(q, y > 0 ? (y - 1) * W + x : -1, y < H ? y * W + x : -1);
+        transfer(q * width, y > 0 ? (y - 1) * W + x : -1, y < H ? y * W + x : -1);
+      }
+    }
+    // Diagonals are interior only and set only within the region.
+    for (let y = 0; y < H - 1; y++) {
+      for (let x = lo[y]; x <= hi[y]; x++) {
+        const i = y * W + x;
+        if (w.qse[i] !== 0) transfer(w.qse[i] * DIAG_WIDTH, i, i + W + 1);
+        if (w.qsw[i] !== 0) transfer(w.qsw[i] * DIAG_WIDTH, i, i + W - 1);
       }
     }
     for (let y = 0; y < H; y++) {
@@ -308,7 +411,19 @@ export class FlowSolver {
       for (let x = lo[y]; x <= hi[y]; x++) {
         const i = y * W + x;
         const fw = y * W1 + x;
-        const net = w.qx[fw] - w.qx[fw + 1] + w.qy[i] - w.qy[i + W];
+        const wy0 = y === 0 ? 1 : AXIS_WIDTH;
+        const wy1 = y === H - 1 ? 1 : AXIS_WIDTH;
+        let net =
+          (x === 0 ? 1 : AXIS_WIDTH) * w.qx[fw] -
+          (x === W - 1 ? 1 : AXIS_WIDTH) * w.qx[fw + 1] +
+          wy0 * w.qy[i] -
+          wy1 * w.qy[i + W];
+        let diag = -w.qse[i] - w.qsw[i];
+        if (y > 0) {
+          if (x > 0) diag += w.qse[i - W - 1];
+          if (x < W - 1) diag += w.qsw[i - W + 1];
+        }
+        net += DIAG_WIDTH * diag;
         const nd = w.water[i] + k * net;
         w.water[i] = nd > 0 ? nd : 0;
       }
@@ -341,8 +456,11 @@ export class FlowSolver {
         }
         const fw = y * W1 + x;
         const hv = h > VELOCITY_MIN_DEPTH ? h : VELOCITY_MIN_DEPTH;
-        const u = (0.5 * (w.qx[fw] + w.qx[fw + 1])) / hv;
-        const v = (0.5 * (w.qy[i] + w.qy[i + W])) / hv;
+        // Cell discharge vector: mean through opposite faces, axis plus both diagonal lines.
+        const se = 0.5 * (w.qse[i] + (y > 0 && x > 0 ? w.qse[i - W - 1] : 0));
+        const sw = 0.5 * (w.qsw[i] + (y > 0 && x < W - 1 ? w.qsw[i - W + 1] : 0));
+        const u = (0.5 * AXIS_WIDTH * (w.qx[fw] + w.qx[fw + 1]) + DIAG_WIDTH * (se - sw)) / hv;
+        const v = (0.5 * AXIS_WIDTH * (w.qy[i] + w.qy[i + W]) + DIAG_WIDTH * (se + sw)) / hv;
         // Thin films behind a large inherited discharge can produce spurious speeds; cap them.
         w.vx[i] = u > MAX_SPEED ? MAX_SPEED : u < -MAX_SPEED ? -MAX_SPEED : u;
         w.vy[i] = v > MAX_SPEED ? MAX_SPEED : v < -MAX_SPEED ? -MAX_SPEED : v;

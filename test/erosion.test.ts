@@ -27,34 +27,64 @@ function depositCentroid(w: World, k: number): number {
   return sum / wsum;
 }
 
-describe("erosion and deposition", () => {
-  it("cuts channels down the fall line, not along the grid axes", () => {
-    // Erodible plane tilted 30° off the grid, fed by one source near the top.
-    const N = 72;
-    const th = Math.PI / 6;
-    const rng = makeRng(5);
-    const w = makeWorld(N, N, (x, y) => 0.06 * (N * 1.5 - (x * Math.sin(th) + y * Math.cos(th))) + 0.01 * rng(), {}, [0.5, 0.35, 0.15, 0], 4);
-    w.openEdges = { north: false, west: false, south: true, east: true };
-    w.sources = [{ x: 12, y: 3, rate: 0.3 }];
-    const z0 = Float32Array.from({ length: w.cells }, (_, i) => w.ground(i));
-    new Simulation(w).advance(1200);
-    // Bed-change gradient energy by orientation: the channel's cross-section lies at 120°;
-    // grid-locked channels would put their energy within ±11.25° of the axes.
-    const dz = (x: number, y: number) => w.ground(w.index(x, y)) - z0[w.index(x, y)];
-    let axis = 0;
-    let total = 0;
-    for (let y = 12; y < N - 4; y++) {
-      for (let x = 4; x < N - 4; x++) {
-        const gx = (dz(x + 1, y) - dz(x - 1, y)) / 2;
-        const gy = (dz(x, y + 1) - dz(x, y - 1)) / 2;
-        const e = gx * gx + gy * gy;
-        const a = (((Math.atan2(gy, gx) * 180) / Math.PI) % 90 + 90) % 90;
-        if (a < 11.25 || a > 78.75) axis += e;
-        total += e;
-      }
+/**
+ * Erodible plane whose fall line runs 30° off the grid's y axis, fed by one source upslope of
+ * the point (30, 24); `place` can put structures there (along/across the fall line from it).
+ * Returns the direction from that point to the centre of the scour below it (degrees from +y
+ * toward +x) and the share of bed-change gradient energy within ±11.25° of a grid axis.
+ */
+function scourOnTiltedPlane(
+  seconds: number,
+  place: (w: World, along: number, across: number, i: number) => void,
+): { direction: number; axisShare: number } {
+  const N = 80;
+  const th = Math.PI / 6;
+  const fx = Math.sin(th);
+  const fy = Math.cos(th);
+  const [cx, cy] = [30, 24];
+  const rng = makeRng(3);
+  const w = makeWorld(N, N, (x, y) => 0.04 * (N * 1.5 - (x * fx + y * fy)) + 0.01 * rng(), {}, [0.6, 0.3, 0.1, 0], 4);
+  w.openEdges = { north: false, west: false, south: true, east: true };
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) place(w, (x - cx) * fx + (y - cy) * fy, (x - cx) * fy - (y - cy) * fx, w.index(x, y));
+  }
+  w.sources = [{ x: Math.round(cx - 10 * fx), y: Math.round(cy - 10 * fy), rate: 0.4 }];
+  const z0 = Float32Array.from({ length: w.cells }, (_, i) => w.ground(i) - w.rock[i]);
+  new Simulation(w).advance(seconds);
+  const dz = (x: number, y: number) => w.ground(w.index(x, y)) - w.rock[w.index(x, y)] - z0[w.index(x, y)];
+  let [sw, sx, sy, axis, total] = [0, 0, 0, 0, 0];
+  for (let y = 2; y < N - 2; y++) {
+    for (let x = 2; x < N - 2; x++) {
+      if ((x - cx) * fx + (y - cy) * fy < 3) continue;
+      const scour = Math.max(0, -dz(x, y) - 0.02);
+      sw += scour;
+      sx += scour * (x - cx);
+      sy += scour * (y - cy);
+      const gx = (dz(x + 1, y) - dz(x - 1, y)) / 2;
+      const gy = (dz(x, y + 1) - dz(x, y - 1)) / 2;
+      const a = ((((Math.atan2(gy, gx) * 180) / Math.PI) % 90) + 90) % 90;
+      if (a < 11.25 || a > 78.75) axis += gx * gx + gy * gy;
+      total += gx * gx + gy * gy;
     }
-    expect(total).toBeGreaterThan(0);
-    expect(axis / total).toBeLessThan(0.2);
+  }
+  const direction = (Math.atan2(sx / sw, sy / sw) * 180) / Math.PI;
+  return { direction, axisShare: axis / total };
+}
+
+describe("erosion and deposition", () => {
+  it("cuts a channel down the fall line, not along the grid axes", { timeout: 60_000 }, () => {
+    // Old axis-only flow: 54°. With diagonal connections: ~43°.
+    const { direction } = scourOnTiltedPlane(1200, () => {});
+    expect(Math.abs(direction - 30)).toBeLessThan(16);
+  });
+
+  it("flow forced around a tall rock dam still scours down the fall line", { timeout: 60_000 }, () => {
+    const { direction, axisShare } = scourOnTiltedPlane(1500, (w, along, across, i) => {
+      if (Math.abs(along) < 1.2 && Math.abs(across) < 12) w.rock[i] = 1.5;
+    });
+    // Old axis-only flow: 64°, axis share 0.25. With diagonal connections: ~26°, 0.13.
+    expect(Math.abs(direction - 30)).toBeLessThan(10);
+    expect(axisShare).toBeLessThan(0.18);
   });
 
   it("conserves solid mass in a closed domain", () => {

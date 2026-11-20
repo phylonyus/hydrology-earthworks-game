@@ -39,6 +39,12 @@ export class World {
   readonly qx: Float32Array;
   /** Unit discharge (m²/s) on y-faces: index y * W + x is the face on the north side of cell (x, y). */
   readonly qy: Float32Array;
+  /**
+   * Unit discharge (m²/s) on the diagonal connections: index i is from cell i = (x, y) to
+   * (x + 1, y + 1) for qse, and to (x − 1, y + 1) for qsw. Positive flows away from cell i.
+   */
+  readonly qse: Float32Array;
+  readonly qsw: Float32Array;
   /** Cell-centred velocity (m/s), derived each step. */
   readonly vx: Float32Array;
   readonly vy: Float32Array;
@@ -78,6 +84,8 @@ export class World {
     this.water = new Float32Array(n);
     this.qx = new Float32Array((width + 1) * height);
     this.qy = new Float32Array(width * (height + 1));
+    this.qse = new Float32Array(width * height);
+    this.qsw = new Float32Array(width * height);
     this.vx = new Float32Array(n);
     this.vy = new Float32Array(n);
     this.sediment = new Float32Array(n * GRAIN_CLASSES);

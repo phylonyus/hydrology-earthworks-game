@@ -1,4 +1,5 @@
 import type { ActiveRegion } from "./active";
+import { AXIS_WIDTH, DIAG_WIDTH } from "./flow";
 import { GRAIN_CLASSES } from "./params";
 import type { World } from "./world";
 
@@ -115,13 +116,19 @@ export class ErosionSolver {
   private plungePower(i: number, x: number, y: number, W: number, W1: number, H: number, rhoG: number): number {
     const w = this.world;
     const fw = y * W1 + x;
-    let power = 0;
+    let axis = 0;
     // Inflow from west (qx[fw] > 0), east (qx[fw+1] < 0), north (qy[i] > 0), south (qy[i+W] < 0).
-    if (x > 0 && w.qx[fw] > 0) power += this.fallPower(i, i - 1, w.qx[fw]);
-    if (x < W - 1 && w.qx[fw + 1] < 0) power += this.fallPower(i, i + 1, -w.qx[fw + 1]);
-    if (y > 0 && w.qy[i] > 0) power += this.fallPower(i, i - W, w.qy[i]);
-    if (y < H - 1 && w.qy[i + W] < 0) power += this.fallPower(i, i + W, -w.qy[i + W]);
-    return (rhoG * power) / w.params.dx;
+    if (x > 0 && w.qx[fw] > 0) axis += this.fallPower(i, i - 1, w.qx[fw]);
+    if (x < W - 1 && w.qx[fw + 1] < 0) axis += this.fallPower(i, i + 1, -w.qx[fw + 1]);
+    if (y > 0 && w.qy[i] > 0) axis += this.fallPower(i, i - W, w.qy[i]);
+    if (y < H - 1 && w.qy[i + W] < 0) axis += this.fallPower(i, i + W, -w.qy[i + W]);
+    // ... and over the corners: from the north-west, north-east, south-west and south-east.
+    let diag = 0;
+    if (y > 0 && x > 0 && w.qse[i - W - 1] > 0) diag += this.fallPower(i, i - W - 1, w.qse[i - W - 1]);
+    if (y > 0 && x < W - 1 && w.qsw[i - W + 1] > 0) diag += this.fallPower(i, i - W + 1, w.qsw[i - W + 1]);
+    if (y < H - 1 && x > 0 && w.qsw[i] < 0) diag += this.fallPower(i, i + W - 1, -w.qsw[i]);
+    if (y < H - 1 && x < W - 1 && w.qse[i] < 0) diag += this.fallPower(i, i + W + 1, -w.qse[i]);
+    return (rhoG * (AXIS_WIDTH * axis + DIAG_WIDTH * diag)) / w.params.dx;
   }
 
   /** q·fall for unit discharge q entering pool cell i from upstream cell j, 0 if not a step. */

@@ -88,6 +88,10 @@ export class ActiveRegion {
         w.qx[y * (W + 1) + x + 1] = 0;
         w.qy[i] = 0;
         w.qy[i + W] = 0;
+        w.qse[i] = 0;
+        w.qsw[i] = 0;
+        if (y > 0 && x > 0) w.qse[i - W - 1] = 0;
+        if (y > 0 && x < W - 1) w.qsw[i - W + 1] = 0;
       }
     }
   }
