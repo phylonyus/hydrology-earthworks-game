@@ -97,6 +97,7 @@ export class Controls {
   private readonly brushInput = $<HTMLInputElement>("brush-size");
   private readonly mapSelect = $<HTMLSelectElement>("map");
   private bannerTimer = 0;
+  private readonly bannerQueue: { text: string; seconds: number }[] = [];
 
   constructor(private readonly actions: GameActions, private readonly state: () => ControlState) {
     $("btn-pause").addEventListener("click", () => actions.togglePause());
@@ -210,11 +211,22 @@ export class Controls {
   }
 
   /** Briefly show a message across the top of the screen. */
+  /** Queue a message for the banner; messages show one at a time, each for `seconds`. */
   showBanner(text: string, seconds: number): void {
+    this.bannerQueue.push({ text, seconds });
+    if (!this.bannerTimer) this.nextBanner();
+  }
+
+  private nextBanner(): void {
     const el = $("banner");
-    el.textContent = text;
+    const next = this.bannerQueue.shift();
+    if (!next) {
+      this.bannerTimer = 0;
+      el.classList.add("hidden");
+      return;
+    }
+    el.textContent = next.text;
     el.classList.remove("hidden");
-    window.clearTimeout(this.bannerTimer);
-    this.bannerTimer = window.setTimeout(() => el.classList.add("hidden"), seconds * 1000);
+    this.bannerTimer = window.setTimeout(() => this.nextBanner(), next.seconds * 1000);
   }
 }

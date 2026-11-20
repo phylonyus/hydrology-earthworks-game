@@ -382,7 +382,7 @@ export class Game implements GameActions {
     if (this.milestoneClock > 0.5) {
       this.milestoneClock = 0;
       const reached = s.milestones.check();
-      if (reached.length) this.controls.showBanner(reached.join("  "), 6);
+      for (const message of reached) this.controls.showBanner(message, 5);
     }
     this.sectionClock += dt;
     if (s.section.visible && this.sectionClock > SECTION_REFRESH_S) {
