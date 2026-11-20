@@ -16,7 +16,11 @@ export class RockView {
   private readonly dummy = new THREE.Object3D();
   private readonly color = new THREE.Color();
 
-  constructor(private readonly world: World) {
+  constructor(
+    private readonly world: World,
+    /** Rendered ground height per cell, so boulders sit on the smoothed terrain. */
+    private readonly surfaceAt: (i: number) => number,
+  ) {
     const geo = new THREE.IcosahedronGeometry(0.5, 1);
     // Squash and dent the base shape so instances read as stones, not balls.
     const pos = geo.attributes.position;
@@ -51,7 +55,7 @@ export class RockView {
       const size = dx * (0.75 + 0.5 * hash(i, 1)) * Math.min(1.25, 0.55 + r * 0.9);
       d.position.set(
         sceneX(x + (hash(i, 2) - 0.5) * 0.4, W, dx),
-        w.ground(i) - size * 0.22,
+        this.surfaceAt(i) - size * 0.22,
         sceneZ(y + (hash(i, 4) - 0.5) * 0.4, H, dx),
       );
       d.rotation.set(hash(i, 5) * 0.6, hash(i, 6) * Math.PI * 2, hash(i, 7) * 0.6);

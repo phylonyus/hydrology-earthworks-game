@@ -1,81 +1,143 @@
 import * as THREE from "three";
 
 /**
- * Grid geometry with one vertex per simulation cell. World cell (x, y) maps to
- * scene (X, Z) centred on the origin; elevation is scene Y.
+ * Rendering of simulation heightfields at a finer resolution than the simulation grid.
+ *
+ * Heights are uploaded as a float texture each frame. A static mesh with SUBDIVISIONS vertices per
+ * cell is displaced on the GPU by Catmull-Rom interpolation of that texture, and normals come from
+ * the spline's analytic derivative. This hides the 1 m grid (no faceting or diagonal
+ * checkerboarding) without making the simulation any finer. Because the spline interpolates,
+ * the rendered surface matches the simulation exactly at cell centres (dam crests keep their height).
  */
-export class HeightfieldGeometry {
-  readonly geometry = new THREE.BufferGeometry();
-  readonly positions: Float32Array;
-  readonly normals: Float32Array;
+
+/** Mesh vertices per simulation cell along each axis. */
+const SUBDIVISIONS = 2;
+
+/** GLSL: uniforms and `vec3 sampleHeightfield(vec2 scenePosXZ)` returning (height, dh/dX, dh/dZ). */
+export const heightfieldGlsl = /* glsl */ `
+  uniform sampler2D uHeightTex;
+  uniform vec2 uGridSize;
+  uniform float uCellSize;
+
+  // Catmull-Rom: interpolates (passes through every cell's height), C1-continuous.
+  vec4 splineWeights(float t) {
+    float t2 = t * t;
+    float t3 = t2 * t;
+    return vec4(-t3 + 2.0 * t2 - t, 3.0 * t3 - 5.0 * t2 + 2.0, -3.0 * t3 + 4.0 * t2 + t, t3 - t2) * 0.5;
+  }
+  vec4 splineDerivs(float t) {
+    float t2 = t * t;
+    return vec4(-3.0 * t2 + 4.0 * t - 1.0, 9.0 * t2 - 10.0 * t, -9.0 * t2 + 8.0 * t + 1.0, 3.0 * t2 - 2.0 * t) * 0.5;
+  }
+
+  vec3 sampleHeightfield(vec2 xz) {
+    vec2 c = xz / uCellSize + (uGridSize - 1.0) * 0.5;
+    vec2 f = floor(c);
+    vec2 t = c - f;
+    vec4 wx = splineWeights(t.x), wy = splineWeights(t.y);
+    vec4 dx = splineDerivs(t.x), dy = splineDerivs(t.y);
+    ivec2 base = ivec2(f) - 1;
+    ivec2 hi = ivec2(uGridSize) - 1;
+    float h = 0.0, hx = 0.0, hy = 0.0;
+    for (int j = 0; j < 4; j++) {
+      for (int i = 0; i < 4; i++) {
+        float s = texelFetch(uHeightTex, clamp(base + ivec2(i, j), ivec2(0), hi), 0).r;
+        h += s * wx[i] * wy[j];
+        hx += s * dx[i] * wy[j];
+        hy += s * wx[i] * dy[j];
+      }
+    }
+    return vec3(h, hx / uCellSize, hy / uCellSize);
+  }
+`;
+
+/** A W×H float texture of per-cell heights, plus the uniforms the GLSL above needs. */
+export class HeightTexture {
+  readonly data: Float32Array;
+  readonly texture: THREE.DataTexture;
+  readonly uniforms: Record<string, THREE.IUniform>;
 
   constructor(
     readonly width: number,
     readonly height: number,
     readonly dx: number,
   ) {
-    const n = width * height;
-    this.positions = new Float32Array(n * 3);
-    this.normals = new Float32Array(n * 3);
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        const v = (y * width + x) * 3;
-        this.positions[v] = sceneX(x, width, dx);
-        this.positions[v + 2] = sceneZ(y, height, dx);
-      }
-    }
-    const index = new Uint32Array((width - 1) * (height - 1) * 6);
-    let k = 0;
-    for (let y = 0; y < height - 1; y++) {
-      for (let x = 0; x < width - 1; x++) {
-        const a = y * width + x;
-        const b = a + 1;
-        const c = a + width;
-        const d = c + 1;
-        index[k++] = a;
-        index[k++] = c;
-        index[k++] = b;
-        index[k++] = b;
-        index[k++] = c;
-        index[k++] = d;
-      }
-    }
-    this.geometry.setIndex(new THREE.BufferAttribute(index, 1));
-    this.geometry.setAttribute("position", dynamicAttr(this.positions, 3));
-    this.geometry.setAttribute("normal", dynamicAttr(this.normals, 3));
-    const half = (Math.max(width, height) * dx) / 2;
-    this.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), half * 1.6);
+    this.data = new Float32Array(width * height);
+    this.texture = new THREE.DataTexture(this.data, width, height, THREE.RedFormat, THREE.FloatType);
+    this.texture.magFilter = THREE.NearestFilter;
+    this.texture.minFilter = THREE.NearestFilter;
+    this.uniforms = {
+      uHeightTex: { value: this.texture },
+      uGridSize: { value: new THREE.Vector2(width, height) },
+      uCellSize: { value: dx },
+    };
   }
 
-  /** Set vertex heights from `heightOf(i)` and recompute normals. */
   update(heightOf: (i: number) => number): void {
-    const { width: W, height: H, positions: p, normals: nm } = this;
-    for (let i = 0; i < W * H; i++) p[i * 3 + 1] = heightOf(i);
-    const dx = this.dx;
-    for (let y = 0; y < H; y++) {
-      const yu = y > 0 ? y - 1 : y;
-      const yd = y < H - 1 ? y + 1 : y;
-      for (let x = 0; x < W; x++) {
-        const xl = x > 0 ? x - 1 : x;
-        const xr = x < W - 1 ? x + 1 : x;
-        const dhdx = (p[(y * W + xr) * 3 + 1] - p[(y * W + xl) * 3 + 1]) / ((xr - xl) * dx);
-        const dhdz = (p[(yd * W + x) * 3 + 1] - p[(yu * W + x) * 3 + 1]) / ((yd - yu) * dx);
-        const len = Math.hypot(dhdx, 1, dhdz);
-        const v = (y * W + x) * 3;
-        nm[v] = -dhdx / len;
-        nm[v + 1] = 1 / len;
-        nm[v + 2] = -dhdz / len;
-      }
-    }
-    this.geometry.attributes.position.needsUpdate = true;
-    this.geometry.attributes.normal.needsUpdate = true;
+    const d = this.data;
+    for (let i = 0; i < d.length; i++) d[i] = heightOf(i);
+    this.texture.needsUpdate = true;
   }
+}
 
-  addAttribute(name: string, data: Float32Array, itemSize: number): THREE.BufferAttribute {
-    const attr = dynamicAttr(data, itemSize);
-    this.geometry.setAttribute(name, attr);
-    return attr;
+/**
+ * Patch a built-in material so its vertices are displaced by a HeightTexture, with normals from
+ * the spline. Works for lit materials and for depth materials used in shadow passes.
+ */
+export function displaceByHeightfield(material: THREE.Material, heights: HeightTexture, chain?: (shader: THREE.WebGLProgramParametersWithUniforms) => void): void {
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, heights.uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", `#include <common>\n${heightfieldGlsl}`)
+      .replace(
+        "#include <beginnormal_vertex>",
+        "vec3 hfSample = sampleHeightfield(position.xz);\nvec3 objectNormal = normalize(vec3(-hfSample.y, 1.0, -hfSample.z));",
+      )
+      .replace("#include <begin_vertex>", "vec3 transformed = vec3(position.x, sampleHeightfield(position.xz).x, position.z);");
+    chain?.(shader);
+  };
+}
+
+/** Flat grid in the XZ plane covering cell centres, SUBDIVISIONS vertices per cell, with cell UVs. */
+export function makeGridGeometry(width: number, height: number, dx: number): THREE.BufferGeometry {
+  const nx = (width - 1) * SUBDIVISIONS + 1;
+  const nz = (height - 1) * SUBDIVISIONS + 1;
+  const pos = new Float32Array(nx * nz * 3);
+  const uv = new Float32Array(nx * nz * 2);
+  for (let j = 0; j < nz; j++) {
+    for (let i = 0; i < nx; i++) {
+      const cx = i / SUBDIVISIONS;
+      const cy = j / SUBDIVISIONS;
+      const v = j * nx + i;
+      pos[v * 3] = sceneX(cx, width, dx);
+      pos[v * 3 + 2] = sceneZ(cy, height, dx);
+      // UVs address texel centres so linear filtering lines up with cells.
+      uv[v * 2] = (cx + 0.5) / width;
+      uv[v * 2 + 1] = (cy + 0.5) / height;
+    }
   }
+  const index = new Uint32Array((nx - 1) * (nz - 1) * 6);
+  let k = 0;
+  for (let j = 0; j < nz - 1; j++) {
+    for (let i = 0; i < nx - 1; i++) {
+      const a = j * nx + i;
+      const b = a + 1;
+      const c = a + nx;
+      const d = c + 1;
+      // Alternate the diagonal so no direction is favoured.
+      if ((i + j) % 2 === 0) index.set([a, c, b, b, c, d], k);
+      else index.set([a, c, d, a, d, b], k);
+      k += 6;
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+  geo.setAttribute("normal", new THREE.BufferAttribute(new Float32Array(nx * nz * 3).fill(0), 3));
+  geo.setIndex(new THREE.BufferAttribute(index, 1));
+  const half = (Math.max(width, height) * dx) / 2;
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), half * 1.6);
+  return geo;
 }
 
 export function sceneX(x: number, width: number, dx: number): number {
@@ -84,10 +146,4 @@ export function sceneX(x: number, width: number, dx: number): number {
 
 export function sceneZ(y: number, height: number, dx: number): number {
   return (y - (height - 1) / 2) * dx;
-}
-
-function dynamicAttr(data: Float32Array, itemSize: number): THREE.BufferAttribute {
-  const attr = new THREE.BufferAttribute(data, itemSize);
-  attr.setUsage(THREE.DynamicDrawUsage);
-  return attr;
 }

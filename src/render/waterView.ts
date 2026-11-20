@@ -1,27 +1,22 @@
 import * as THREE from "three";
 import type { World } from "../sim/world";
-import { HeightfieldGeometry } from "./heightfieldGeometry";
+import { HeightTexture, heightfieldGlsl, makeGridGeometry } from "./heightfieldGeometry";
 
-/** How far below ground dry water vertices sit, so shorelines fade out instead of z-fighting. */
+/** How far below ground the surface sits away from water, so it stays hidden. */
 const DRY_SINK = 0.08;
 
 const vertexShader = /* glsl */ `
-  attribute float aDepth;
-  attribute vec2 aFlow;
-  attribute float aTurbidity;
-  varying float vDepth;
-  varying vec2 vFlow;
-  varying float vTurbidity;
+  ${heightfieldGlsl}
+  varying vec2 vUv;
   varying vec3 vWorldPos;
   varying vec3 vNormal;
   #include <fog_pars_vertex>
   void main() {
-    vDepth = aDepth;
-    vFlow = aFlow;
-    vTurbidity = aTurbidity;
-    vec4 world = modelMatrix * vec4(position, 1.0);
+    vUv = uv;
+    vec3 hf = sampleHeightfield(position.xz);
+    vec4 world = modelMatrix * vec4(position.x, hf.x, position.z, 1.0);
     vWorldPos = world.xyz;
-    vNormal = normalize(mat3(modelMatrix) * normal);
+    vNormal = normalize(mat3(modelMatrix) * vec3(-hf.y, 1.0, -hf.z));
     vec4 mvPosition = viewMatrix * world;
     gl_Position = projectionMatrix * mvPosition;
     #include <fog_vertex>
@@ -34,9 +29,8 @@ const fragmentShader = /* glsl */ `
   uniform vec3 uSunDir;
   uniform vec3 uSunColor;
   uniform vec3 uSkyColor;
-  varying float vDepth;
-  varying vec2 vFlow;
-  varying float vTurbidity;
+  uniform sampler2D uInfoTex;
+  varying vec2 vUv;
   varying vec3 vWorldPos;
   varying vec3 vNormal;
   #include <common>
@@ -61,7 +55,12 @@ const fragmentShader = /* glsl */ `
   }
 
   void main() {
-    if (vDepth < 0.002) discard;
+    // Depth, flow and turbidity are filtered per pixel, so shorelines and foam don't follow the grid.
+    vec4 info = texture2D(uInfoTex, vUv);
+    float vDepth = info.r;
+    vec2 vFlow = info.gb;
+    float vTurbidity = info.a;
+    if (vDepth < 0.0005) discard;
     float speed = length(vFlow);
     float depthT = 1.0 - exp(-vDepth * 1.6);
 
@@ -95,7 +94,7 @@ const fragmentShader = /* glsl */ `
     lit = mix(lit, vec3(0.95), foam * 0.85);
 
     lit *= uLight;
-    float edge = smoothstep(0.002, 0.05, vDepth);
+    float edge = smoothstep(0.0005, 0.04, vDepth);
     float alpha = edge * mix(0.62, 0.95, max(depthT, clamp(vTurbidity * 10.0, 0.0, 1.0)));
     alpha = max(alpha, foam * edge);
     gl_FragColor = vec4(lit, alpha);
@@ -105,13 +104,16 @@ const fragmentShader = /* glsl */ `
   }
 `;
 
-/** Translucent water surface with depth tint, turbidity, flow-advected ripples, and foam. */
+/**
+ * Translucent water surface with depth tint, turbidity, flow-advected ripples, and foam.
+ * The surface is a smooth GPU-displaced heightfield; under dry cells next to water it continues
+ * at the neighbouring water level, so shorelines are where the flat surface meets the terrain.
+ */
 export class WaterView {
   readonly mesh: THREE.Mesh;
-  private readonly grid: HeightfieldGeometry;
-  private readonly depth: Float32Array;
-  private readonly flow: Float32Array;
-  private readonly turbidity: Float32Array;
+  private readonly surface: HeightTexture;
+  private readonly info: Float32Array;
+  private readonly infoTex: THREE.DataTexture;
   private readonly material: THREE.ShaderMaterial;
 
   constructor(
@@ -119,31 +121,29 @@ export class WaterView {
     sunDir: THREE.Vector3,
   ) {
     const { width, height, params, cells } = world;
-    this.grid = new HeightfieldGeometry(width, height, params.dx);
-    this.depth = new Float32Array(cells);
-    this.flow = new Float32Array(cells * 2);
-    this.turbidity = new Float32Array(cells);
-    this.grid.addAttribute("aDepth", this.depth, 1);
-    this.grid.addAttribute("aFlow", this.flow, 2);
-    this.grid.addAttribute("aTurbidity", this.turbidity, 1);
+    this.surface = new HeightTexture(width, height, params.dx);
+    this.info = new Float32Array(cells * 4);
+    this.infoTex = new THREE.DataTexture(this.info, width, height, THREE.RGBAFormat, THREE.FloatType);
+    this.infoTex.magFilter = THREE.LinearFilter;
+    this.infoTex.minFilter = THREE.LinearFilter;
     this.material = new THREE.ShaderMaterial({
       vertexShader,
       fragmentShader,
       transparent: true,
       depthWrite: false,
       fog: true,
-      uniforms: THREE.UniformsUtils.merge([
-        THREE.UniformsLib.fog,
-        {
-          uTime: { value: 0 },
-          uLight: { value: 1 },
-          uSunDir: { value: sunDir.clone().normalize() },
-          uSunColor: { value: new THREE.Color(1.0, 0.96, 0.88) },
-          uSkyColor: { value: new THREE.Color(0.7, 0.82, 0.92) },
-        },
-      ]),
+      uniforms: {
+        ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
+        ...this.surface.uniforms,
+        uInfoTex: { value: this.infoTex },
+        uTime: { value: 0 },
+        uLight: { value: 1 },
+        uSunDir: { value: sunDir.clone().normalize() },
+        uSunColor: { value: new THREE.Color(1.0, 0.96, 0.88) },
+        uSkyColor: { value: new THREE.Color(0.7, 0.82, 0.92) },
+      },
     });
-    this.mesh = new THREE.Mesh(this.grid.geometry, this.material);
+    this.mesh = new THREE.Mesh(makeGridGeometry(width, height, params.dx), this.material);
     this.mesh.renderOrder = 1;
   }
 
@@ -156,20 +156,34 @@ export class WaterView {
   /** Rebuild the surface from the world state. */
   update(): void {
     const w = this.world;
+    const { width: W, height: H } = w;
     const dry = w.params.dryDepth;
+    const info = this.info;
     for (let i = 0; i < w.cells; i++) {
       const h = w.surfaceDepth(i);
-      this.depth[i] = h;
-      this.flow[i * 2] = w.vx[i];
-      this.flow[i * 2 + 1] = w.vy[i];
       const water = w.water[i];
-      this.turbidity[i] =
-        water > dry ? (w.sediment[i * 3] + w.sediment[i * 3 + 1] + w.sediment[i * 3 + 2]) / water : 0;
+      info[i * 4] = h > dry ? h : 0;
+      info[i * 4 + 1] = w.vx[i];
+      info[i * 4 + 2] = w.vy[i];
+      info[i * 4 + 3] = water > dry ? (w.sediment[i * 3] + w.sediment[i * 3 + 1] + w.sediment[i * 3 + 2]) / water : 0;
     }
-    this.grid.update((i) => (this.depth[i] > dry ? w.waterLevel(i) : w.ground(i) - DRY_SINK));
-    const g = this.grid.geometry.attributes;
-    g.aDepth.needsUpdate = true;
-    g.aFlow.needsUpdate = true;
-    g.aTurbidity.needsUpdate = true;
+    this.surface.update((i) => {
+      if (info[i * 4] > 0) return w.waterLevel(i);
+      // Dry: extend the highest neighbouring water level under the bank, else sink below ground.
+      const x = i % W;
+      const y = (i - x) / W;
+      let level = -Infinity;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+          const j = ny * W + nx;
+          if (info[j * 4] > 0) level = Math.max(level, w.waterLevel(j));
+        }
+      }
+      return level > -Infinity ? level : w.ground(i) - DRY_SINK;
+    });
+    this.infoTex.needsUpdate = true;
   }
 }

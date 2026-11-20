@@ -22,7 +22,11 @@ export class WallView {
   private readonly zMin: number;
   private readonly zMax: number;
 
-  constructor(private readonly world: World) {
+  constructor(
+    private readonly world: World,
+    /** Rendered ground height per cell, so wall tops meet the smoothed terrain. */
+    private readonly surfaceAt: (i: number) => number,
+  ) {
     const { width: W, height: H } = world;
     let lo = Infinity;
     let hi = -Infinity;
@@ -111,7 +115,7 @@ export class WallView {
       const uv = wall.geometry.attributes.uv as THREE.BufferAttribute;
       wall.cells.forEach((i, k) => {
         drawColumn(ctx, this.world, i, k, 1, toPy, TEX_HEIGHT, false);
-        const top = this.world.ground(i);
+        const top = this.surfaceAt(i);
         pos.setY(k * 2, this.zMin);
         pos.setY(k * 2 + 1, top);
         uv.setY(k * 2, 0);

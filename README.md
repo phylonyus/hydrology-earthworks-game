@@ -10,7 +10,7 @@ This README covers what is built and how.
 ## Running
 
 ```sh
-npm install          # if your npm config sets os=linux, add: --os=win32 --cpu=x64
+npm install
 npm run dev          # http://localhost:5173
 npm test             # simulation tests (Vitest)
 npm run typecheck

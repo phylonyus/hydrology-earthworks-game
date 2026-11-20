@@ -62,9 +62,9 @@ class Session implements ToolTarget {
     this.weather = new Weather(this.world);
     this.terrain = new TerrainView(this.world);
     this.water = new WaterView(this.world, sunDir);
-    this.rocks = new RockView(this.world);
-    this.plants = new PlantView(this.world);
-    this.walls = new WallView(this.world);
+    this.rocks = new RockView(this.world, this.terrain.heightAt);
+    this.plants = new PlantView(this.world, this.terrain.heightAt);
+    this.walls = new WallView(this.world, this.terrain.heightAt);
     this.markers = new Markers(this.world);
     this.section = new CrossSectionPanel(this.world, onSectionClosed);
     this.history = new EditHistory(this.world);
@@ -260,7 +260,7 @@ export class Game implements GameActions {
     const s = this.session;
     if (s.warming) s.step(Infinity);
     if (seconds > 0) s.step(seconds);
-    s.rockDirty = true;
+    s.rockDirty = s.plantDirty = true;
   }
 
   // --- Frame loop ---

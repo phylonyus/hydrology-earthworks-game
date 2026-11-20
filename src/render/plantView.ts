@@ -16,7 +16,11 @@ export class PlantView {
   private readonly dummy = new THREE.Object3D();
   private readonly color = new THREE.Color();
 
-  constructor(private readonly world: World) {
+  constructor(
+    private readonly world: World,
+    /** Rendered ground height per cell, so shrubs sit on the smoothed terrain. */
+    private readonly surfaceAt: (i: number) => number,
+  ) {
     // A lumpy, slightly flattened clump: perturb an icosphere outward per vertex direction.
     const geo = new THREE.IcosahedronGeometry(0.5, 1);
     const pos = geo.attributes.position;
@@ -60,7 +64,7 @@ export class PlantView {
         const size = (0.55 + 0.6 * hash2(x, y, 4)) * (0.6 + 0.6 * cover);
         d.position.set(
           sceneX(jx + hash2(x, y, 5) - 0.5, W, dx),
-          w.ground(i) - 0.05,
+          this.surfaceAt(i) - 0.05,
           sceneZ(jy + hash2(x, y, 6) - 0.5, H, dx),
         );
         d.rotation.set(0, hash2(x, y, 7) * Math.PI * 2, 0);

@@ -1,42 +1,39 @@
 import * as THREE from "three";
 import { ARMOR_THICKNESS } from "../sim/erosion";
-import { hash2 } from "../sim/noise";
 import type { World } from "../sim/world";
-import { HeightfieldGeometry } from "./heightfieldGeometry";
+import { displaceByHeightfield, HeightTexture, makeGridGeometry } from "./heightfieldGeometry";
 import { divergingColor, ROCK_COLOR, type RGB, sequentialColor, soilColor, VEG_DRY, VEG_LUSH } from "./palette";
 
 /**
- * Inject world-space procedural detail into the terrain shader: fine mottling of the albedo
- * so ground stays crisp up close where 1 m vertex colours would look smeared.
+ * Fragment shader patch adding world-space procedural mottling to the albedo, so ground stays
+ * crisp up close where the 1 m colour texture alone would look smeared.
  */
-function addSurfaceDetail(material: THREE.MeshStandardMaterial): void {
-  material.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vDetailPos;")
-      .replace(
-        "#include <worldpos_vertex>",
-        "#include <worldpos_vertex>\nvDetailPos = (modelMatrix * vec4(transformed, 1.0)).xyz;",
-      );
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        "#include <common>",
-        `#include <common>
-        varying vec3 vDetailPos;
-        float dHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-        float dNoise(vec2 p) {
-          vec2 i = floor(p), f = fract(p);
-          vec2 u = f * f * (3.0 - 2.0 * f);
-          return mix(mix(dHash(i), dHash(i + vec2(1, 0)), u.x), mix(dHash(i + vec2(0, 1)), dHash(i + vec2(1, 1)), u.x), u.y);
-        }`,
-      )
-      .replace(
-        "#include <color_fragment>",
-        `#include <color_fragment>
-        vec2 dp = vDetailPos.xz;
-        float detail = dNoise(dp * 2.3) * 0.5 + dNoise(dp * 7.1) * 0.3 + dNoise(dp * 0.6) * 0.2;
-        diffuseColor.rgb *= 0.86 + 0.28 * detail;`,
-      );
-  };
+function addSurfaceDetail(shader: THREE.WebGLProgramParametersWithUniforms): void {
+  shader.vertexShader = shader.vertexShader
+    .replace("#include <common>", "#include <common>\nvarying vec3 vDetailPos;")
+    .replace(
+      "#include <worldpos_vertex>",
+      "#include <worldpos_vertex>\nvDetailPos = (modelMatrix * vec4(transformed, 1.0)).xyz;",
+    );
+  shader.fragmentShader = shader.fragmentShader
+    .replace(
+      "#include <common>",
+      `#include <common>
+      varying vec3 vDetailPos;
+      float dHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float dNoise(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(mix(dHash(i), dHash(i + vec2(1, 0)), u.x), mix(dHash(i + vec2(0, 1)), dHash(i + vec2(1, 1)), u.x), u.y);
+      }`,
+    )
+    .replace(
+      "#include <map_fragment>",
+      `#include <map_fragment>
+      vec2 dp = vDetailPos.xz;
+      float detail = dNoise(dp * 2.3) * 0.5 + dNoise(dp * 7.1) * 0.3 + dNoise(dp * 0.6) * 0.2;
+      diffuseColor.rgb *= 0.86 + 0.28 * detail;`,
+    );
 }
 
 export type Overlay = "none" | "erosion" | "depth" | "speed" | "moisture" | "sediment" | "cover";
@@ -44,43 +41,53 @@ export type Overlay = "none" | "erosion" | "depth" | "speed" | "moisture" | "sed
 /** Strength of the overlay tint over the natural colours. */
 const OVERLAY_MIX = 0.82;
 
-/** Terrain surface mesh coloured by exposed soil texture, wetness, rock, and the active overlay. */
+/**
+ * Terrain surface: GPU-displaced smooth heightfield, coloured per pixel from a texture of exposed
+ * soil texture, wetness, plant cover, rock, and the active overlay.
+ */
 export class TerrainView {
   readonly mesh: THREE.Mesh;
+  /** Ground heights as rendered; other views use this to sit on the same smoothed surface. */
+  readonly heights: HeightTexture;
   overlay: Overlay = "none";
-  private readonly grid: HeightfieldGeometry;
-  private readonly colors: Float32Array;
-  /** Per-cell brightness jitter so flat areas don't look plastic. */
-  private readonly grain: Float32Array;
+  private readonly colorData: Uint8Array;
+  private readonly colorTex: THREE.DataTexture;
   private readonly tmp: RGB = [0, 0, 0];
   private readonly tmp2: RGB = [0, 0, 0];
 
   constructor(private readonly world: World) {
     const { width, height, params } = world;
-    this.grid = new HeightfieldGeometry(width, height, params.dx);
-    this.colors = new Float32Array(world.cells * 3);
-    this.grid.addAttribute("color", this.colors, 3);
-    this.grain = new Float32Array(world.cells);
-    for (let i = 0; i < world.cells; i++) {
-      const x = i % width;
-      this.grain[i] = 0.94 + 0.08 * hash2(x, (i - x) / width);
-    }
-    const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 });
-    addSurfaceDetail(material);
-    this.mesh = new THREE.Mesh(this.grid.geometry, material);
+    this.heights = new HeightTexture(width, height, params.dx);
+    this.colorData = new Uint8Array(world.cells * 4);
+    this.colorTex = new THREE.DataTexture(this.colorData, width, height, THREE.RGBAFormat);
+    this.colorTex.colorSpace = THREE.SRGBColorSpace;
+    this.colorTex.magFilter = THREE.LinearFilter;
+    this.colorTex.minFilter = THREE.LinearMipmapLinearFilter;
+    this.colorTex.generateMipmaps = true;
+
+    const material = new THREE.MeshStandardMaterial({ map: this.colorTex, roughness: 0.95, metalness: 0 });
+    displaceByHeightfield(material, this.heights, addSurfaceDetail);
+    const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+    displaceByHeightfield(depth, this.heights);
+
+    this.mesh = new THREE.Mesh(makeGridGeometry(width, height, params.dx), material);
+    this.mesh.customDepthMaterial = depth;
     this.mesh.receiveShadow = true;
     this.mesh.castShadow = true;
   }
 
   update(): void {
     const w = this.world;
-    this.grid.update((i) => w.ground(i));
+    this.heights.update((i) => w.ground(i));
     this.updateColors();
   }
 
+  /** Rendered ground height at the centre of cell i, as of the last update. */
+  readonly heightAt = (i: number): number => this.heights.data[i];
+
   private updateColors(): void {
     const w = this.world;
-    const c = this.colors;
+    const c = this.colorData;
     const base = this.tmp;
     const over = this.tmp2;
     const moistCap = w.params.moistureCapacity;
@@ -91,14 +98,13 @@ export class TerrainView {
     for (let i = 0; i < w.cells; i++) {
       const s = soil.topSlot(i);
       if (s >= 0) soilColor(soil.frac[s * G], soil.frac[s * G + 1], soil.frac[s * G + 2], base);
-      else soilColor(0, 0, 0, base);
-      if (s < 0) base[0] = base[1] = base[2] = 0.38;
+      else base[0] = base[1] = base[2] = 0.38;
 
       // Plant cover, greener where the soil is moist.
       const cov = w.cover[i];
       if (cov > 0) {
         const lush = Math.min(1, w.moisture[i] / moistCap);
-        const t = Math.min(1, cov * 1.1) * this.grain[i];
+        const t = Math.min(1, cov * 1.1);
         base[0] += (VEG_DRY[0] + (VEG_LUSH[0] - VEG_DRY[0]) * lush - base[0]) * t;
         base[1] += (VEG_DRY[1] + (VEG_LUSH[1] - VEG_DRY[1]) * lush - base[1]) * t;
         base[2] += (VEG_DRY[2] + (VEG_LUSH[2] - VEG_DRY[2]) * lush - base[2]) * t;
@@ -115,7 +121,7 @@ export class TerrainView {
 
       // Damp soil darkens (plants hide it).
       const wet = (w.water[i] > dry ? 1 : Math.min(1, w.moisture[i] / moistCap)) * (1 - 0.7 * cov);
-      const shade = this.grain[i] * (1 - 0.38 * wet);
+      const shade = 1 - 0.38 * wet;
       let red = base[0] * shade;
       let green = base[1] * shade;
       let blue = base[2] * shade;
@@ -126,12 +132,12 @@ export class TerrainView {
         green += (over[1] - green) * strength;
         blue += (over[2] - blue) * strength;
       }
-      // Palette is authored in sRGB; vertex colours are linear. Squaring is a cheap gamma-2 decode.
-      c[i * 3] = red * red;
-      c[i * 3 + 1] = green * green;
-      c[i * 3 + 2] = blue * blue;
+      c[i * 4] = red * 255;
+      c[i * 4 + 1] = green * 255;
+      c[i * 4 + 2] = blue * 255;
+      c[i * 4 + 3] = 255;
     }
-    this.mesh.geometry.attributes.color.needsUpdate = true;
+    this.colorTex.needsUpdate = true;
   }
 
   /** Overlay colour for cell i and how strongly to apply it (0 = leave natural colour). */
