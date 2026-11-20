@@ -13,6 +13,35 @@ import * as THREE from "three";
 /** Mesh vertices per simulation cell along each axis. */
 const SUBDIVISIONS = 2;
 
+/**
+ * GLSL: `vec4 bsplineSample(sampler2D tex, vec2 uv)`, a cubic B-spline lookup of a per-cell
+ * field from four hardware-filtered taps. Plain linear filtering of 1 m cells shows the grid as
+ * squares and staircase edges along any boundary that isn't axis-aligned; the B-spline is
+ * C2-smooth, so colour and water boundaries curve with the terrain. It slightly softens values
+ * (unlike Catmull-Rom it doesn't pass through them), which suits colours, not heights.
+ */
+export const bsplineGlsl = /* glsl */ `
+  vec4 bsplineSample(sampler2D tex, vec2 uv) {
+    vec2 size = vec2(textureSize(tex, 0));
+    vec2 st = uv * size - 0.5;
+    vec2 i = floor(st);
+    vec2 f = st - i;
+    vec2 f2 = f * f;
+    vec2 f3 = f2 * f;
+    vec2 w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0;
+    vec2 w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+    vec2 w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0;
+    vec2 w3 = f3 / 6.0;
+    vec2 g0 = w0 + w1;
+    vec2 g1 = w2 + w3;
+    // Each pair of taps folds into one bilinear fetch placed between them.
+    vec2 c0 = (i - 0.5 + w1 / g0) / size;
+    vec2 c1 = (i + 1.5 + w3 / g1) / size;
+    return g0.y * (g0.x * texture(tex, vec2(c0.x, c0.y)) + g1.x * texture(tex, vec2(c1.x, c0.y))) +
+           g1.y * (g0.x * texture(tex, vec2(c0.x, c1.y)) + g1.x * texture(tex, vec2(c1.x, c1.y)));
+  }
+`;
+
 /** GLSL: uniforms and `vec3 sampleHeightfield(vec2 scenePosXZ)` returning (height, dh/dX, dh/dZ). */
 export const heightfieldGlsl = /* glsl */ `
   uniform sampler2D uHeightTex;

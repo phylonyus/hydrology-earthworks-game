@@ -210,7 +210,9 @@ export function generateDesertWash(world: World, opts: DesertOptions = defaultDe
       const bank = Math.min(1, Math.max(0, (dist - hw) / 2.5));
       const inWash = 1 - bank * bank * (3 - 2 * bank);
       z -= cut * inWash;
-      z += inWash * 0.12 * fbm(noise, x / 4, y / 9, 2); // bars and braids
+      // Bars and braids, elongated down the channel: measured across from its centreline so
+      // they follow the meanders instead of running due north–south.
+      z += inWash * 0.12 * fbm(noise, (x - cx) / 4, y / 9, 2);
       const top = z;
       const bed = top - opts.alluviumDepth - 1.5 * fbm(noise2, x / 40, y / 40, 2);
       world.bedrock[i] = bed;

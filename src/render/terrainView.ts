@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { ARMOR_THICKNESS } from "../sim/erosion";
 import type { World } from "../sim/world";
-import { displaceByHeightfield, HeightTexture, makeGridGeometry } from "./heightfieldGeometry";
+import { bsplineGlsl, displaceByHeightfield, HeightTexture, makeGridGeometry } from "./heightfieldGeometry";
 import type { Simulation } from "../sim/simulation";
 import { GRASS, PLANT_TYPES, SHRUB, TREE } from "../sim/vegetation";
 import {
@@ -17,8 +17,8 @@ import {
 } from "./palette";
 
 /**
- * Fragment shader patch adding world-space procedural mottling to the albedo, so ground stays
- * crisp up close where the 1 m colour texture alone would look smeared.
+ * Fragment shader patch: B-spline colour lookup, plus world-space procedural mottling on the
+ * albedo so ground stays crisp up close where the 1 m colour texture alone would look smeared.
  */
 function addSurfaceDetail(shader: THREE.WebGLProgramParametersWithUniforms): void {
   shader.vertexShader = shader.vertexShader
@@ -31,6 +31,7 @@ function addSurfaceDetail(shader: THREE.WebGLProgramParametersWithUniforms): voi
     .replace(
       "#include <common>",
       `#include <common>
+      ${bsplineGlsl}
       varying vec3 vDetailPos;
       float dHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float dNoise(vec2 p) {
@@ -41,7 +42,8 @@ function addSurfaceDetail(shader: THREE.WebGLProgramParametersWithUniforms): voi
     )
     .replace(
       "#include <map_fragment>",
-      `#include <map_fragment>
+      // B-spline instead of linear lookup, so per-cell colours don't read as a grid of squares.
+      `diffuseColor *= bsplineSample(map, vMapUv);
       vec2 dp = vDetailPos.xz;
       float detail = dNoise(dp * 2.3) * 0.5 + dNoise(dp * 7.1) * 0.3 + dNoise(dp * 0.6) * 0.2;
       diffuseColor.rgb *= 0.86 + 0.28 * detail;`,

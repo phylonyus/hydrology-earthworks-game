@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { makeRng } from "../src/sim/noise";
 import { CLAY, SAND } from "../src/sim/params";
 import { Simulation } from "../src/sim/simulation";
 import type { World } from "../src/sim/world";
@@ -27,6 +28,35 @@ function depositCentroid(w: World, k: number): number {
 }
 
 describe("erosion and deposition", () => {
+  it("cuts channels down the fall line, not along the grid axes", () => {
+    // Erodible plane tilted 30° off the grid, fed by one source near the top.
+    const N = 72;
+    const th = Math.PI / 6;
+    const rng = makeRng(5);
+    const w = makeWorld(N, N, (x, y) => 0.06 * (N * 1.5 - (x * Math.sin(th) + y * Math.cos(th))) + 0.01 * rng(), {}, [0.5, 0.35, 0.15], 4);
+    w.openEdges = { north: false, west: false, south: true, east: true };
+    w.sources = [{ x: 12, y: 3, rate: 0.3 }];
+    const z0 = Float32Array.from({ length: w.cells }, (_, i) => w.ground(i));
+    new Simulation(w).advance(1200);
+    // Bed-change gradient energy by orientation: the channel's cross-section lies at 120°;
+    // grid-locked channels would put their energy within ±11.25° of the axes.
+    const dz = (x: number, y: number) => w.ground(w.index(x, y)) - z0[w.index(x, y)];
+    let axis = 0;
+    let total = 0;
+    for (let y = 12; y < N - 4; y++) {
+      for (let x = 4; x < N - 4; x++) {
+        const gx = (dz(x + 1, y) - dz(x - 1, y)) / 2;
+        const gy = (dz(x, y + 1) - dz(x, y - 1)) / 2;
+        const e = gx * gx + gy * gy;
+        const a = (((Math.atan2(gy, gx) * 180) / Math.PI) % 90 + 90) % 90;
+        if (a < 11.25 || a > 78.75) axis += e;
+        total += e;
+      }
+    }
+    expect(total).toBeGreaterThan(0);
+    expect(axis / total).toBeLessThan(0.2);
+  });
+
   it("conserves solid mass in a closed domain", () => {
     const w = makeWorld(24, 60, (x, y) => 0.06 * (60 - y) + 0.1 * Math.sin(x));
     w.sources = [{ x: 12, y: 1, rate: 0.3 }];

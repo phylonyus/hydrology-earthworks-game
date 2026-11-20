@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { World } from "../sim/world";
-import { HeightTexture, heightfieldGlsl, makeGridGeometry } from "./heightfieldGeometry";
+import { bsplineGlsl, HeightTexture, heightfieldGlsl, makeGridGeometry } from "./heightfieldGeometry";
 
 /** How far below ground the surface sits away from water, so it stays hidden. */
 const DRY_SINK = 0.08;
@@ -30,6 +30,7 @@ const fragmentShader = /* glsl */ `
   uniform vec3 uSunColor;
   uniform vec3 uSkyColor;
   uniform sampler2D uInfoTex;
+  ${bsplineGlsl}
   varying vec2 vUv;
   varying vec3 vWorldPos;
   varying vec3 vNormal;
@@ -56,7 +57,7 @@ const fragmentShader = /* glsl */ `
 
   void main() {
     // Depth, flow and turbidity are filtered per pixel, so shorelines and foam don't follow the grid.
-    vec4 info = texture2D(uInfoTex, vUv);
+    vec4 info = bsplineSample(uInfoTex, vUv);
     float vDepth = info.r;
     vec2 vFlow = info.gb;
     float vTurbidity = info.a;
