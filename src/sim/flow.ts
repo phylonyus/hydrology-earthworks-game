@@ -65,7 +65,7 @@ export class FlowSolver {
   /**
    * Largest stable timestep: gravity-wave CFL (Bates et al. 2010). The 2D explicit limit is
    * ~0.7, so the configured Courant number stays well below it. Water in rock voids rises
-   * 1/porosity faster per unit volume, which speeds waves up there by the same factor.
+   * 1/porosity faster per unit volume, so that part of the column counts 1/porosity deeper.
    * Advection needs no extra limit because outflow is capped at each cell's volume.
    */
   stableDt(): number {
@@ -77,7 +77,8 @@ export class FlowSolver {
     for (let y = 0; y < w.height; y++) {
       for (let i = y * w.width + lo[y], end = y * w.width + hi[y]; i <= end; i++) {
         let h = w.waterLevel(i) - w.soilTop(i);
-        if (w.rock[i] > 0) h *= poreFactor;
+        // Only the part of the column inside the rock voids responds 1/porosity faster.
+        if (w.rock[i] > 0) h += Math.min(h, w.rock[i]) * (poreFactor - 1);
         if (h > hMax) hMax = h;
       }
     }

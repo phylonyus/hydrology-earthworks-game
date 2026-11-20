@@ -87,4 +87,23 @@ describe("surface flow", () => {
     expect(b.infiltrated).toBeGreaterThan(0);
     expect(relErr(w.totalWater(), expected)).toBeLessThan(1e-3);
   });
+
+  it("keeps a fed pond smooth over a submerged rock sill", () => {
+    const w = makeWorld(48, 48, (x, y) => (x < 2 || y < 2 || x > 45 || y > 45 ? 6 : 0));
+    for (let x = 2; x < 46; x++) w.rock[w.index(x, 24)] = 0.8;
+    for (let i = 0; i < w.cells; i++) w.water[i] = Math.max(0, 2.5 - w.ground(i)) + w.rock[i] * w.params.rockPorosity;
+    w.sources = [{ x: 10, y: 10, rate: 2 }];
+    const sim = new Simulation(w);
+    sim.erosionEnabled = false;
+    sim.advance(300);
+    let worst = 0;
+    for (let y = 3; y < 45; y++) {
+      for (let x = 3; x < 44; x++) {
+        if (Math.abs(x - 10) <= 1 && Math.abs(y - 10) <= 1) continue;
+        const i = w.index(x, y);
+        worst = Math.max(worst, Math.abs(w.waterLevel(i) - w.waterLevel(i + 1)));
+      }
+    }
+    expect(worst).toBeLessThan(0.05);
+  });
 });
