@@ -1,0 +1,24 @@
+// Usage: node tools/screenshot.mjs <out.png> [waitSeconds] [script.js]
+// Opens the dev server, waits, optionally evaluates a script in the page, and saves a screenshot.
+// Prints browser console errors so rendering problems surface without a manual check.
+import { chromium } from "playwright";
+import { readFileSync } from "node:fs";
+
+const [out = "shot.png", wait = "4", scriptPath] = process.argv.slice(2);
+const url = process.env.URL ?? "http://localhost:5173/";
+const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
+const page = await browser.newPage({ viewport: { width: 1400, height: 860 } });
+page.on("console", (m) => { if (m.type() === "error" || m.type() === "warning") console.log(`[${m.type()}] ${m.text()}`); });
+page.on("pageerror", (e) => console.log(`[pageerror] ${e.message}`));
+await page.goto(url);
+await page.waitForTimeout(1000);
+if (scriptPath) {
+  // Scripts run as an async function body, so they may use await and return a value.
+  const result = await page.evaluate(`(async () => { ${readFileSync(scriptPath, "utf8")} })()`);
+  if (result !== undefined) console.log("script:", JSON.stringify(result));
+}
+await page.waitForTimeout(Number(wait) * 1000);
+await page.screenshot({ path: out });
+const fps = await page.evaluate(() => window.__fps ?? null);
+if (fps) console.log("fps:", fps);
+await browser.close();

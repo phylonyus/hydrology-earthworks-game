@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Earthworks</title>
+    <link rel="stylesheet" href="/src/ui/style.css" />
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+
+    <header id="hud" class="panel">
+      <h1>Earthworks</h1>
+      <div class="stats">
+        <div><span class="label">Time</span><span id="stat-time">0:00</span></div>
+        <div><span class="label">Speed</span><span id="stat-speed">—</span></div>
+        <div><span class="label">Outflow</span><span id="stat-outflow">0</span></div>
+        <div><span class="label">Sediment out</span><span id="stat-sediment">0</span></div>
+        <div><span class="label">Water on land</span><span id="stat-water">0</span></div>
+      </div>
+    </header>
+
+    <section id="sim-controls" class="panel">
+      <div class="row" role="group" aria-label="Simulation speed">
+        <button id="btn-pause" title="Pause / resume (Space)">❚❚</button>
+        <button data-speed="1" title="Real time">1×</button>
+        <button data-speed="8" title="8× (fast)">8×</button>
+        <button data-speed="30" title="30× (faster)">30×</button>
+        <button data-speed="120" title="As fast as possible">Max</button>
+      </div>
+      <div class="row" role="group" aria-label="Rain">
+        <span class="label">Rain</span>
+        <button data-rain="0">Off</button>
+        <button data-rain="1">Light</button>
+        <button data-rain="2">Heavy</button>
+        <button id="btn-storm" title="Ten-minute cloudburst and creek flood (T)">⛈ Storm</button>
+      </div>
+      <div class="row">
+        <label class="label" for="overlay">Overlay</label>
+        <select id="overlay">
+          <option value="none">None</option>
+          <option value="erosion">Erosion / deposition</option>
+          <option value="depth">Water depth</option>
+          <option value="speed">Flow speed</option>
+          <option value="sediment">Suspended sediment</option>
+          <option value="moisture">Soil moisture</option>
+          <option value="cover">Plant cover</option>
+        </select>
+      </div>
+      <div class="row">
+        <button id="btn-reset-overlay" title="Zero the erosion/deposition record">Reset record</button>
+        <button id="btn-new-map" title="Generate a new valley">New valley</button>
+      </div>
+      <div id="legend" class="legend"></div>
+    </section>
+
+    <nav id="toolbar" class="panel" aria-label="Tools">
+      <button data-tool="dig"><kbd>1</kbd>Dig</button>
+      <button data-tool="fill"><kbd>2</kbd>Fill</button>
+      <button data-tool="smooth"><kbd>3</kbd>Smooth</button>
+      <button data-tool="rock"><kbd>4</kbd>Rocks</button>
+      <button data-tool="spring"><kbd>5</kbd>Spring</button>
+      <button data-tool="section"><kbd>6</kbd>Section</button>
+      <div class="brush">
+        <label for="brush-size" class="label">Brush <kbd>[</kbd><kbd>]</kbd></label>
+        <input id="brush-size" type="range" min="1" max="14" step="0.5" value="3.5" />
+      </div>
+    </nav>
+
+    <section id="section-panel" class="panel hidden">
+      <div class="section-head">
+        <span>Cross-section <span class="hint">vertical exaggeration <span id="section-vx">1</span>×</span></span>
+        <button id="btn-close-section" aria-label="Close cross-section">✕</button>
+      </div>
+      <canvas id="section-canvas" width="720" height="200"></canvas>
+      <div class="section-legend">
+        <span><i class="sw sand"></i>Sand</span><span><i class="sw silt"></i>Silt</span><span><i class="sw clay"></i>Clay</span>
+        <span><i class="sw rock"></i>Rock</span><span><i class="sw bedrock"></i>Bedrock</span><span><i class="sw water"></i>Water</span>
+      </div>
+    </section>
+
+    <aside id="help" class="panel">
+      <b>Controls</b>
+      Left drag: use tool · Right drag: orbit · Middle drag: pan · Wheel: zoom<br />
+      Space: pause · R: cycle rain · T: storm · O: cycle overlay · H: hide help
+    </aside>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

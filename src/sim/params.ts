@@ -66,6 +66,26 @@ export interface SimParams {
   /** Open-water evaporation (m/s). */
   evaporation: number;
 
+  // --- Vegetation ---
+  /** Logistic growth rate of cover at full moisture (1/s). */
+  vegGrowth: number;
+  /** Bed shear (Pa) above which flow strips plants. */
+  vegScourShear: number;
+  /** Stripping rate per unit excess shear ratio (1/s). */
+  vegScourRate: number;
+  /** Die-off rate under deep standing water (1/s). */
+  vegDrownRate: number;
+  /** Burial depth (m) that smothers all cover. */
+  vegBurialDepth: number;
+  /** Added critical shear (Pa) at full cover, from root cohesion. */
+  vegCohesion: number;
+  /** Added Manning's n at full cover. */
+  vegRoughness: number;
+  /** Infiltration multiplier bonus at full cover (macropores, no crust). */
+  vegInfiltration: number;
+  /** Sim seconds between vegetation updates. */
+  vegInterval: number;
+
   // --- Stratigraphy ---
   /** Max soil layers stored per cell. */
   maxLayers: number;
@@ -101,9 +121,19 @@ export function defaultParams(): SimParams {
     slumpInterval: 0.5,
 
     infiltration: [4e-5, 1e-5, 2e-6],
-    moistureCapacity: 0.15,
+    moistureCapacity: 0.06,
     moistureLoss: 2e-4,
     evaporation: 2e-7,
+
+    vegGrowth: 2e-4,
+    vegScourShear: 8,
+    vegScourRate: 0.01,
+    vegDrownRate: 1e-4,
+    vegBurialDepth: 0.12,
+    vegCohesion: 6,
+    vegRoughness: 0.05,
+    vegInfiltration: 2,
+    vegInterval: 5,
 
     maxLayers: 16,
     epochSeconds: 600,

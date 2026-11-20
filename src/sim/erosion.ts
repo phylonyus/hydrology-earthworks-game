@@ -67,7 +67,7 @@ export class ErosionSolver {
         if (!armored && soil.count[i] > 0) {
           const f0 = soil.topFrac(i, 0);
           const f1 = soil.topFrac(i, 1);
-          const tauC = f0 * tc0 + f1 * tc1 + (1 - f0 - f1) * tc2;
+          const tauC = f0 * tc0 + f1 * tc1 + (1 - f0 - f1) * tc2 + w.cover[i] * p.vegCohesion;
           let e = (p.erodibility * Math.max(0, tau - tauC) + p.plungeErodibility * plunge) * dt;
           if (e > maxChange) e = maxChange;
           if (e > 0) {

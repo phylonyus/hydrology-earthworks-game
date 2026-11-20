@@ -30,8 +30,8 @@ export interface ValleyOptions {
 
 export const defaultValley: ValleyOptions = {
   seed: 7,
-  longRelief: 14,
-  wallHeight: 9,
+  longRelief: 16,
+  wallHeight: 22,
   gullyDepth: 1.6,
   headcutAt: 0.45,
   inflow: 0.5,
@@ -63,7 +63,7 @@ export function generateValley(world: World, opts: ValleyOptions = defaultValley
       const dist = Math.abs(x - cx);
       const u = Math.min(1, dist / halfWidth);
       let z = base + opts.wallHeight * u * u * (3 - 2 * u) * (0.85 + 0.3 * fbm(noise2, x / 50, y / 50, 3));
-      z += 1.1 * fbm(noise, x / 45, y / 45, 4) + 0.12 * fbm(noise, x / 6, y / 6, 2);
+      z += 2.2 * fbm(noise, x / 45, y / 45, 4) + 0.12 * fbm(noise, x / 6, y / 6, 2);
 
       // Gully: incised channel below the headcut, a faint swale above it.
       const g = Math.max(0, 1 - (dist / gullyHalfWidth) ** 2);

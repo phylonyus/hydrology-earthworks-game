@@ -1,0 +1,280 @@
+:root {
+  --panel-bg: rgba(24, 28, 32, 0.78);
+  --panel-border: rgba(255, 255, 255, 0.08);
+  --text: #e9e6df;
+  --muted: #a7a39a;
+  --accent: #e8b04a;
+  --accent-text: #1d1a14;
+  --button: rgba(255, 255, 255, 0.07);
+  --button-hover: rgba(255, 255, 255, 0.14);
+  --sand: rgb(219, 189, 128);
+  --silt: rgb(148, 128, 102);
+  --clay: rgb(168, 92, 61);
+  --rock: rgb(122, 120, 115);
+  --bedrock: rgb(92, 87, 92);
+  --water: rgb(60, 130, 170);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 13px;
+  color: var(--text);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #8fa9c4;
+}
+
+#view {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
+
+.panel {
+  position: fixed;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 10px;
+  backdrop-filter: blur(8px);
+  padding: 10px 12px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
+  user-select: none;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.label {
+  color: var(--muted);
+}
+
+button,
+select {
+  font: inherit;
+  color: var(--text);
+  background: var(--button);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 5px 9px;
+  cursor: pointer;
+}
+
+button:hover,
+select:hover {
+  background: var(--button-hover);
+}
+
+button.active {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+button:focus-visible,
+select:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+select option {
+  background: #22262a;
+}
+
+kbd {
+  font: 10px ui-monospace, monospace;
+  color: var(--muted);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 3px;
+  padding: 0 3px;
+  margin-right: 5px;
+}
+
+button.active kbd {
+  color: var(--accent-text);
+  border-color: rgba(0, 0, 0, 0.3);
+}
+
+/* HUD */
+#hud {
+  top: 12px;
+  left: 12px;
+  min-width: 210px;
+}
+
+#hud h1 {
+  margin: 0 0 6px;
+  font-size: 16px;
+  letter-spacing: 0.04em;
+}
+
+.stats > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Simulation controls */
+#sim-controls {
+  top: 12px;
+  right: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 340px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.row .label {
+  margin-right: 4px;
+}
+
+#btn-storm.active {
+  background: #5d7fa8;
+  color: white;
+}
+
+.legend {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.legend .ramp {
+  height: 8px;
+  border-radius: 4px;
+  margin: 3px 0 2px;
+}
+
+.legend .ends {
+  display: flex;
+  justify-content: space-between;
+}
+
+/* Toolbar */
+#toolbar {
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.brush {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 8px;
+}
+
+.brush input {
+  width: 110px;
+  accent-color: var(--accent);
+}
+
+/* Cross-section */
+#section-panel {
+  bottom: 70px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(760px, calc(100vw - 32px));
+}
+
+.section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.section-head button {
+  padding: 2px 7px;
+}
+
+.hint {
+  color: var(--muted);
+  font-size: 11px;
+  margin-left: 8px;
+}
+
+#section-canvas {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 6px;
+  background: #cfd9e2;
+}
+
+.section-legend {
+  display: flex;
+  gap: 12px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--muted);
+  flex-wrap: wrap;
+}
+
+.sw {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  margin-right: 4px;
+  vertical-align: -1px;
+}
+
+.sw.sand { background: var(--sand); }
+.sw.silt { background: var(--silt); }
+.sw.clay { background: var(--clay); }
+.sw.rock { background: var(--rock); }
+.sw.bedrock { background: var(--bedrock); }
+.sw.water { background: var(--water); }
+
+/* Help */
+#help {
+  bottom: 12px;
+  left: 12px;
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.55;
+  max-width: 300px;
+}
+
+#help b {
+  color: var(--text);
+  display: block;
+  margin-bottom: 2px;
+}
+
+@media (max-width: 900px) {
+  #help {
+    display: none;
+  }
+  #toolbar {
+    flex-wrap: wrap;
+    justify-content: center;
+    width: calc(100vw - 24px);
+  }
+  #sim-controls {
+    top: auto;
+    bottom: 120px;
+    right: 12px;
+  }
+}

@@ -80,13 +80,18 @@ export class FlowSolver {
     }
   }
 
-  /** Manning's n on a face, blending pore flow through rock with free flow over its crest. */
+  /**
+   * Manning's n on a face: soil plus vegetation drag, blended with pore flow through rock
+   * below the rock crest.
+   */
   private faceManning(a: number, b: number, etaMax: number, hf: number): number {
-    const p = this.world.params;
+    const w = this.world;
+    const p = w.params;
+    const surface = p.manningSoil + 0.5 * (w.cover[a] + w.cover[b]) * p.vegRoughness;
     const rt = Math.max(this.rockTop[a], this.rockTop[b]);
-    if (rt === -Infinity) return p.manningSoil;
+    if (rt === -Infinity) return surface;
     const over = Math.min(1, Math.max(0, (etaMax - rt) / hf));
-    return p.manningRockPores + (p.manningSoil - p.manningRockPores) * over;
+    return p.manningRockPores + (surface - p.manningRockPores) * over;
   }
 
   /** Inertial update of one interior face between donor-agnostic cells a (west/north) and b (east/south). */

@@ -2,6 +2,7 @@ import { ErosionSolver } from "./erosion";
 import { FlowSolver } from "./flow";
 import { HydrologySolver } from "./hydrology";
 import { SlumpSolver } from "./slump";
+import { Vegetation } from "./vegetation";
 import type { World } from "./world";
 
 /**
@@ -13,17 +14,20 @@ export class Simulation {
   readonly erosion: ErosionSolver;
   readonly slump: SlumpSolver;
   readonly hydrology: HydrologySolver;
+  readonly vegetation: Vegetation;
 
   /** Simulated seconds elapsed. */
   time = 0;
   erosionEnabled = true;
   private slumpClock = 0;
+  private vegClock = 0;
 
   constructor(readonly world: World) {
     this.flow = new FlowSolver(world);
     this.erosion = new ErosionSolver(world);
     this.slump = new SlumpSolver(world);
     this.hydrology = new HydrologySolver(world);
+    this.vegetation = new Vegetation(world);
   }
 
   /** Strata epoch for newly deposited material (initial terrain is epoch 0). */
@@ -57,6 +61,11 @@ export class Simulation {
         this.slumpClock = 0;
         this.slump.step(this.epoch);
       }
+    }
+    this.vegClock += dt;
+    if (this.vegClock >= this.world.params.vegInterval) {
+      this.vegetation.step(this.vegClock);
+      this.vegClock = 0;
     }
     this.time += dt;
   }

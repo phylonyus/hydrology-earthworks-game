@@ -46,11 +46,15 @@ export class World {
   readonly moisture: Float32Array;
   /** Cumulative bed elevation change since last reset (m), for the erosion overlay. */
   readonly bedChange: Float32Array;
+  /** Vegetation cover fraction (0..1). */
+  readonly cover: Float32Array;
 
   openEdges: OpenEdges = { north: false, south: true, west: false, east: false };
   sources: WaterSource[] = [];
   /** Rainfall intensity (m/s). */
   rainRate = 0;
+  /** Multiplier on all source discharges (storm floods). */
+  inflowScale = 1;
 
   constructor(width: number, height: number, params: SimParams) {
     this.width = width;
@@ -69,6 +73,7 @@ export class World {
     this.sediment = new Float32Array(n * GRAIN_CLASSES);
     this.moisture = new Float32Array(n);
     this.bedChange = new Float32Array(n);
+    this.cover = new Float32Array(n);
   }
 
   index(x: number, y: number): number {

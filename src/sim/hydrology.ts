@@ -31,9 +31,10 @@ export class HydrologySolver {
 
     for (const s of w.sources) {
       if (s.x < 0 || s.y < 0 || s.x >= w.width || s.y >= w.height) continue;
-      w.water[w.index(s.x, s.y)] += (s.rate * dt) / area;
+      const volume = s.rate * w.inflowScale * dt;
+      w.water[w.index(s.x, s.y)] += volume / area;
+      this.budget.sources += volume;
     }
-    this.budget.sources += w.sources.reduce((a, s) => a + s.rate * dt, 0);
 
     for (let i = 0; i < w.cells; i++) {
       let water = w.water[i] + rain;
@@ -42,7 +43,7 @@ export class HydrologySolver {
       if (water > 0 && w.soil.count[i] > 0 && m < cap) {
         const f0 = w.soil.topFrac(i, 0);
         const f1 = w.soil.topFrac(i, 1);
-        const ks = f0 * k0 + f1 * k1 + (1 - f0 - f1) * k2;
+        const ks = (f0 * k0 + f1 * k1 + (1 - f0 - f1) * k2) * (1 + p.vegInfiltration * w.cover[i]);
         // Infiltration slows as the bucket fills.
         const amount = Math.min(water, ks * dt * (1 - m / cap), cap - m);
         water -= amount;
