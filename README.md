@@ -103,6 +103,7 @@ tools/         Playwright screenshot and input smoke-test scripts (need `npm run
 node tools/interact.mjs            # drives every tool with real pointer input and asserts the world changed
 SCENARIO=1 npx vitest run test/scenario.test.ts   # ~25 min: a year of desert with vs without check dams
 CHANNELING=1 ROCKS=tall ANGLE=30 DUMP=1 npx vitest run test/channeling.test.ts --silent=false  # grid-alignment probe
+PACING=1 LOG=pacing.log npx vitest run test/pacing.test.ts   # real-time length of storm/settle/dry phases at 30x
 node tools/screenshot.mjs out.png 4 script.js
 ```
 
