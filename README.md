@@ -1,9 +1,9 @@
 # Earthworks
 
 A hydrology, erosion and restoration sandbox. On the default **Desert wash** map, rare monsoon
-storms send flash floods down a dry arroyo. Capture that water with rock check dams, berms and
-plantings so it soaks in, raises the water table, and the desert greens up. Biomass change is the
-headline score. The **Creek valley** map is a stream-table-style sandbox with a perennial creek.
+storms send silt-laden flash floods down a dry arroyo. Capture that water and sediment with
+poured-rock check dams, berms and plantings so it soaks in, raises the water table, fills the
+gully back in, and the desert greens up. Woody biomass change is the headline score. The **Creek valley** map is a stream-table-style sandbox with a perennial creek.
 
 See [the design doc](./Earthworks%20Hydrology%20Sandbox%20Simulation%20Design.md) for the long-term vision.
 This README covers what is built and how.
@@ -19,6 +19,9 @@ npm run build
 ```
 
 **Controls.** Left-drag uses the current tool. Right-drag orbits, middle-drag pans and the wheel zooms.
+Rocks are poured: hold the button and they drop from the cursor and tumble downhill until they
+come to rest, so pouring on a headcut lip armours the face and pool. Plants turn see-through
+around the cursor while you work the ground.
 
 | Key | Action | Key | Action |
 | --- | --- | --- | --- |
@@ -51,7 +54,8 @@ winter rains, and long dry spells in between.
 | Surface flow | Local inertial shallow water (Bates 2010) with θ-weighting (de Almeida 2012), staggered grid, Courant 0.5 | Friction is implicit and depth-aware. This is the CAESAR-Lisflood scheme. |
 | Erosion | Bulk erosion over a texture-weighted critical shear. Per-class settling, suppressed by turbulence. | Sorting emerges: sand drops at structures, fines settle in slack water. |
 | Headcuts | Plunge-pool power from the fall height, cushioned by pool depth, plus wet/dry repose slumping | Steps migrate upstream. Armoring them (a Zuni bowl) stops them. |
-| Structures | Loose rock is a porous layer: pore storage plus high pore roughness | Dams pond water and leak, get undercut, and get flanked. |
+| Structures | Loose rock is a porous layer: pore storage plus high pore roughness. Placed by pouring: each rock rolls to rest at the repose angle. | Dams pond water and leak, get undercut, and get flanked. |
+| Flood sediment | Inlet surges carry 4% sediment by volume. The soil score is a net balance: trapped minus exported. | Check dams fill in from upstream, not only by eroding your own map. |
 | Infiltration | Root-zone bucket, with percolation straight through once it's full. Field-capacity drainage. Seasonal PET drives evaporation. | Ponded water recharges the aquifer, which is the core restoration loop. |
 | Groundwater | Dupuit unconfined aquifer on a 4× coarse grid. Recharge, root uptake, seepage where the table meets the surface, regional throughflow. | Raising the water table makes springs and lets riparian trees establish. |
 | Plants | Biomass fields for grass, shrub and riparian tree types. They differ in water stress, rooting depth, groundwater use, seed dispersal, competition, and flood damage. | Plants spread where your earthworks put water. Cover feeds back into roughness, cohesion and infiltration. |
