@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import type { Markers } from "../render/markers";
 import { type Pick, pickTerrain } from "../render/picking";
-import { dig, fill, placeRock, smooth, toggleSource } from "../sim/edits";
+import { dig, fill, forEachInBrush, placeRock, smooth, toggleSource } from "../sim/edits";
+import type { EditHistory } from "../sim/history";
 import type { World } from "../sim/world";
 import type { CellPoint } from "./crossSection";
 
@@ -12,6 +13,8 @@ const DIG_RATE = 0.7;
 const FILL_RATE = 0.7;
 const ROCK_RATE = 1.0;
 const SPRING_RATE = 0.15; // m³/s
+/** Rocks place with a tighter footprint than the earth brush so lines of boulders stay narrow. */
+const ROCK_BRUSH_SCALE = 0.6;
 
 const RING_COLORS: Record<Tool, number> = {
   dig: 0xff8a65,
@@ -26,6 +29,7 @@ const RING_COLORS: Record<Tool, number> = {
 export interface ToolTarget {
   world: World;
   markers: Markers;
+  history: EditHistory;
   epoch: number;
   /** Called after an edit changes terrain, rock, or springs. */
   onEdit(kind: "terrain" | "rock" | "springs"): void;
@@ -69,6 +73,7 @@ export class ToolController {
     this.pressed = true;
     this.canvas.setPointerCapture(e.pointerId);
     const t = this.target();
+    t.history.begin();
     if (this.tool === "spring") {
       toggleSource(t.world, Math.round(this.hover.x), Math.round(this.hover.y), 2.5, SPRING_RATE);
       t.onEdit("springs");
@@ -80,6 +85,7 @@ export class ToolController {
   private onUp(e: PointerEvent): void {
     if (e.button !== 0 || !this.pressed) return;
     this.pressed = false;
+    this.target().history.end();
     if (this.tool === "section" && this.sectionStart && this.hover) {
       const end = { x: this.hover.x, y: this.hover.y };
       if (Math.hypot(end.x - this.sectionStart.x, end.y - this.sectionStart.y) > 2) {
@@ -108,6 +114,10 @@ export class ToolController {
     if (this.tool === "section" && this.sectionStart) t.markers.showSection(this.sectionStart, h);
     if (!this.pressed) return;
 
+    const radius = this.tool === "rock" ? this.brush * ROCK_BRUSH_SCALE : this.brush;
+    if (this.tool !== "spring" && this.tool !== "section") {
+      forEachInBrush(t.world, h.x, h.y, radius, (i) => t.history.touch(i));
+    }
     switch (this.tool) {
       case "dig":
         dig(t.world, h.x, h.y, this.brush, DIG_RATE * dt);
@@ -122,7 +132,7 @@ export class ToolController {
         t.onEdit("terrain");
         break;
       case "rock":
-        placeRock(t.world, h.x, h.y, this.brush * 0.6, ROCK_RATE * dt);
+        placeRock(t.world, h.x, h.y, radius, ROCK_RATE * dt);
         t.onEdit("rock");
         break;
       default:

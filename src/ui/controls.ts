@@ -13,6 +13,7 @@ export interface GameActions {
   newMap(): void;
   setTool(tool: Tool): void;
   setBrush(radius: number): void;
+  undo(): void;
 }
 
 /** Current state the panels reflect. */
@@ -81,14 +82,43 @@ export class Controls {
     document.querySelectorAll<HTMLButtonElement>("[data-tool]").forEach((b) =>
       b.addEventListener("click", () => actions.setTool(b.dataset.tool as Tool)),
     );
+    $("btn-undo").addEventListener("click", () => actions.undo());
     this.brushInput.addEventListener("input", () => actions.setBrush(Number(this.brushInput.value)));
     window.addEventListener("keydown", (e) => this.onKey(e));
+    this.showWelcomeOnce();
+  }
+
+  /** Show the getting-started card on a first visit. */
+  private showWelcomeOnce(): void {
+    const KEY = "earthworks.welcomed";
+    let seen = false;
+    try {
+      seen = localStorage.getItem(KEY) === "1";
+    } catch {
+      // Storage unavailable (private mode): just show the card.
+    }
+    if (seen) return;
+    const card = $("welcome");
+    card.classList.remove("hidden");
+    $("btn-welcome").addEventListener("click", () => {
+      card.classList.add("hidden");
+      try {
+        localStorage.setItem(KEY, "1");
+      } catch {
+        // Ignore: the card will simply show again next time.
+      }
+    });
   }
 
   private onKey(e: KeyboardEvent): void {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
     const s = this.state();
     const a = this.actions;
+    if ((e.ctrlKey || e.metaKey) && (e.key === "z" || e.key === "Z")) {
+      e.preventDefault();
+      a.undo();
+      return;
+    }
     const n = Number(e.key);
     if (n >= 1 && n <= TOOLS.length) a.setTool(TOOLS[n - 1]);
     else if (e.key === " ") {

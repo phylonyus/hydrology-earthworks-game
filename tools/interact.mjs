@@ -10,6 +10,7 @@ page.on("pageerror", (e) => errors.push(e.message));
 page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
 await page.goto(process.env.URL ?? "http://localhost:5173/");
 await page.waitForTimeout(800);
+if (await page.isVisible("#btn-welcome")) await page.click("#btn-welcome");
 await page.evaluate(() => { game.fastForward(0); game.togglePause(); });
 
 const totals = () => page.evaluate(() => {
@@ -43,6 +44,10 @@ before = after;
 await drag("2", [560, 520], [660, 520]);
 after = await totals();
 check("fill", after.soil > before.soil + 1, `${before.soil.toFixed(1)} -> ${after.soil.toFixed(1)}`);
+before = after;
+await page.keyboard.press("Control+z");
+after = await totals();
+check("undo", Math.abs(after.soil - (before.soil - 9)) < 1, `${before.soil.toFixed(1)} -> ${after.soil.toFixed(1)}`);
 await drag("5", [400, 400], [400, 400]);
 after = await totals();
 check("spring", after.springs === 2, `springs ${after.springs}`);

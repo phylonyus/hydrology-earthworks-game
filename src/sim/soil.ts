@@ -2,6 +2,13 @@ import { GRAIN_CLASSES } from "./params";
 
 const G = GRAIN_CLASSES;
 
+export interface SoilColumn {
+  count: number;
+  thick: Float32Array;
+  frac: Float32Array;
+  epoch: Uint32Array;
+}
+
 /** Layers thinner than this are dropped when exposed at the top. */
 const MIN_LAYER = 1e-5;
 
@@ -121,6 +128,27 @@ export class SoilLayers {
     this.count[i] = c;
     this.total[i] = c === 0 ? 0 : Math.max(0, this.total[i] - removed);
     return removed;
+  }
+
+  /** Copy of one cell's layer stack, for undo. */
+  saveColumn(i: number): SoilColumn {
+    const L = this.maxLayers;
+    const c = this.count[i];
+    return {
+      count: c,
+      thick: this.thick.slice(i * L, i * L + c),
+      frac: this.frac.slice(i * L * G, (i * L + c) * G),
+      epoch: this.epoch.slice(i * L, i * L + c),
+    };
+  }
+
+  restoreColumn(i: number, col: SoilColumn): void {
+    const L = this.maxLayers;
+    this.count[i] = col.count;
+    this.thick.set(col.thick, i * L);
+    this.frac.set(col.frac, i * L * G);
+    this.epoch.set(col.epoch, i * L);
+    this.recomputeTotal(i);
   }
 
   /** Recompute the cached total for one cell (after direct edits). */

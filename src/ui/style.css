@@ -184,6 +184,10 @@ button.active kbd {
   margin-left: 8px;
 }
 
+.brush label {
+  white-space: nowrap;
+}
+
 .brush input {
   width: 110px;
   accent-color: var(--accent);
@@ -282,4 +286,39 @@ button.active kbd {
 /* The cross-section panel takes the bottom of the screen; help gets out of its way. */
 #section-panel:not(.hidden) ~ #help {
   display: none;
+}
+
+/* Getting-started card */
+#welcome {
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(420px, calc(100vw - 32px));
+  padding: 18px 20px;
+  line-height: 1.5;
+}
+
+#welcome h2 {
+  margin: 0 0 6px;
+  font-size: 17px;
+}
+
+#welcome p {
+  margin: 0 0 8px;
+  color: var(--muted);
+}
+
+#welcome ol {
+  margin: 0 0 14px;
+  padding-left: 20px;
+}
+
+#welcome li {
+  margin-bottom: 4px;
+}
+
+#btn-welcome {
+  background: var(--accent);
+  color: var(--accent-text);
+  padding: 6px 18px;
 }

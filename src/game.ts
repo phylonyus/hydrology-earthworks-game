@@ -6,6 +6,7 @@ import { Stage } from "./render/stage";
 import { type Overlay, TerrainView } from "./render/terrainView";
 import { WallView } from "./render/wallView";
 import { WaterView } from "./render/waterView";
+import { EditHistory } from "./sim/history";
 import { defaultParams } from "./sim/params";
 import { Simulation } from "./sim/simulation";
 import { defaultValley, generateValley } from "./sim/terrain";
@@ -36,6 +37,7 @@ class Session implements ToolTarget {
   readonly walls: WallView;
   readonly markers: Markers;
   readonly section: CrossSectionPanel;
+  readonly history: EditHistory;
   rockDirty = true;
   wallDirty = true;
   /** Terrain and water meshes need rebuilding (sim advanced, edit, or overlay change). */
@@ -56,6 +58,7 @@ class Session implements ToolTarget {
     this.walls = new WallView(this.world);
     this.markers = new Markers(this.world);
     this.section = new CrossSectionPanel(this.world, onSectionClosed);
+    this.history = new EditHistory(this.world);
     this.group.add(this.terrain.mesh, this.water.mesh, this.rocks.mesh, this.walls.group, this.markers.group);
     this.markers.updateSprings();
   }
@@ -188,6 +191,12 @@ export class Game implements GameActions {
     this.tools.tool = tool;
     if (tool !== "section") this.session.markers.hideSection();
     this.controls.sync();
+  }
+  undo(): void {
+    const s = this.session;
+    if (!s.history.undo()) return;
+    s.onEdit("rock");
+    s.onEdit("springs");
   }
   setBrush(radius: number): void {
     this.tools.brush = radius;

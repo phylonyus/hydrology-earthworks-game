@@ -61,6 +61,7 @@
       <button data-tool="rock"><kbd>4</kbd>Rocks</button>
       <button data-tool="spring"><kbd>5</kbd>Spring</button>
       <button data-tool="section"><kbd>6</kbd>Section</button>
+      <button id="btn-undo" title="Undo last stroke (Ctrl+Z)" aria-label="Undo">↶</button>
       <div class="brush">
         <label for="brush-size" class="label">Brush <kbd>[</kbd><kbd>]</kbd></label>
         <input id="brush-size" type="range" min="1" max="14" step="0.5" value="3.5" />
@@ -79,10 +80,22 @@
       </div>
     </section>
 
+    <section id="welcome" class="panel hidden" aria-labelledby="welcome-title">
+      <h2 id="welcome-title">A degraded valley</h2>
+      <p>A creek runs down this dry valley into an actively eroding gully. Its headcut is eating upstream.</p>
+      <ol>
+        <li>Press <kbd>4</kbd> and drag a line of <b>rocks</b> across the creek to slow it down.</li>
+        <li>Armor the <b>headcut</b> (the step where the gully begins) to stop it migrating.</li>
+        <li>Press <kbd>T</kbd> for a <b>storm</b> and watch the flood test your work.</li>
+        <li>Use <kbd>6</kbd> to drag a <b>cross-section</b> and see the silt and sand you've trapped.</li>
+      </ol>
+      <button id="btn-welcome">Start</button>
+    </section>
+
     <aside id="help" class="panel">
       <b>Controls</b>
       Left drag: use tool · Right drag: orbit · Middle drag: pan · Wheel: zoom<br />
-      Space: pause · R: cycle rain · T: storm · O: cycle overlay · H: hide help
+      Space: pause · Ctrl+Z: undo · R: rain · T: storm · O: overlay · H: hide help
     </aside>
 
     <script type="module" src="/src/main.ts"></script>

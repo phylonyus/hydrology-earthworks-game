@@ -66,17 +66,20 @@ describe("erosion and deposition", () => {
     expect(dammed.down).toBeLessThan(dammed.up * 0.5);
   });
 
-  it("a headcut migrates upstream instead of smearing out", () => {
-    const step = 50;
-    const w = makeWorld(12, 100, (x, y) => {
-      const channel = Math.abs(x - 6) < 3 ? -0.2 : 0;
-      return 0.01 * (100 - y) + (y < step ? 1.2 : 0) + channel;
-    });
-    w.openEdges.south = true;
-    w.sources = [4, 5, 6, 7].map((x) => ({ x, y: 0, rate: 0.08 }));
-    const sim = new Simulation(w);
-
-    const lipOf = (p: number[]) => {
+  describe("headcuts", () => {
+    const STEP = 50;
+    const makeHeadcut = () => {
+      const w = makeWorld(12, 100, (x, y) => {
+        const channel = Math.abs(x - 6) < 3 ? -0.2 : 0;
+        return 0.01 * (100 - y) + (y < STEP ? 1.2 : 0) + channel;
+      });
+      w.openEdges.south = true;
+      w.sources = [4, 5, 6, 7].map((x) => ({ x, y: 0, rate: 0.08 }));
+      return w;
+    };
+    /** Row of the steepest drop along the channel centre, and its size. */
+    const lipOf = (w: World) => {
+      const p = profile(w, 6);
       let best = 0;
       let bestDrop = 0;
       for (let y = 1; y < p.length - 1; y++) {
@@ -88,10 +91,33 @@ describe("erosion and deposition", () => {
       }
       return { y: best, drop: bestDrop };
     };
-    const start = lipOf(profile(w, 6));
-    sim.advance(1800);
-    const end = lipOf(profile(w, 6));
-    expect(end.y).toBeLessThan(start.y - 2);
-    expect(end.drop).toBeGreaterThan(0.4); // still a distinct step
+    /** How far upstream the channel has incised: first row where the bed dropped by 0.3 m. */
+    const incisionFront = (w: World, initial: number[]) => {
+      const p = profile(w, 6);
+      for (let y = 0; y < p.length; y++) if (initial[y] - p[y] > 0.3) return y;
+      return p.length;
+    };
+
+    it("migrates upstream instead of smearing out", () => {
+      const w = makeHeadcut();
+      const start = lipOf(w);
+      new Simulation(w).advance(1800);
+      const end = lipOf(w);
+      expect(end.y).toBeLessThan(start.y - 2);
+      expect(end.drop).toBeGreaterThan(0.4); // still a distinct step
+    });
+
+    it("is stopped by armoring the lip and plunge pool with rock (a Zuni bowl)", { timeout: 30000 }, () => {
+      const free = makeHeadcut();
+      const armored = makeHeadcut();
+      const initial = profile(free, 6);
+      for (let y = STEP - 3; y <= STEP + 3; y++) for (let x = 0; x < 12; x++) armored.rock[armored.index(x, y)] = 0.3;
+      new Simulation(free).advance(1800);
+      new Simulation(armored).advance(1800);
+      const freeFront = incisionFront(free, initial);
+      const armoredFront = incisionFront(armored, initial);
+      expect(freeFront).toBeLessThan(STEP - 3);
+      expect(armoredFront).toBeGreaterThanOrEqual(STEP - 3);
+    });
   });
 });
