@@ -8,6 +8,7 @@ import { GRASS, PLANT_TYPES, SHRUB, TREE } from "../sim/vegetation";
 import {
   divergingColor,
   GRASS_GREEN,
+  CURED_GRASS,
   GRASS_STRAW,
   LITTER,
   ROCK_COLOR,
@@ -145,6 +146,9 @@ export class TerrainView {
         const v = veg.vigor[i];
         mix(base, GRASS_STRAW[0] + (GRASS_GREEN[0] - GRASS_STRAW[0]) * v, GRASS_STRAW[1] + (GRASS_GREEN[1] - GRASS_STRAW[1]) * v, GRASS_STRAW[2] + (GRASS_GREEN[2] - GRASS_STRAW[2]) * v, grass);
       }
+      // Cured grass and litter lie straw-coloured through the dry season until a flood sweeps them.
+      const litter = Math.min(0.85, Math.sqrt(veg.litter[i] / grassMax) * 1.1);
+      if (litter > 0.02) mix(base, CURED_GRASS[0], CURED_GRASS[1], CURED_GRASS[2], litter);
       const shrub = veg.biomass[SHRUB][i] / shrubMax;
       if (shrub > 0.01) mix(base, VEG_DRY[0], VEG_DRY[1], VEG_DRY[2], Math.min(0.5, shrub * 0.6));
       const tree = veg.biomass[TREE][i] / treeMax;

@@ -114,12 +114,17 @@ export class Vegetation {
   readonly biomass: Float32Array[];
   /** Water status of the herbaceous layer (0..1): how green it looks. */
   readonly vigor: Float32Array;
+  /**
+   * Dead plant matter on the surface (kg/m²): cured grass and fallen leaves. It rots into the
+   * topsoil over months, and floods sweep it up into their organic load.
+   */
+  readonly litter: Float32Array;
   /** Bed level at the last update, to detect burial and digging. */
   private readonly lastBed: Float32Array;
   private readonly seeds: Float32Array;
   private readonly scratch: Float32Array;
 
-  /** Organic matter flows (m³ of humus): litter into topsoil, plants washed away, decomposition. */
+  /** Organic matter flows (m³ of humus): rotted into topsoil, swept away by floods, decomposed. */
   readonly organicBudget = { litter: 0, washedAway: 0, decomposed: 0 };
 
   constructor(
@@ -129,6 +134,7 @@ export class Vegetation {
     const n = world.cells;
     this.biomass = PLANT_TYPES.map(() => new Float32Array(n));
     this.vigor = new Float32Array(n);
+    this.litter = new Float32Array(n);
     this.lastBed = new Float32Array(n);
     this.seeds = new Float32Array(n);
     this.scratch = new Float32Array(n);
@@ -162,6 +168,7 @@ export class Vegetation {
     const days = dt / DAY;
     this.disturb();
     for (let k = PLANT_TYPES.length - 1; k >= 0; k--) this.grow(k, days, dt);
+    this.rotLitter(days);
     this.decompose(dt);
     this.updateCover();
     this.rememberBed();
@@ -175,6 +182,7 @@ export class Vegetation {
       const tau = w.peakShear[i];
       w.peakShear[i] = 0;
       const bedChange = w.soilTop(i) - this.lastBed[i];
+      this.disturbLitter(i, tau, bedChange);
       for (let k = 0; k < PLANT_TYPES.length; k++) {
         const b = this.biomass[k];
         if (b[i] <= 0) continue;
@@ -235,8 +243,8 @@ export class Vegetation {
       const grown = b[i] + gain * t.maxBiomass * days;
       const died = Math.min(grown, loss * t.maxBiomass * days);
       b[i] = grown - died;
-      // What dies back becomes litter.
-      if (died > 0) this.returnToSoil(i, died, false);
+      // What dies back stays standing or lies on the surface as litter.
+      if (died > 0) this.litter[i] += died;
 
       // Transpiration: soil water first, the rest from the water table if roots reach it.
       const demand = transpire * occ * water;
@@ -262,6 +270,41 @@ export class Vegetation {
       this.organicBudget.washedAway += humus * w.params.dx * w.params.dx;
     } else if (w.soil.mixIntoTopsoil(i, ORGANIC, humus)) {
       this.organicBudget.litter += humus * w.params.dx * w.params.dx;
+    }
+  }
+
+  /**
+   * Surface litter: a flood sweeps it up well before it can tear out living plants; a deposit
+   * buries it into the soil; scour or digging takes it with the soil.
+   */
+  private disturbLitter(i: number, tau: number, bedChange: number): void {
+    const w = this.world;
+    const l = this.litter[i];
+    if (l <= 0) return;
+    if (w.rock[i] > 0.05 || bedChange > 0.02) {
+      this.litter[i] = 0;
+      this.returnToSoil(i, l, false);
+      return;
+    }
+    let keep = bedChange < -0.05 ? 0 : 1;
+    const th = w.params.litterScourShear;
+    if (tau > th) keep *= Math.exp(-0.7 * (tau / th - 1));
+    if (keep >= 1) return;
+    this.litter[i] = l * keep;
+    this.returnToSoil(i, l * (1 - keep));
+  }
+
+  /** Surface litter rots into topsoil humus, slowly when dry. */
+  private rotLitter(days: number): void {
+    const w = this.world;
+    const p = w.params;
+    for (let i = 0; i < w.cells; i++) {
+      const l = this.litter[i];
+      if (l <= 0) continue;
+      const wet = Math.min(1, w.moisture[i] / w.moistureCapacityAt(i));
+      const rotted = l * Math.min(1, (p.litterRotDry + (p.litterRotWet - p.litterRotDry) * wet) * days);
+      this.litter[i] = l - rotted;
+      this.returnToSoil(i, rotted, false);
     }
   }
 

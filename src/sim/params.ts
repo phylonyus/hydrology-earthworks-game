@@ -78,6 +78,11 @@ export interface SimParams {
   humusDensity: number;
   /** Decomposition rate of topsoil organic matter in moist soil (fraction per s). */
   organicDecay: number;
+  /** Bed shear (Pa) above which a flood starts sweeping up surface litter and cured grass. */
+  litterScourShear: number;
+  /** Fraction of surface litter rotting into the topsoil per day: bone dry, and in moist soil. */
+  litterRotDry: number;
+  litterRotWet: number;
 
   // --- Hydrology ---
   /** Saturated infiltration rate per grain class (m/s), mixed by top-layer fractions. */
@@ -154,6 +159,9 @@ export function defaultParams(): SimParams {
     organicFertility: 8,
     humusDensity: 600,
     organicDecay: 0.2 / (365 * 86400), // ~20%/yr when moist, a fifth of that bone dry
+    litterScourShear: 2,
+    litterRotDry: 0.002, // cured desert grass stands for a year or two
+    litterRotWet: 0.02,
     infiltration: [4e-5, 1e-5, 2e-6, 6e-5],
     moistureCapacity: 0.05,
     fieldCapacity: 0.6,

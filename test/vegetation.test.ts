@@ -80,7 +80,7 @@ describe("Soil organic matter", () => {
     return { w, veg };
   }
 
-  it("grass dying back in drought leaves litter that builds topsoil humus and water-holding capacity", () => {
+  it("grass dying back stands as litter, which rots into humus that holds more water", () => {
     const { w, veg } = withTopsoil();
     const i = w.index(20, 20);
     const capBefore = w.moistureCapacityAt(i);
@@ -89,10 +89,33 @@ describe("Soil organic matter", () => {
       w.moisture.fill(0);
       veg.step(DAY);
     }
-    expect(veg.total(GRASS)).toBeLessThan(0.1 * w.cells);
-    expect(w.soil.topsoilFrac(i, ORGANIC)).toBeGreaterThan(0.005);
-    expect(w.moistureCapacityAt(i)).toBeGreaterThan(capBefore * 1.04);
+    // Drought: the grass has cured into straw on the surface, barely rotted yet.
+    expect(veg.biomass[GRASS][i]).toBeLessThan(0.1);
+    expect(veg.litter[i]).toBeGreaterThan(0.25);
+    expect(w.soil.topsoilFrac(i, ORGANIC)).toBeLessThan(0.002);
+    const straw = veg.litter[i];
+    // Slightly damp months (too dry for regrowth): the litter rots into the topsoil.
+    for (let d = 0; d < 200; d++) {
+      w.moisture.fill(0.1 * w.moistureCapacityAt(i));
+      veg.step(DAY);
+    }
+    expect(veg.litter[i]).toBeLessThan(straw * 0.6);
+    expect(w.soil.topsoilFrac(i, ORGANIC)).toBeGreaterThan(0.003);
+    expect(w.moistureCapacityAt(i)).toBeGreaterThan(capBefore * 1.02);
     expect(veg.organicBudget.litter).toBeGreaterThan(0);
+  });
+
+  it("a flood sweeps up litter long before it can tear out living plants", () => {
+    const { w, veg } = withTopsoil();
+    veg.initialise((k) => (k === SHRUB ? 1 : 0));
+    const i = w.index(20, 20);
+    veg.litter[i] = 0.3;
+    w.water[i] = 0.1;
+    w.peakShear[i] = 8; // four times the litter threshold, well below what grown shrubs withstand
+    veg.step(600);
+    expect(veg.litter[i]).toBeLessThan(0.05);
+    expect(veg.biomass[SHRUB][i]).toBeGreaterThan(0.95);
+    expect(w.sediment[i * GRAIN_CLASSES + ORGANIC]).toBeGreaterThan(0.25 / w.params.humusDensity);
   });
 
   it("plants a flood tears out become organic suspended load", () => {
