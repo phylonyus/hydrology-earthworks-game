@@ -1,0 +1,111 @@
+/** Number of sediment grain classes: 0 = sand, 1 = silt, 2 = clay. */
+export const GRAIN_CLASSES = 3;
+export const SAND = 0;
+export const SILT = 1;
+export const CLAY = 2;
+
+/**
+ * Physical and tuning constants. Units are SI (m, s, Pa) unless noted.
+ * Values are physically motivated but tuned so effects show up in minutes of play.
+ */
+export interface SimParams {
+  /** Cell size (m). */
+  dx: number;
+  gravity: number;
+  waterDensity: number;
+
+  // --- Surface flow (local inertial, Bates et al. 2010) ---
+  /** Courant number for adaptive timestep. */
+  courant: number;
+  /** Upper bound on any substep (s). */
+  maxDt: number;
+  /** Manning's n for bare soil. */
+  manningSoil: number;
+  /** Manning's n for flow through rock voids (high = leaks slowly). */
+  manningRockPores: number;
+  /** Void fraction of placed rock. */
+  rockPorosity: number;
+  /** Below this depth a cell counts as dry for erosion/velocity. */
+  dryDepth: number;
+
+  // --- Sediment ---
+  /** Settling velocity per grain class (m/s). */
+  settling: [number, number, number];
+  /** Critical shear stress per grain class (Pa); bulk soil uses the fraction-weighted mean. */
+  criticalShear: [number, number, number];
+  /** Shear (Pa) at which deposition rate is halved by turbulence. */
+  depositionShear: number;
+  /** Bed erosion rate per unit excess shear (m / (s·Pa)). */
+  erodibility: number;
+  /** Extra erosion at the foot of a drop, per unit plunge stream power (m / (s·W/m²)). */
+  plungeErodibility: number;
+  /** Minimum drop height (m) treated as a headcut/waterfall. */
+  plungeMinDrop: number;
+  /** Cap on bed elevation change per substep (m), keeps erosion stable. */
+  maxBedChangePerStep: number;
+
+  // --- Mass wasting ---
+  /** Max stable slope (rise/run) of dry soil. */
+  soilReposeDry: number;
+  /** Max stable slope of saturated / submerged soil. */
+  soilReposeWet: number;
+  /** Max stable slope of loose rock. */
+  rockRepose: number;
+  /** Fraction of excess moved per slump pass (0..0.5). */
+  slumpRate: number;
+  /** Sim seconds between slump passes. */
+  slumpInterval: number;
+
+  // --- Hydrology ---
+  /** Saturated infiltration rate per grain class (m/s), mixed by top-layer fractions. */
+  infiltration: [number, number, number];
+  /** Soil moisture storage capacity (m of water). */
+  moistureCapacity: number;
+  /** Rate soil moisture drains/evaporates (fraction per s). */
+  moistureLoss: number;
+  /** Open-water evaporation (m/s). */
+  evaporation: number;
+
+  // --- Stratigraphy ---
+  /** Max soil layers stored per cell. */
+  maxLayers: number;
+  /** Sim seconds per deposition epoch (new strata band). */
+  epochSeconds: number;
+}
+
+export function defaultParams(): SimParams {
+  return {
+    dx: 1,
+    gravity: 9.81,
+    waterDensity: 1000,
+
+    courant: 0.7,
+    maxDt: 0.5,
+    manningSoil: 0.035,
+    manningRockPores: 5,
+    rockPorosity: 0.35,
+    dryDepth: 0.002,
+
+    settling: [0.03, 0.004, 0.0004],
+    criticalShear: [0.4, 0.3, 1.2],
+    depositionShear: 2,
+    erodibility: 4e-6,
+    plungeErodibility: 8e-6,
+    plungeMinDrop: 0.25,
+    maxBedChangePerStep: 0.01,
+
+    soilReposeDry: 1.5,
+    soilReposeWet: 0.85,
+    rockRepose: 1.1,
+    slumpRate: 0.3,
+    slumpInterval: 0.5,
+
+    infiltration: [4e-5, 1e-5, 2e-6],
+    moistureCapacity: 0.15,
+    moistureLoss: 2e-4,
+    evaporation: 2e-7,
+
+    maxLayers: 16,
+    epochSeconds: 600,
+  };
+}

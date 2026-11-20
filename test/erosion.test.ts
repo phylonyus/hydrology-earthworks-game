@@ -1,0 +1,97 @@
+import { describe, expect, it } from "vitest";
+import { CLAY, SAND } from "../src/sim/params";
+import { Simulation } from "../src/sim/simulation";
+import type { World } from "../src/sim/world";
+import { makeWorld, relErr } from "./helpers";
+
+/** Column-centre ground profile along y. */
+function profile(w: World, x: number): number[] {
+  return Array.from({ length: w.height }, (_, y) => w.ground(w.index(x, y)));
+}
+
+/** Amount-weighted mean y of material of class k deposited after the initial terrain. */
+function depositCentroid(w: World, k: number): number {
+  const L = w.soil.maxLayers;
+  let sum = 0;
+  let wsum = 0;
+  for (let i = 0; i < w.cells; i++) {
+    for (let l = 0; l < w.soil.count[i]; l++) {
+      const s = i * L + l;
+      if (w.soil.epoch[s] === 0) continue;
+      const a = w.soil.thick[s] * w.soil.frac[s * 3 + k];
+      sum += a * Math.floor(i / w.width);
+      wsum += a;
+    }
+  }
+  return sum / wsum;
+}
+
+describe("erosion and deposition", () => {
+  it("conserves solid mass in a closed domain", () => {
+    const w = makeWorld(24, 60, (x, y) => 0.06 * (60 - y) + 0.1 * Math.sin(x));
+    w.sources = [{ x: 12, y: 1, rate: 0.3 }];
+    const sim = new Simulation(w);
+    const before = w.totalSediment();
+    sim.advance(300);
+    expect(relErr(w.totalSediment(), before)).toBeLessThan(1e-4);
+  });
+
+  it("sorts grains: sand settles nearer the inflow than clay", () => {
+    // Steep erodible ramp feeding a flat basin.
+    const w = makeWorld(12, 100, (_x, y) => (y < 30 ? 0.08 * (30 - y) : 0));
+    w.sources = Array.from({ length: 4 }, (_, j) => ({ x: 4 + j, y: 0, rate: 0.06 }));
+    const sim = new Simulation(w);
+    sim.advance(600);
+    const sand = depositCentroid(w, SAND);
+    const clay = depositCentroid(w, CLAY);
+    expect(sand).toBeGreaterThan(25);
+    expect(clay - sand).toBeGreaterThan(5);
+  });
+
+  it("a porous rock dam ponds water upstream and still leaks", () => {
+    const run = (dam: boolean) => {
+      const w = makeWorld(10, 100, (_x, y) => 0.01 * (100 - y));
+      w.openEdges.south = true;
+      w.sources = Array.from({ length: 10 }, (_, x) => ({ x, y: 0, rate: 0.01 }));
+      if (dam) for (let x = 0; x < 10; x++) w.rock[w.index(x, 60)] = 0.8;
+      const sim = new Simulation(w);
+      sim.erosionEnabled = false;
+      sim.advance(1500);
+      return { up: w.surfaceDepth(w.index(5, 58)), down: w.surfaceDepth(w.index(5, 64)) };
+    };
+    const free = run(false);
+    const dammed = run(true);
+    expect(dammed.up).toBeGreaterThan(3 * free.up);
+    expect(dammed.down).toBeGreaterThan(0.2 * free.down); // leaks through
+    expect(dammed.down).toBeLessThan(dammed.up * 0.5);
+  });
+
+  it("a headcut migrates upstream instead of smearing out", () => {
+    const step = 50;
+    const w = makeWorld(12, 100, (x, y) => {
+      const channel = Math.abs(x - 6) < 3 ? -0.2 : 0;
+      return 0.01 * (100 - y) + (y < step ? 1.2 : 0) + channel;
+    });
+    w.openEdges.south = true;
+    w.sources = [4, 5, 6, 7].map((x) => ({ x, y: 0, rate: 0.08 }));
+    const sim = new Simulation(w);
+
+    const lipOf = (p: number[]) => {
+      let best = 0;
+      let bestDrop = 0;
+      for (let y = 1; y < p.length - 1; y++) {
+        const drop = p[y - 1] - p[y + 1];
+        if (drop > bestDrop) {
+          bestDrop = drop;
+          best = y;
+        }
+      }
+      return { y: best, drop: bestDrop };
+    };
+    const start = lipOf(profile(w, 6));
+    sim.advance(1800);
+    const end = lipOf(profile(w, 6));
+    expect(end.y).toBeLessThan(start.y - 2);
+    expect(end.drop).toBeGreaterThan(0.4); // still a distinct step
+  });
+});

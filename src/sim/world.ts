@@ -1,0 +1,122 @@
+import { GRAIN_CLASSES, type SimParams } from "./params";
+import { SoilLayers } from "./soil";
+
+/** Which domain edges let water and sediment leave. */
+export interface OpenEdges {
+  north: boolean; // y = 0
+  south: boolean; // y = H - 1
+  west: boolean; // x = 0
+  east: boolean; // x = W - 1
+}
+
+export interface WaterSource {
+  x: number;
+  y: number;
+  /** Discharge (m³/s). */
+  rate: number;
+}
+
+/**
+ * All per-cell simulation state. Plain typed arrays, row-major (i = y * width + x).
+ * Elevations are absolute (m). Ground surface = bedrock + soil + rock.
+ */
+export class World {
+  readonly width: number;
+  readonly height: number;
+  readonly cells: number;
+  readonly params: SimParams;
+
+  readonly bedrock: Float32Array;
+  readonly soil: SoilLayers;
+  /** Loose rock (armor) thickness on top of soil (m). */
+  readonly rock: Float32Array;
+
+  /** Water volume per unit area (m). Inside rock this is pore water, not free depth. */
+  readonly water: Float32Array;
+  /** Unit discharge (m²/s) on x-faces: index y * (W + 1) + x is the face on the west side of cell x. */
+  readonly qx: Float32Array;
+  /** Unit discharge (m²/s) on y-faces: index y * W + x is the face on the north side of cell (x, y). */
+  readonly qy: Float32Array;
+  /** Cell-centred velocity (m/s), derived each step. */
+  readonly vx: Float32Array;
+  readonly vy: Float32Array;
+  /** Suspended sediment per class as solid thickness equivalent (m), index i * 3 + k. */
+  readonly sediment: Float32Array;
+  /** Vadose soil moisture (m of water). */
+  readonly moisture: Float32Array;
+  /** Cumulative bed elevation change since last reset (m), for the erosion overlay. */
+  readonly bedChange: Float32Array;
+
+  openEdges: OpenEdges = { north: false, south: true, west: false, east: false };
+  sources: WaterSource[] = [];
+  /** Rainfall intensity (m/s). */
+  rainRate = 0;
+
+  constructor(width: number, height: number, params: SimParams) {
+    this.width = width;
+    this.height = height;
+    this.params = params;
+    const n = width * height;
+    this.cells = n;
+    this.bedrock = new Float32Array(n);
+    this.soil = new SoilLayers(n, params.maxLayers);
+    this.rock = new Float32Array(n);
+    this.water = new Float32Array(n);
+    this.qx = new Float32Array((width + 1) * height);
+    this.qy = new Float32Array(width * (height + 1));
+    this.vx = new Float32Array(n);
+    this.vy = new Float32Array(n);
+    this.sediment = new Float32Array(n * GRAIN_CLASSES);
+    this.moisture = new Float32Array(n);
+    this.bedChange = new Float32Array(n);
+  }
+
+  index(x: number, y: number): number {
+    return y * this.width + x;
+  }
+
+  /** Top of soil (the erodible bed under any rock). */
+  soilTop(i: number): number {
+    return this.bedrock[i] + this.soil.total[i];
+  }
+
+  /** Solid ground surface including rock. */
+  ground(i: number): number {
+    return this.bedrock[i] + this.soil.total[i] + this.rock[i];
+  }
+
+  /**
+   * Free water surface elevation. Water inside rock fills the voids first,
+   * so a given volume stands 1/porosity higher there.
+   */
+  waterLevel(i: number): number {
+    const base = this.bedrock[i] + this.soil.total[i];
+    const r = this.rock[i];
+    const d = this.water[i];
+    if (r <= 0) return base + d;
+    const poreCap = r * this.params.rockPorosity;
+    if (d <= poreCap) return base + d / this.params.rockPorosity;
+    return base + r + (d - poreCap);
+  }
+
+  /** Free water depth above ground (0 when water is only in rock voids). */
+  surfaceDepth(i: number): number {
+    const r = this.rock[i];
+    if (r <= 0) return this.water[i];
+    return Math.max(0, this.water[i] - r * this.params.rockPorosity);
+  }
+
+  totalWater(): number {
+    let s = 0;
+    for (let i = 0; i < this.cells; i++) s += this.water[i];
+    return s * this.params.dx * this.params.dx;
+  }
+
+  /** Total solid volume: soil + suspended sediment (rock excluded). */
+  totalSediment(): number {
+    let s = 0;
+    for (let i = 0; i < this.cells; i++) s += this.soil.total[i];
+    for (let j = 0; j < this.sediment.length; j++) s += this.sediment[j];
+    return s * this.params.dx * this.params.dx;
+  }
+}
