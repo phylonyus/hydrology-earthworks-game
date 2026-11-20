@@ -278,3 +278,8 @@ button.active kbd {
     right: 12px;
   }
 }
+
+/* The cross-section panel takes the bottom of the screen; help gets out of its way. */
+#section-panel:not(.hidden) ~ #help {
+  display: none;
+}

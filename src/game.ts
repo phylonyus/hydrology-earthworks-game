@@ -38,6 +38,8 @@ class Session implements ToolTarget {
   readonly section: CrossSectionPanel;
   rockDirty = true;
   wallDirty = true;
+  /** Terrain and water meshes need rebuilding (sim advanced, edit, or overlay change). */
+  surfaceDirty = true;
   /** Simulated seconds of warm-up still to run. */
   warmupLeft = WARMUP_S;
 
@@ -66,6 +68,7 @@ class Session implements ToolTarget {
     if (kind === "rock") this.rockDirty = true;
     if (kind === "springs") this.markers.updateSprings();
     this.wallDirty = true;
+    this.surfaceDirty = true;
   }
 
   onSection(a: CellPoint, b: CellPoint): void {
@@ -166,10 +169,12 @@ export class Game implements GameActions {
   setOverlay(overlay: Overlay): void {
     this.overlay = overlay;
     this.session.terrain.overlay = overlay;
+    this.session.surfaceDirty = true;
     this.controls.sync();
   }
   resetRecord(): void {
     this.session.world.bedChange.fill(0);
+    this.session.surfaceDirty = true;
   }
   newMap(): void {
     this.stage.scene.remove(this.session.group);
@@ -203,7 +208,7 @@ export class Game implements GameActions {
       s.weather.update(step);
       done += step;
     }
-    s.rockDirty = s.wallDirty = true;
+    s.rockDirty = s.wallDirty = s.surfaceDirty = true;
     this.lastOutflow = s.sim.flow.outflow.water;
   }
 
@@ -223,10 +228,15 @@ export class Game implements GameActions {
       this.outflowRate += ((out - this.lastOutflow) / simDone - this.outflowRate) * 0.1;
       this.lastOutflow = out;
       s.wallDirty = true;
+      s.surfaceDirty = true;
     }
 
-    s.terrain.update();
-    s.water.update(this.clock);
+    if (s.surfaceDirty) {
+      s.surfaceDirty = false;
+      s.terrain.update();
+      s.water.update();
+    }
+    s.water.animate(this.clock);
     this.updatePeriodic(dt);
     this.rain.update(s.weather.visualIntensity, dt, this.stage.controls.target);
 

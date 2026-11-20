@@ -90,7 +90,7 @@ const fragmentShader = /* glsl */ `
 
     // Whitewater where flow is fast.
     float foamN = flowNoise(p, vFlow, 3.1);
-    float foam = smoothstep(0.55, 0.85, foamN) * smoothstep(0.5, 1.8, speed);
+    float foam = smoothstep(0.55, 0.85, foamN) * smoothstep(1.0, 2.4, speed);
     lit = mix(lit, vec3(0.95), foam * 0.85);
 
     float edge = smoothstep(0.002, 0.05, vDepth);
@@ -144,10 +144,15 @@ export class WaterView {
     this.mesh.renderOrder = 1;
   }
 
-  update(time: number): void {
+  /** Advance ripple and foam animation (cheap; runs every frame, even when paused). */
+  animate(time: number): void {
+    this.material.uniforms.uTime.value = time;
+  }
+
+  /** Rebuild the surface from the world state. */
+  update(): void {
     const w = this.world;
     const dry = w.params.dryDepth;
-    this.material.uniforms.uTime.value = time;
     for (let i = 0; i < w.cells; i++) {
       const h = w.surfaceDepth(i);
       this.depth[i] = h;
