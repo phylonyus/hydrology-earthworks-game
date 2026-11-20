@@ -89,6 +89,9 @@ export const PLANT_TYPES: readonly PlantType[] = [
   },
 ];
 
+/** Occupancy at which a stand is fully rooted and reaches its full scour tolerance. */
+const ESTABLISHED = 0.25;
+
 export const GRASS = 0;
 export const SHRUB = 1;
 export const TREE = 2;
@@ -172,7 +175,10 @@ export class Vegetation {
         if (b[i] <= 0) continue;
         const t = PLANT_TYPES[k];
         let keep = 1;
-        const threshold = p.vegScourShear * t.scourTolerance;
+        // Seedlings wash out as easily as grass; roots anchor plants as they grow, so the
+        // active channel stays clear and woody plants recruit along its quieter margins.
+        const grown = Math.min(1, b[i] / t.maxBiomass / ESTABLISHED);
+        const threshold = p.vegScourShear * (1 + (t.scourTolerance - 1) * grown);
         if (tau > threshold) keep *= Math.exp(-0.7 * (tau / threshold - 1));
         // Burial smothers small plants; trees shrug off anything short of a metre.
         const smother = k === TREE ? 1 : p.vegBurialDepth * (1 + 3 * k);

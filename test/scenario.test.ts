@@ -45,6 +45,17 @@ function run(label: string, build: (sc: Scenario) => void): Metrics {
       next += 60;
       metrics.update();
       const v = sim.vegetation;
+      // Where the trees are: share of tree biomass on the sandy channel bed.
+      let inBed = 0;
+      let all = 0;
+      for (let i = 0; i < sc.world.cells; i++) {
+        const b = v.biomass[TREE][i];
+        all += b;
+        if (sc.world.soil.topFrac(i, 0) > 0.8) inBed += b;
+      }
+      log(
+        `${label} trees in bed ${((100 * inBed) / Math.max(1e-9, all)).toFixed(0)}%`,
+      );
       log(
         `${label} day ${t.day.toFixed(0)} woody ${(metrics.biomassChange * 100).toFixed(1)}% ` +
           `grass ${v.total(GRASS).toFixed(0)} shrub ${v.total(SHRUB).toFixed(0)} tree ${v.total(TREE).toFixed(1)} ` +
