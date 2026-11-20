@@ -4,7 +4,7 @@ export type RGB = [number, number, number];
 
 export const SAND_COLOR: RGB = [0.86, 0.74, 0.5];
 export const SILT_COLOR: RGB = [0.58, 0.5, 0.4];
-export const CLAY_COLOR: RGB = [0.66, 0.36, 0.24];
+export const CLAY_COLOR: RGB = [0.62, 0.43, 0.33];
 export const ROCK_COLOR: RGB = [0.48, 0.47, 0.45];
 export const BEDROCK_COLOR: RGB = [0.36, 0.34, 0.36];
 /** Shrub foliage: dry-season and well-watered ends. */

@@ -1,8 +1,9 @@
 # Earthworks
 
-A hydrology and erosion sandbox. Build rock dams, dig swales, and add springs in a degraded
-dryland valley, then watch water, sediment and plants respond, sped up the way a
-science-centre stream table is.
+A hydrology, erosion and restoration sandbox. On the default **Desert wash** map, rare monsoon
+storms send flash floods down a dry arroyo. Capture that water with rock check dams, berms and
+plantings so it soaks in, raises the water table, and the desert greens up. Biomass change is the
+headline score. The **Creek valley** map is a stream-table-style sandbox with a perennial creek.
 
 See [the design doc](./Earthworks%20Hydrology%20Sandbox%20Simulation%20Design.md) for the long-term vision.
 This README covers what is built and how.
@@ -22,49 +23,70 @@ npm run build
 | Key | Action | Key | Action |
 | --- | --- | --- | --- |
 | 1–7 | dig, fill, smooth, rocks, plant, spring, cross-section | Space | pause |
-| Ctrl+Z | undo last stroke | | |
-| `[` `]` | brush size | R | cycle rain |
-| T | storm (cloudburst plus creek flood) | O | cycle overlay |
+| Ctrl+Z | undo last stroke | N | fast-forward to the next storm |
+| `[` `]` | brush size | R | cycle steady rain |
+| T | big storm now | O | cycle overlay |
 | H | toggle help | | |
+
+## How time works
+
+Desert plants respond over months, but floods last minutes, so the game runs on two clocks
+(`src/sim/timeline.ts`):
+
+- **Flood mode.** When a storm arrives (rain plus a surge hydrograph at the inlet), the full
+  hydraulic simulation runs, auto-slowed so you can watch the water hit your work.
+- **Dry mode.** Once inflow stops and the water has settled into ponds, the calendar advances
+  a day per step. Ponds soak in and evaporate, the root zone drains to the water table,
+  groundwater flows, and plants grow or die back. At 8× this is about 2 days per second.
+
+Storms come from a seeded seasonal climate (`climate.ts`): summer monsoon flash floods, gentle
+winter rains, and long dry spells in between.
 
 ## Technical decisions
 
 | Decision | Choice | Why |
 | --- | --- | --- |
 | Platform | TypeScript, Vite, Three.js in the browser | Easy to share. Typed-array sim code is GPU-portable later. |
-| Sim location | CPU on the main thread, 256×256 cells at 1 m | About 3 ms per substep and 65× realtime on one core. A worker or WebGPU only if profiling demands it. |
-| Surface flow | Local inertial shallow water (Bates 2010) with θ-weighting (de Almeida 2012), staggered grid | Same cost as Mei's virtual pipes, but friction is implicit and depth-aware. This is the CAESAR-Lisflood scheme. |
-| Erosion | Bulk erosion over a texture-weighted critical shear. Per-class settling (sand, silt, clay), suppressed by turbulence. | Sorting emerges: sand drops at structures, while fines settle in slack water. |
-| Headcuts | Plunge-pool power from the water fall height, cushioned by pool depth, plus wet/dry repose slumping | Steps migrate upstream instead of smearing out, without drilling bottomless holes. |
-| Structures | Loose rock is a porous layer: pore storage plus high pore roughness | Dams pond water and leak. They get undercut when the soil beneath slumps, and flanked when flow goes around them. |
-| Stratigraphy | Up to 16 epoch-stamped layers per cell | Cross-sections and edge walls show real deposit bands. |
-| Plants | One cover density field: moisture-limited growth, scour, drowning, burial | Feeds back through root cohesion, roughness and infiltration. This is the minimal version of the design's plant model. |
+| Sim location | CPU on the main thread, 256×256 cells at 1 m. Surface solvers work only in an active region around water. | About 0.6 ms per substep and 300× realtime for a channel flow. |
+| Surface flow | Local inertial shallow water (Bates 2010) with θ-weighting (de Almeida 2012), staggered grid, Courant 0.5 | Friction is implicit and depth-aware. This is the CAESAR-Lisflood scheme. |
+| Erosion | Bulk erosion over a texture-weighted critical shear. Per-class settling, suppressed by turbulence. | Sorting emerges: sand drops at structures, fines settle in slack water. |
+| Headcuts | Plunge-pool power from the fall height, cushioned by pool depth, plus wet/dry repose slumping | Steps migrate upstream. Armoring them (a Zuni bowl) stops them. |
+| Structures | Loose rock is a porous layer: pore storage plus high pore roughness | Dams pond water and leak, get undercut, and get flanked. |
+| Infiltration | Root-zone bucket, with percolation straight through once it's full. Field-capacity drainage. Seasonal PET drives evaporation. | Ponded water recharges the aquifer, which is the core restoration loop. |
+| Groundwater | Dupuit unconfined aquifer on a 4× coarse grid. Recharge, root uptake, seepage where the table meets the surface, regional throughflow. | Raising the water table makes springs and lets riparian trees establish. |
+| Plants | Biomass fields for grass, shrub and riparian tree types. They differ in water stress, rooting depth, groundwater use, seed dispersal, competition, and flood damage. | Plants spread where your earthworks put water. Cover feeds back into roughness, cohesion and infiltration. |
+| Rendering | Heights as float textures. A 2× mesh displaced on the GPU with Catmull-Rom interpolation and analytic normals. Per-pixel filtered colour and water fields. | Hides the 1 m grid without a finer sim, and keeps dam crests at their true height. |
 
-Deferred (in the design doc, not yet built): groundwater, multiple plant functional types, nutrients,
-animals, a stochastic storm generator, structure failure modes beyond the emergent ones, scenarios
-and goals, and DEM import.
+Deferred from the design doc: nutrients, animals (grazers, beavers), explicit piping failure,
+scenarios with goals, multiplayer, and DEM import.
 
 ## Code map
 
 ```
 src/sim/       Pure simulation, no DOM. Everything is flat typed arrays.
-  world.ts       State container (bedrock, soil layers, rock, water, fluxes, sediment, cover)
+  world.ts       State container (bedrock, soil layers, rock, water, fluxes, sediment, cover, exchange fields)
+  active.ts      Active region (per-row x-ranges around water)
   flow.ts        Inertial shallow-water solver and sediment advection
   erosion.ts     Erosion, deposition, plunge pools
   slump.ts       Mass wasting for soil and rock
-  hydrology.ts   Rain, sources, infiltration, evaporation
-  vegetation.ts  Cover field
-  simulation.ts  Adaptive substepping and process clocks
-  terrain.ts     Procedural degraded valley
+  hydrology.ts   Sources, rain, infiltration, percolation, evaporation
+  groundwater.ts Coarse-grid aquifer
+  vegetation.ts  Plant functional types and their dynamics
+  simulation.ts  Substepping and process clocks; dryStep for dry days
+  climate.ts     Seasonal storm regimes and PET
+  weather.ts     Applies steady rain and storm events (rain plus inlet surge)
+  timeline.ts    Calendar and the flood/dry clocks
+  terrain.ts     Procedural creek valley and desert wash
+  maps.ts        Builds a scenario: terrain, aquifer, plants, climate
   edits.ts       Player edits
   history.ts     Per-stroke undo journal
-  metrics.ts     Windowed outflow, sediment yield and cover readouts
-  weather.ts     Rain levels and storms
-src/render/    Three.js views of the world (terrain, water, rocks, shrubs, strata walls, markers, rain)
+  metrics.ts     Scoreboard: biomass change, water table, recharge, soil lost
+src/render/    Three.js views (heightfield terrain and water, rocks, plants, strata walls, markers, rain)
 src/ui/        DOM panels, tool input, cross-section panel
-src/game.ts    Session (world + views) and the frame loop
-test/          Physics invariants: mass conservation, lake at rest, Manning flow, pond stability,
-               grain sorting, dam ponding, headcut migration, Zuni bowl armoring, undo.
+src/game.ts    Session (scenario + views) and the frame loop
+test/          Invariants and behaviours: water, sediment and aquifer mass balance, lake at rest,
+               Manning flow, pond stability, sorting, dam ponding, headcut migration, Zuni bowl,
+               plant growth and spread, phreatophytes, flood/dry cycling, undo.
                Run `BENCH=1 npm test` for timing.
 tools/         Playwright screenshot and input smoke-test scripts (need `npm run dev` running)
 ```
@@ -77,4 +99,5 @@ node tools/screenshot.mjs out.png 4 script.js
 ```
 
 `script.js` is run as an async function body in the page with `game` in scope. Useful calls:
-`game.fastForward(seconds)`, `game.setOverlay("erosion")` and `game.stage.camera`.
+`game.session.step(floodSeconds, dryDays)`, `game.startStorm()`, `game.setOverlay("watertable")`
+and `game.stage.camera`.

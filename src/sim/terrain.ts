@@ -216,7 +216,7 @@ export function generateDesertWash(world: World, opts: DesertOptions = defaultDe
       world.bedrock[i] = bed;
 
       // Horizontal alluvial layers, then a surface layer: loose sand in the wash, crusted loam outside.
-      const surfaceThickness = inWash > 0.5 ? 0.6 : 0.3;
+      const surfaceThickness = inWash > 0.5 ? 1.5 : 0.3;
       const fillTop = top - surfaceThickness;
       let zz = bed;
       let band = Math.floor(zz / 0.9);
