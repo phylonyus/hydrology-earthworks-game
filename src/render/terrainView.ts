@@ -18,11 +18,17 @@ import {
   VEG_DRY,
 } from "./palette";
 
+/** Contour spacing (m): minor lines, and every fourth one drawn heavier. */
+const CONTOUR_MINOR = 0.25;
+const CONTOUR_MAJOR = 1;
+
 /**
- * Fragment shader patch: B-spline colour lookup, plus world-space procedural mottling on the
- * albedo so ground stays crisp up close where the 1 m colour texture alone would look smeared.
+ * Fragment shader patch: B-spline colour lookup, world-space procedural mottling on the
+ * albedo so ground stays crisp up close where the 1 m colour texture alone would look smeared,
+ * and optional contour lines (`uContours`) for levelling earthworks.
  */
-function addSurfaceDetail(shader: THREE.WebGLProgramParametersWithUniforms): void {
+function addSurfaceDetail(shader: THREE.WebGLProgramParametersWithUniforms, contours: { value: number }): void {
+  shader.uniforms.uContours = contours;
   shader.vertexShader = shader.vertexShader
     .replace("#include <common>", "#include <common>\nvarying vec3 vDetailPos;")
     .replace(
@@ -34,7 +40,14 @@ function addSurfaceDetail(shader: THREE.WebGLProgramParametersWithUniforms): voi
       "#include <common>",
       `#include <common>
       ${bsplineGlsl}
+      uniform float uContours;
       varying vec3 vDetailPos;
+      // 1 on a contour line every 'spacing' metres of height, anti-aliased to about a pixel.
+      float contourLine(float height, float spacing, float width) {
+        float d = abs(fract(height / spacing + 0.5) - 0.5) * spacing;
+        float fw = fwidth(height);
+        return 1.0 - smoothstep(width * fw, (width + 1.0) * fw, d);
+      }
       float dHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float dNoise(vec2 p) {
         vec2 i = floor(p), f = fract(p);
@@ -48,7 +61,14 @@ function addSurfaceDetail(shader: THREE.WebGLProgramParametersWithUniforms): voi
       `diffuseColor *= bsplineSample(map, vMapUv);
       vec2 dp = vDetailPos.xz;
       float detail = dNoise(dp * 2.3) * 0.5 + dNoise(dp * 7.1) * 0.3 + dNoise(dp * 0.6) * 0.2;
-      diffuseColor.rgb *= 0.86 + 0.28 * detail;`,
+      diffuseColor.rgb *= 0.86 + 0.28 * detail;
+      if (uContours > 0.5) {
+        float h = vDetailPos.y;
+        // Minor lines fade out where they would crowd closer than a few pixels.
+        float crowd = 1.0 - smoothstep(${(CONTOUR_MINOR / 6).toFixed(4)}, ${(CONTOUR_MINOR / 3).toFixed(4)}, fwidth(h));
+        float line = max(contourLine(h, ${CONTOUR_MAJOR.toFixed(1)}, 0.9) * 0.8, contourLine(h, ${CONTOUR_MINOR.toFixed(2)}, 0.4) * 0.45 * crowd);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.1, 0.08, 0.06), line);
+      }`,
     );
 }
 
@@ -82,10 +102,19 @@ export class TerrainView {
   /** Ground heights as rendered; other views use this to sit on the same smoothed surface. */
   readonly heights: HeightTexture;
   overlay: Overlay = "none";
+
+  /** Draw contour lines (every 25 cm, heavier every metre) on top of everything else. */
+  get contours(): boolean {
+    return this.contourUniform.value > 0.5;
+  }
+  set contours(on: boolean) {
+    this.contourUniform.value = on ? 1 : 0;
+  }
   private readonly colorData: Uint8Array;
   private readonly colorTex: THREE.DataTexture;
   private readonly tmp: RGB = [0, 0, 0];
   private readonly tmp2: RGB = [0, 0, 0];
+  private readonly contourUniform = { value: 0 };
 
   constructor(
     private readonly world: World,
@@ -101,7 +130,7 @@ export class TerrainView {
     this.colorTex.generateMipmaps = true;
 
     const material = new THREE.MeshStandardMaterial({ map: this.colorTex, roughness: 0.95, metalness: 0 });
-    displaceByHeightfield(material, this.heights, addSurfaceDetail);
+    displaceByHeightfield(material, this.heights, (shader) => addSurfaceDetail(shader, this.contourUniform));
     const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
     displaceByHeightfield(depth, this.heights);
 

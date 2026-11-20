@@ -177,6 +177,7 @@ export class Game implements GameActions {
   private paused = false;
   private speed = 8;
   private overlay: Overlay = "none";
+  private contours = false;
 
   private lastFrame = performance.now();
   private clock = 0;
@@ -205,6 +206,7 @@ export class Game implements GameActions {
   private createSession(): Session {
     const s = new Session(this.mapKind, this.seed, this.stage.sunDir, () => this.setTool("dig"));
     s.terrain.overlay = this.overlay;
+    s.terrain.contours = this.contours;
     this.stage.scene.add(s.group);
     return s;
   }
@@ -218,6 +220,7 @@ export class Game implements GameActions {
       storming: s.weather.storming,
       skipping: s.timeline.skipping,
       overlay: this.overlay,
+      contours: this.contours,
       tool: this.tools.tool,
       brush: this.tools.brush,
       map: this.mapKind,
@@ -252,6 +255,11 @@ export class Game implements GameActions {
     this.overlay = overlay;
     this.session.terrain.overlay = overlay;
     this.session.surfaceDirty = true;
+    this.controls.sync();
+  }
+  toggleContours(): void {
+    this.contours = !this.contours;
+    this.session.terrain.contours = this.contours;
     this.controls.sync();
   }
   resetRecord(): void {

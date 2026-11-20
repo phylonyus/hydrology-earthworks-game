@@ -11,6 +11,7 @@ export interface GameActions {
   startStorm(): void;
   skipToStorm(): void;
   setOverlay(overlay: Overlay): void;
+  toggleContours(): void;
   resetRecord(): void;
   newMap(kind?: MapKind): void;
   setTool(tool: Tool): void;
@@ -26,6 +27,7 @@ export interface ControlState {
   storming: boolean;
   skipping: boolean;
   overlay: Overlay;
+  contours: boolean;
   tool: Tool;
   brush: number;
   map: MapKind;
@@ -115,6 +117,7 @@ export class Controls {
     $("btn-skip").addEventListener("click", () => actions.skipToStorm());
     this.overlaySelect.addEventListener("change", () => actions.setOverlay(this.overlaySelect.value as Overlay));
     $("btn-reset-overlay").addEventListener("click", () => actions.resetRecord());
+    $("btn-contours").addEventListener("click", () => actions.toggleContours());
     $("btn-new-map").addEventListener("click", () => actions.newMap());
     this.mapSelect.addEventListener("change", () => actions.newMap(this.mapSelect.value as MapKind));
     document.querySelectorAll<HTMLButtonElement>("[data-tool]").forEach((b) =>
@@ -169,6 +172,7 @@ export class Controls {
     else if (e.key === "n" || e.key === "N") a.skipToStorm();
     else if (e.key === "o" || e.key === "O") a.setOverlay(OVERLAYS[(OVERLAYS.indexOf(s.overlay) + 1) % OVERLAYS.length]);
     else if (e.key === "h" || e.key === "H") $("help").classList.toggle("hidden");
+    else if (e.key === "c" || e.key === "C") a.toggleContours();
   }
 
   /** Reflect state in button highlights and inputs. */
@@ -176,6 +180,7 @@ export class Controls {
     const s = this.state();
     $("btn-pause").textContent = s.paused ? "▶" : "❚❚";
     $("btn-pause").classList.toggle("active", s.paused);
+    $("btn-contours").classList.toggle("active", s.contours);
     document.querySelectorAll<HTMLButtonElement>("[data-speed]").forEach((b) =>
       b.classList.toggle("active", Number(b.dataset.speed) === s.speed),
     );

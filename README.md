@@ -29,7 +29,7 @@ around the cursor while you work the ground.
 | Ctrl+Z | undo last stroke | N | fast-forward to the next storm |
 | `[` `]` | brush size | R | cycle steady rain |
 | T | big storm now | O | cycle overlay |
-| H | toggle help | | |
+| C | contour lines (25 cm, heavier every 1 m) | H | toggle help |
 
 ## How time works
 
