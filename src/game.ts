@@ -128,6 +128,7 @@ class Session implements ToolTarget {
   private endWarmup(): void {
     this.sim.erosionEnabled = true;
     this.world.bedChange.fill(0);
+    this.metrics.reset();
   }
 
   /** Centre elevation, for framing the camera. */

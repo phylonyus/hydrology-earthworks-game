@@ -30,11 +30,26 @@ export class Metrics {
     this.sample();
   }
 
+  /** Start a fresh averaging window from now (e.g. after warm-up). */
+  reset(): void {
+    this.samples.length = 0;
+    this.sample();
+  }
+
   /** Call regularly (e.g. each frame); samples only when enough sim time has passed. */
   update(): void {
     const last = this.samples[this.samples.length - 1];
     if (last && this.sim.time - last.time < SAMPLE_S) return;
     this.sample();
+  }
+
+  private instantOutflow(): number {
+    const w = this.sim.world;
+    const { width: W, height: H, qx, qy, params } = w;
+    let q = 0;
+    for (let y = 0; y < H; y++) q += Math.max(0, -qx[y * (W + 1)]) + Math.max(0, qx[y * (W + 1) + W]);
+    for (let x = 0; x < W; x++) q += Math.max(0, -qy[x]) + Math.max(0, qy[H * W + x]);
+    return q * params.dx;
   }
 
   private sample(): void {
@@ -49,6 +64,9 @@ export class Metrics {
     if (span > 0) {
       this.outflow = (s.water - first.water) / span;
       this.sedimentYield = ((s.sediment - first.sediment) / span) * 3600;
+    } else {
+      // Until a window has accumulated, show the instantaneous outflow rather than nothing.
+      this.outflow = this.instantOutflow();
     }
     let cover = 0;
     for (let i = 0; i < world.cells; i++) cover += world.cover[i];
