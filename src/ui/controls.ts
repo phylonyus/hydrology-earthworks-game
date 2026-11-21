@@ -2,6 +2,7 @@ import type { Overlay } from "../render/terrainView";
 import type { MapKind } from "../sim/maps";
 import type { RainLevel } from "../sim/weather";
 import type { Tool } from "./tools";
+import { formatTime } from "./clock";
 
 /** Actions the control panels can trigger. */
 export interface GameActions {
@@ -240,7 +241,9 @@ export class Controls {
   }
 
   showStats(st: Stats): void {
-    $("stat-date").textContent = formatDate(st.year, st.dayOfYear);
+    // The hour only means something while the water moves second by second (dry spells go a day at a time).
+    const clock = st.mode === "dry" ? "" : ` · ${formatTime(st.dayOfYear)}`;
+    $("stat-date").textContent = formatDate(st.year, st.dayOfYear) + clock;
     let mode: string;
     if (st.mode === "warming") mode = "filling creek…";
     else if (st.rate === 0) mode = "paused";

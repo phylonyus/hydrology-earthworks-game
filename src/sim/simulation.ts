@@ -127,7 +127,7 @@ export class Simulation {
     }
     this.slowClock += r.seconds;
     if (this.slowClock >= this.world.params.slowInterval) {
-      this.stepSlow();
+      this.stepSlow(this.time + r.seconds);
       this.gpuStale = true; // plants, moisture, seepage all changed
     }
     this.time += r.seconds;
@@ -197,7 +197,7 @@ export class Simulation {
       }
     }
     this.slowClock += dt;
-    if (this.slowClock >= this.world.params.slowInterval) this.stepSlow();
+    if (this.slowClock >= this.world.params.slowInterval) this.stepSlow(this.time + dt);
     this.time += dt;
   }
 
@@ -220,7 +220,7 @@ export class Simulation {
     this.steady.route(dt);
     before.set(w.water);
     this.slowClock += dt;
-    this.stepSlow();
+    this.stepSlow(this.time + dt);
     // Water that came up out of the ground today runs off with the drizzle to where it would go.
     for (let i = 0; i < w.cells; i++) loose[i] = Math.min(w.water[i], loose[i] + Math.max(0, w.water[i] - before[i]));
     this.steady.drain(loose, dt);
@@ -239,7 +239,8 @@ export class Simulation {
     this.hydrology.budget.rain += rain * w.cells * w.params.dx * w.params.dx;
   }
 
-  private stepSlow(): void {
+  /** Groundwater, plants and beavers, caught up to `now` (the clock at the end of this step, s). */
+  private stepSlow(now: number): void {
     this.hydrology.soilStep();
     this.groundwater.step(this.slowClock);
     this.groundwater.capillaryRise(this.slowClock);
@@ -251,7 +252,7 @@ export class Simulation {
       this.vegetation.step(this.vegClock);
       this.vegClock = 0;
     }
-    this.beavers.step(this.slowClock, this.epoch);
+    this.beavers.step(this.slowClock, this.epoch, now);
     this.slowClock = 0;
   }
 }

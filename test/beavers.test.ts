@@ -8,6 +8,21 @@ import { makeWorld } from "./helpers";
 const DAY = 86400;
 const inPit = (x: number, y: number) => x >= 20 && x < 40 && y >= 20 && y < 40;
 
+/** A valley sloping south (1%) with a creek, willows along it, and a pool scoured 0.7 m into its bed at rows 40-46. */
+function creekWorld() {
+  const inPool = (x: number, y: number) => Math.abs(x - 20) <= 2 && y >= 40 && y < 47;
+  const w = makeWorld(41, 100, (x, y) => 0.01 * (100 - y) + 0.04 * Math.abs(x - 20) - (inPool(x, y) ? 0.7 : 0), {}, [0.5, 0.35, 0.15, 0, 0], 3);
+  w.openEdges.south = true;
+  w.sources = [{ x: 20, y: 1, rate: 0.01 }];
+  w.pet = 0;
+  const sim = new Simulation(w);
+  sim.groundwater.initialise((_bx, _by, low) => low - 0.5);
+  sim.vegetation.initialise((k, i) => (k === WILLOW && Math.abs((i % 41) - 20) > 3 && Math.abs((i % 41) - 20) < 12 ? 3 : 0));
+  const beavers = new Beavers(w, sim.vegetation, () => 0);
+  (sim as unknown as { beavers: Beavers }).beavers = beavers;
+  return { w, sim, beavers };
+}
+
 /** A 0.8 m deep pit kept topped up as a pond, optionally with a cottonwood grove beside it. */
 function pondWorld(grove: boolean) {
   const w = makeWorld(60, 60, (x, y) => (inPit(x, y) ? 9.2 : 10), {}, [0.5, 0.35, 0.15, 0, 0], 3);
@@ -60,7 +75,8 @@ describe("Beavers", () => {
       // It fell toward the pond (north, to smaller y).
       expect(Math.sin(f.angle)).toBeLessThan(0);
     }
-    // ...and raised the pond's rim with branches packed with mud.
+    // ...and raised the low point of the pond's rim with branches packed with mud (a still pond
+    // never spills round it, so the dam stays short).
     let woodOnRim = 0;
     let mud = 0;
     for (let y = 18; y < 42; y++) {
@@ -72,7 +88,7 @@ describe("Beavers", () => {
       }
     }
     expect(woodOnRim).toBeGreaterThan(0.5);
-    expect(mud).toBeGreaterThan(0.1);
+    expect(mud).toBeGreaterThan(0.01);
   });
 
   it("need food: no willows or cottonwoods, no beavers", () => {
@@ -82,31 +98,49 @@ describe("Beavers", () => {
   });
 
   it("dam a creek across its whole channel, bank to bank, and back it up into a pond", { timeout: 120_000 }, () => {
-    // A valley sloping south (1%) with a creek; a pool scoured 0.7 m into its bed at rows 40-46.
-    const inPool = (x: number, y: number) => Math.abs(x - 20) <= 2 && y >= 40 && y < 47;
-    const w = makeWorld(41, 100, (x, y) => 0.01 * (100 - y) + 0.04 * Math.abs(x - 20) - (inPool(x, y) ? 0.7 : 0), {}, [0.5, 0.35, 0.15, 0, 0], 3);
-    w.openEdges.south = true;
-    w.sources = [{ x: 20, y: 1, rate: 0.01 }];
-    w.pet = 0;
-    const sim = new Simulation(w);
-    sim.groundwater.initialise((_bx, _by, low) => low - 0.5);
-    sim.vegetation.initialise((k, i) => (k === WILLOW && Math.abs((i % 41) - 20) > 3 && Math.abs((i % 41) - 20) < 12 ? 3 : 0));
-    const beavers = new Beavers(w, sim.vegetation, () => 0);
-    (sim as unknown as { beavers: Beavers }).beavers = beavers;
+    const { w, sim, beavers } = creekWorld();
     const pool = w.index(20, 41);
     const before = w.waterLevel(pool);
     for (let d = 0; d < 150; d++) sim.dryStep(DAY);
     expect(beavers.colonies).toHaveLength(1);
-    const dam = beavers.colonies[0].dam;
-    // A line straight across the valley...
-    const rows = new Set(dam.map((j) => Math.floor(j / 41)));
-    expect(rows.size).toBe(1);
-    const built = dam.filter((j) => w.rock[j] > 0.05);
-    expect(built.length).toBeGreaterThanOrEqual(7);
+    const { dam, damBase } = beavers.colonies[0];
+    // Started in the creek bed and carried across the valley floor (a dam the water can't get round)...
+    expect(dam.some((j) => j % 41 === 20)).toBe(true);
+    const built = dam.filter((j, k) => w.ground(j) > damBase[k] + 0.1);
+    const cols = new Set(built.map((j) => j % 41));
+    expect(cols.has(20)).toBe(true);
+    expect(cols.size).toBeGreaterThanOrEqual(7);
     // ...with a level crest, not one tall plug,
     const crest = built.map((j) => w.ground(j));
     expect(Math.max(...crest) - Math.min(...crest)).toBeLessThan(0.2);
     // ...that holds the creek back in a deeper pond.
     expect(w.waterLevel(pool)).toBeGreaterThan(before + 0.3);
+  });
+  it("build a night's work at a time, at dusk, so the dam grows in visible steps even on a fine clock", { timeout: 120_000 }, () => {
+    const { w, sim, beavers } = creekWorld();
+    while (beavers.colonies.length === 0 || beavers.colonies[0].dam.length === 0) sim.dryStep(DAY);
+    const c = beavers.colonies[0];
+    // Ten-minute steps, as in a wet spell: the dam changes at most once a day, by a whole night's work.
+    const STEP = 600;
+    const snapshot = () => c.dam.map((j) => w.ground(j));
+    let changes = 0;
+    for (let d = 0; d < 6; d++) {
+      for (let k = 0; k < DAY / STEP; k++) {
+        const before = snapshot();
+        const length = c.dam.length;
+        sim.dryStep(STEP);
+        if (c.dam.length !== length || snapshot().some((g, i) => Math.abs(g - before[i]) > 1e-3)) {
+          changes++;
+          // At dusk: the step that passed 9 pm.
+          const hour = ((sim.time % DAY) / 3600 + 24) % 24;
+          expect(hour).toBeGreaterThanOrEqual(21);
+          expect(hour).toBeLessThan(21 + (2 * STEP) / 3600);
+          // Carried on by at most a cell (and the one between, on a bend) at each end.
+          expect(c.dam.length - length).toBeLessThanOrEqual(4);
+        }
+      }
+    }
+    expect(changes).toBeGreaterThan(0);
+    expect(changes).toBeLessThanOrEqual(6);
   });
 });
