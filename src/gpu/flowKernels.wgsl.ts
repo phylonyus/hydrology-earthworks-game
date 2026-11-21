@@ -1,0 +1,502 @@
+/**
+ * WGSL compute kernels for the wet clock: a GPU port of HydrologySolver.step (surface exchange),
+ * FlowSolver (local inertial flow on axis faces and diagonals, outflow limiting, sediment
+ * advection, depths, velocities) and the CFL timestep, mirroring the CPU code line for line so
+ * the two can be compared. See GpuFlow for the buffer layout.
+ */
+
+/** Per-cell fields in the cells buffer, each a block of N floats at offset field * N. */
+export const F = {
+  BED: 0, // top of soil (erodible bed under any rock)
+  ROCK: 1, // loose rock / woody debris thickness
+  PHI: 2, // porosity of that layer
+  PORE_N: 3, // its open pore Manning's n (stone/wood blend), before silt clogging
+  FILL: 4, // fraction of its voids filled with silt
+  WOOD: 5, // wood share (for the boundary pore n)
+  PLANT: 6, // Manning's n plants add
+  INFIL: 7, // infiltration rate (0 on bare bedrock)
+  CAP: 8, // root-zone capacity
+  WATER: 9,
+  MOIST: 10,
+  RECHARGE: 11, // percolation accumulated since the last readback
+  LEVEL: 12,
+  SCALE: 13, // outflow limiter scale this substep
+  VX: 14,
+  VY: 15,
+} as const;
+export const CELL_FIELDS = 16;
+
+/** Indices into the state buffer (u32 words). */
+export const S = {
+  MAX_H: 0, // f32 bits, atomic max of the CFL depth
+  DT: 1, // f32 bits
+  TIME: 2, // f32: simulated seconds since the last readback
+  STEPS: 3, // u32: substeps since the last readback
+  OUT_WATER: 4, // f32: water out of open edges since the last readback (m³)
+  OUT_SED: 5, // f32 ×G: sediment out per class (m³)
+} as const;
+
+export const WORKGROUP = 64;
+
+export function flowKernels(G: number): string {
+  return /* wgsl */ `
+struct Params {
+  W: u32, H: u32, N: u32, nSources: u32,
+  openW: u32, openE: u32, openN: u32, openS: u32,
+  dx: f32, g: f32, theta: f32, froude: f32,
+  minFace: f32, axisW: f32, diagW: f32, manningSoil: f32,
+  rockPoreN: f32, woodPoreN: f32, rain: f32, openEvap: f32,
+  maxDt: f32, courant: f32, dryDepth: f32, velMinDepth: f32,
+  maxSpeed: f32, surge: f32, pad0: f32, pad1: f32,
+  surgeSed: array<vec4<f32>, 2>,
+};
+
+struct Source { cell: u32, rate: f32, share: f32, inlet: u32 };
+
+@group(0) @binding(0) var<uniform> P: Params;
+@group(0) @binding(1) var<storage, read_write> cells: array<f32>;
+@group(0) @binding(2) var<storage, read_write> faces: array<f32>;
+@group(0) @binding(3) var<storage, read_write> sed: array<f32>;
+@group(0) @binding(4) var<storage, read_write> state: array<atomic<u32>>;
+@group(0) @binding(5) var<storage, read> sources: array<Source>;
+@group(0) @binding(6) var<storage, read_write> facesPrev: array<f32>;
+@group(0) @binding(7) var<storage, read_write> sedNext: array<f32>;
+
+const G: u32 = ${G}u;
+const NO_ROCK: f32 = -1e30;
+
+fn cf(field: u32, i: u32) -> f32 { return cells[field * P.N + i]; }
+fn setCf(field: u32, i: u32, v: f32) { cells[field * P.N + i] = v; }
+fn dt() -> f32 { return bitcast<f32>(atomicLoad(&state[${S.DT}])); }
+fn surgeSed(k: u32) -> f32 { return P.surgeSed[k / 4u][k % 4u]; }
+
+// Face layout: qx ((W+1)·H), qy (W·(H+1)), qse (N), qsw (N); facesPrev holds the previous step's.
+fn qxBase() -> u32 { return 0u; }
+fn qyBase() -> u32 { return (P.W + 1u) * P.H; }
+fn seBase() -> u32 { return qyBase() + P.W * (P.H + 1u); }
+fn swBase() -> u32 { return seBase() + P.N; }
+fn prev(f: u32) -> f32 { return facesPrev[f]; }
+
+fn rockTop(i: u32) -> f32 {
+  let r = cf(${F.ROCK}u, i);
+  return select(NO_ROCK, cf(${F.BED}u, i) + r, r > 0.0);
+}
+
+fn waterLevel(i: u32) -> f32 {
+  let base = cf(${F.BED}u, i);
+  let r = cf(${F.ROCK}u, i);
+  let d = cf(${F.WATER}u, i);
+  if (r <= 0.0) { return base + d; }
+  let phi = cf(${F.PHI}u, i);
+  let cap = r * phi;
+  if (d <= cap) { return base + d / phi; }
+  return base + r + (d - cap);
+}
+
+fn surfaceDepth(i: u32) -> f32 {
+  let r = cf(${F.ROCK}u, i);
+  let w = cf(${F.WATER}u, i);
+  if (r <= 0.0) { return w; }
+  return max(0.0, w - r * cf(${F.PHI}u, i));
+}
+
+fn inertialFlux(q: f32, qBar: f32, hf: f32, slope: f32, n: f32, h: f32) -> f32 {
+  let hf73 = hf * hf * pow(hf, 1.0 / 3.0);
+  let qn = (qBar - P.g * hf * h * slope) / (1.0 + (P.g * h * n * n * abs(q)) / hf73);
+  let qMax = P.froude * hf * sqrt(P.g * hf);
+  return clamp(qn, -qMax, qMax);
+}
+
+fn poreManning(a: u32, b: u32) -> f32 {
+  let fill = max(cf(${F.FILL}u, a), cf(${F.FILL}u, b));
+  let open = max(cf(${F.PORE_N}u, a), cf(${F.PORE_N}u, b));
+  return open / pow(1.0 - 0.95 * fill, 1.5);
+}
+
+fn faceManning(a: u32, b: u32, rt: f32, etaMax: f32, hf: f32) -> f32 {
+  let surface = P.manningSoil + 0.5 * (cf(${F.PLANT}u, a) + cf(${F.PLANT}u, b));
+  if (rt <= NO_ROCK) { return surface; }
+  let over = clamp((etaMax - rt) / hf, 0.0, 1.0);
+  let pores = poreManning(a, b);
+  return pores + (surface - pores) * over;
+}
+
+fn faceFlux(q: f32, qBar: f32, a: u32, b: u32) -> f32 {
+  if (qBar == 0.0 && cf(${F.WATER}u, a) == 0.0 && cf(${F.WATER}u, b) == 0.0) { return 0.0; }
+  let ea = cf(${F.LEVEL}u, a);
+  let eb = cf(${F.LEVEL}u, b);
+  let etaMax = max(ea, eb);
+  let zMax = max(cf(${F.BED}u, a), cf(${F.BED}u, b));
+  let hf = etaMax - zMax;
+  if (hf <= P.minFace) { return 0.0; }
+  let n = faceManning(a, b, max(rockTop(a), rockTop(b)), etaMax, hf);
+  return inertialFlux(q, qBar, hf, (eb - ea) / P.dx, n, dt());
+}
+
+fn diagFlux(q: f32, qBar: f32, a: u32, b: u32, c1: u32, c2: u32) -> f32 {
+  if (qBar == 0.0 && cf(${F.WATER}u, a) == 0.0 && cf(${F.WATER}u, b) == 0.0) { return 0.0; }
+  let ea = cf(${F.LEVEL}u, a);
+  let eb = cf(${F.LEVEL}u, b);
+  let etaMax = max(ea, eb);
+  let bedA = cf(${F.BED}u, a);
+  let bedB = cf(${F.BED}u, b);
+  let bed1 = cf(${F.BED}u, c1);
+  let bed2 = cf(${F.BED}u, c2);
+  let zMax = max(max(bedA, bedB), min(bed1, bed2));
+  let hf = etaMax - zMax;
+  if (hf <= P.minFace) { return 0.0; }
+  let top1 = max(bed1, rockTop(c1));
+  let top2 = max(bed2, rockTop(c2));
+  let cornerTop = min(top1, top2);
+  let rt = max(max(rockTop(a), rockTop(b)), select(NO_ROCK, cornerTop, cornerTop > zMax));
+  let n = faceManning(a, b, rt, etaMax, hf);
+  return inertialFlux(q, qBar, hf, (eb - ea) / (1.41421356 * P.dx), n, dt());
+}
+
+fn boundaryFlux(q: f32, i: u32, sign: f32) -> f32 {
+  let hf = cf(${F.LEVEL}u, i) - cf(${F.BED}u, i);
+  if (hf <= P.minFace) { return 0.0; }
+  var n = P.manningSoil;
+  if (rockTop(i) > NO_ROCK) { n = P.rockPoreN + (P.woodPoreN - P.rockPoreN) * cf(${F.WOOD}u, i); }
+  let slope = (-hf / P.dx) * sign;
+  let qn = inertialFlux(q, q, hf, slope, n, dt());
+  return select(0.0, qn, qn * sign > 0.0);
+}
+
+// ---------------------------------------------------------------- timestep
+
+@compute @workgroup_size(${WORKGROUP})
+fn maxDepth(@builtin(global_invocation_id) id: vec3<u32>) {
+  let i = id.x;
+  if (i >= P.N) { return; }
+  var h = waterLevel(i) - cf(${F.BED}u, i);
+  let r = cf(${F.ROCK}u, i);
+  if (r > 0.0) { h += min(h, r) * (1.0 / cf(${F.PHI}u, i) - 1.0); }
+  if (h > 0.0) { atomicMax(&state[${S.MAX_H}], bitcast<u32>(h)); }
+}
+
+@compute @workgroup_size(1)
+fn setDt() {
+  let hMax = bitcast<f32>(atomicLoad(&state[${S.MAX_H}]));
+  var stepDt = P.maxDt;
+  if (hMax > 0.0) { stepDt = min(P.maxDt, (P.courant * P.dx) / sqrt(P.g * hMax)); }
+  atomicStore(&state[${S.DT}], bitcast<u32>(stepDt));
+  atomicStore(&state[${S.TIME}], bitcast<u32>(bitcast<f32>(atomicLoad(&state[${S.TIME}])) + stepDt));
+  atomicAdd(&state[${S.STEPS}], 1u);
+  atomicStore(&state[${S.MAX_H}], 0u);
+}
+
+// ---------------------------------------------------------------- hydrology
+
+@compute @workgroup_size(${WORKGROUP})
+fn addSources(@builtin(global_invocation_id) id: vec3<u32>) {
+  let k = id.x;
+  if (k >= P.nSources) { return; }
+  let s = sources[k];
+  let stepDt = dt();
+  let area = P.dx * P.dx;
+  let surge = select(0.0, P.surge * s.share * stepDt, s.inlet != 0u);
+  setCf(${F.WATER}u, s.cell, cf(${F.WATER}u, s.cell) + (s.rate * stepDt + surge) / area);
+  if (surge > 0.0) {
+    for (var c = 0u; c < G; c++) { sed[s.cell * G + c] += surge * surgeSed(c) / area; }
+  }
+}
+
+@compute @workgroup_size(${WORKGROUP})
+fn surface(@builtin(global_invocation_id) id: vec3<u32>) {
+  let i = id.x;
+  if (i >= P.N) { return; }
+  let stepDt = dt();
+  var water = cf(${F.WATER}u, i) + P.rain * stepDt;
+  if (water <= 0.0) { return; }
+  let infil = cf(${F.INFIL}u, i);
+  if (infil > 0.0) {
+    let amount = min(water, infil * stepDt);
+    let moist = cf(${F.MOIST}u, i);
+    let toRoots = max(0.0, min(amount, cf(${F.CAP}u, i) - moist));
+    water -= amount;
+    setCf(${F.MOIST}u, i, moist + toRoots);
+    setCf(${F.RECHARGE}u, i, cf(${F.RECHARGE}u, i) + amount - toRoots);
+  }
+  let e = min(water, P.openEvap * stepDt);
+  setCf(${F.WATER}u, i, water - e);
+}
+
+@compute @workgroup_size(${WORKGROUP})
+fn cacheLevels(@builtin(global_invocation_id) id: vec3<u32>) {
+  let i = id.x;
+  if (i >= P.N) { return; }
+  setCf(${F.LEVEL}u, i, waterLevel(i));
+}
+
+// ---------------------------------------------------------------- fluxes
+
+@compute @workgroup_size(${WORKGROUP})
+fn fluxX(@builtin(global_invocation_id) id: vec3<u32>) {
+  let W1 = P.W + 1u;
+  let f = id.x;
+  if (f >= W1 * P.H) { return; }
+  let y = f / W1;
+  let x = f % W1;
+  let row = y * P.W;
+  let q = prev(qxBase() + f);
+  var out = 0.0;
+  if (x == 0u) {
+    if (P.openW != 0u) { out = boundaryFlux(q, row, -1.0); }
+  } else if (x == P.W) {
+    if (P.openE != 0u) { out = boundaryFlux(q, row + P.W - 1u, 1.0); }
+  } else {
+    let side = (1.0 - P.theta) * 0.5;
+    let qBar = P.theta * q + side * (prev(qxBase() + f - 1u) + prev(qxBase() + f + 1u));
+    out = faceFlux(q, qBar, row + x - 1u, row + x);
+  }
+  faces[qxBase() + f] = out;
+}
+
+@compute @workgroup_size(${WORKGROUP})
+fn fluxY(@builtin(global_invocation_id) id: vec3<u32>) {
+  let f = id.x;
+  if (f >= P.W * (P.H + 1u)) { return; }
+  let y = f / P.W;
+  let x = f % P.W;
+  let q = prev(qyBase() + f);
+  var out = 0.0;
+  if (y == 0u) {
+    if (P.openN != 0u) { out = boundaryFlux(q, x, -1.0); }
+  } else if (y == P.H) {
+    if (P.openS != 0u) { out = boundaryFlux(q, (P.H - 1u) * P.W + x, 1.0); }
+  } else {
+    let side = (1.0 - P.theta) * 0.5;
+    let qBar = P.theta * q + side * (prev(qyBase() + f - P.W) + prev(qyBase() + f + P.W));
+    out = faceFlux(q, qBar, f - P.W, f);
+  }
+  faces[qyBase() + f] = out;
+}
+
+@compute @workgroup_size(${WORKGROUP})
+fn fluxDiag(@builtin(global_invocation_id) id: vec3<u32>) {
+  let i = id.x;
+  if (i >= P.N) { return; }
+  let W = P.W;
+  let x = i % W;
+  let y = i / W;
+  let side = (1.0 - P.theta) * 0.5;
+  var se = 0.0;
+  var sw = 0.0;
+  if (y + 1u < P.H) {
+    if (x + 1u < W) {
+      let q = prev(seBase() + i);
+      var pv = 0.0;
+      if (y > 0u && x > 0u) { pv = prev(seBase() + i - W - 1u); }
+      var nx = 0.0;
+      if (y + 2u < P.H && x + 2u < W) { nx = prev(seBase() + i + W + 1u); }
+      se = diagFlux(q, P.theta * q + side * (pv + nx), i, i + W + 1u, i + 1u, i + W);
+    }
+    if (x > 0u) {
+      let q = prev(swBase() + i);
+      var pv = 0.0;
+      if (y > 0u && x + 1u < W) { pv = prev(swBase() + i - W + 1u); }
+      var nx = 0.0;
+      if (y + 2u < P.H && x > 1u) { nx = prev(swBase() + i + W - 1u); }
+      sw = diagFlux(q, P.theta * q + side * (pv + nx), i, i + W - 1u, i - 1u, i + W);
+    }
+  }
+  faces[seBase() + i] = se;
+  faces[swBase() + i] = sw;
+}
+
+// ---------------------------------------------------------------- outflow limiting
+
+fn axisW(edge: bool) -> f32 { return select(P.axisW, 1.0, edge); }
+
+@compute @workgroup_size(${WORKGROUP})
+fn outScale(@builtin(global_invocation_id) id: vec3<u32>) {
+  let i = id.x;
+  if (i >= P.N) { return; }
+  let W = P.W;
+  let x = i % W;
+  let y = i / W;
+  let fw = y * (W + 1u) + x;
+  let qxW = faces[qxBase() + fw];
+  let qxE = faces[qxBase() + fw + 1u];
+  let qyN = faces[qyBase() + i];
+  let qyS = faces[qyBase() + i + W];
+  var out = 0.0;
+  if (qxW < 0.0) { out -= qxW * axisW(x == 0u); }
+  if (qxE > 0.0) { out += qxE * axisW(x == W - 1u); }
+  if (qyN < 0.0) { out -= qyN * axisW(y == 0u); }
+  if (qyS > 0.0) { out += qyS * axisW(y == P.H - 1u); }
+  let se = faces[seBase() + i];
+  let sw = faces[swBase() + i];
+  if (se > 0.0) { out += se * P.diagW; }
+  if (sw > 0.0) { out += sw * P.diagW; }
+  if (y > 0u && x > 0u) { let v = faces[seBase() + i - W - 1u]; if (v < 0.0) { out -= v * P.diagW; } }
+  if (y > 0u && x + 1u < W) { let v = faces[swBase() + i - W + 1u]; if (v < 0.0) { out -= v * P.diagW; } }
+  out *= dt() / P.dx;
+  let avail = cf(${F.WATER}u, i);
+  setCf(${F.SCALE}u, i, select(1.0, avail / out, out > avail && out > 0.0));
+}
+
+@compute @workgroup_size(${WORKGROUP})
+fn applyScale(@builtin(global_invocation_id) id: vec3<u32>) {
+  // One thread per cell scales the faces it owns: its east and south faces, its two diagonals,
+  // plus the west/north domain-edge faces in the first column/row.
+  let i = id.x;
+  if (i >= P.N) { return; }
+  let W = P.W;
+  let x = i % W;
+  let y = i / W;
+  let s = cf(${F.SCALE}u, i);
+  let fw = y * (W + 1u) + x;
+  // East face: donor is i when flowing east, i+1 when flowing west (or i alone at the east edge).
+  let qe = faces[qxBase() + fw + 1u];
+  if (qe > 0.0) { faces[qxBase() + fw + 1u] = qe * s; }
+  else if (qe < 0.0 && x + 1u < W) { faces[qxBase() + fw + 1u] = qe * cf(${F.SCALE}u, i + 1u); }
+  if (x == 0u) { let qw = faces[qxBase() + fw]; if (qw < 0.0) { faces[qxBase() + fw] = qw * s; } }
+  let qs = faces[qyBase() + i + W];
+  if (qs > 0.0) { faces[qyBase() + i + W] = qs * s; }
+  else if (qs < 0.0 && y + 1u < P.H) { faces[qyBase() + i + W] = qs * cf(${F.SCALE}u, i + W); }
+  if (y == 0u) { let qn = faces[qyBase() + i]; if (qn < 0.0) { faces[qyBase() + i] = qn * s; } }
+  let se = faces[seBase() + i];
+  if (se > 0.0) { faces[seBase() + i] = se * s; }
+  else if (se < 0.0) { faces[seBase() + i] = se * cf(${F.SCALE}u, i + W + 1u); }
+  let sw = faces[swBase() + i];
+  if (sw > 0.0) { faces[swBase() + i] = sw * s; }
+  else if (sw < 0.0) { faces[swBase() + i] = sw * cf(${F.SCALE}u, i + W - 1u); }
+}
+
+// ---------------------------------------------------------------- sediment, edges, depths
+
+/** Share of donor d's load carried by discharge×width qw over this step (0 if d is dry). */
+fn carried(qw: f32, d: u32) -> f32 {
+  let wd = cf(${F.WATER}u, d);
+  if (wd <= 0.0) { return 0.0; }
+  return (abs(qw) * dt() / P.dx) / wd;
+}
+
+@compute @workgroup_size(1)
+fn edgeOutflow() {
+  // Water and sediment leaving through open edges this step (one thread: the edges are short).
+  let W = P.W;
+  let H = P.H;
+  let k = dt() / P.dx;
+  let area = P.dx * P.dx;
+  var water = bitcast<f32>(atomicLoad(&state[${S.OUT_WATER}]));
+  var outSed: array<f32, ${G}>;
+  for (var c = 0u; c < G; c++) { outSed[c] = bitcast<f32>(atomicLoad(&state[${S.OUT_SED} + c])); }
+  for (var y = 0u; y < H; y++) {
+    for (var e = 0u; e < 2u; e++) {
+      let f = y * (W + 1u) + select(0u, W, e == 1u);
+      let q = faces[qxBase() + f];
+      let outward = select(max(0.0, -q), max(0.0, q), e == 1u);
+      if (outward <= 0.0) { continue; }
+      let cell = y * W + select(0u, W - 1u, e == 1u);
+      water += outward * k * area;
+      let frac = carried(outward, cell);
+      for (var c = 0u; c < G; c++) { outSed[c] += sed[cell * G + c] * frac * area; }
+    }
+  }
+  for (var x = 0u; x < W; x++) {
+    for (var e = 0u; e < 2u; e++) {
+      let f = select(x, H * W + x, e == 1u);
+      let q = faces[qyBase() + f];
+      let outward = select(max(0.0, -q), max(0.0, q), e == 1u);
+      if (outward <= 0.0) { continue; }
+      let cell = select(x, (H - 1u) * W + x, e == 1u);
+      water += outward * k * area;
+      let frac = carried(outward, cell);
+      for (var c = 0u; c < G; c++) { outSed[c] += sed[cell * G + c] * frac * area; }
+    }
+  }
+  atomicStore(&state[${S.OUT_WATER}], bitcast<u32>(water));
+  for (var c = 0u; c < G; c++) { atomicStore(&state[${S.OUT_SED} + c], bitcast<u32>(outSed[c])); }
+}
+
+/** Upwind exchange along one connection carrying qw (discharge × width) from a to b if positive. */
+fn exchangeSed(qw: f32, me: u32, other: u32, meIsA: bool, delta: ptr<function, array<f32, ${G}>>) {
+  if (qw == 0.0) { return; }
+  let fromMe = (qw > 0.0) == meIsA;
+  let donor = select(other, me, fromMe);
+  let frac = carried(qw, donor);
+  if (frac == 0.0) { return; }
+  for (var c = 0u; c < G; c++) {
+    let amt = sed[donor * G + c] * frac;
+    (*delta)[c] += select(amt, -amt, fromMe);
+  }
+}
+
+@compute @workgroup_size(${WORKGROUP})
+fn advect(@builtin(global_invocation_id) id: vec3<u32>) {
+  let i = id.x;
+  if (i >= P.N) { return; }
+  let W = P.W;
+  let H = P.H;
+  let x = i % W;
+  let y = i / W;
+  let fw = y * (W + 1u) + x;
+  var delta: array<f32, ${G}>;
+  for (var c = 0u; c < G; c++) { delta[c] = 0.0; }
+  // Axis faces (domain-edge faces are full width; outflow there is tallied by edgeOutflow).
+  if (x > 0u) { exchangeSed(faces[qxBase() + fw] * P.axisW, i, i - 1u, false, &delta); }
+  else { let q = faces[qxBase() + fw]; if (q < 0.0) { exchangeSed(q, i, i, false, &delta); } }
+  if (x + 1u < W) { exchangeSed(faces[qxBase() + fw + 1u] * P.axisW, i, i + 1u, true, &delta); }
+  else { let q = faces[qxBase() + fw + 1u]; if (q > 0.0) { exchangeSed(q, i, i, true, &delta); } }
+  if (y > 0u) { exchangeSed(faces[qyBase() + i] * P.axisW, i, i - W, false, &delta); }
+  else { let q = faces[qyBase() + i]; if (q < 0.0) { exchangeSed(q, i, i, false, &delta); } }
+  if (y + 1u < H) { exchangeSed(faces[qyBase() + i + W] * P.axisW, i, i + W, true, &delta); }
+  else { let q = faces[qyBase() + i + W]; if (q > 0.0) { exchangeSed(q, i, i, true, &delta); } }
+  // Diagonals.
+  if (y + 1u < H && x + 1u < W) { exchangeSed(faces[seBase() + i] * P.diagW, i, i + W + 1u, true, &delta); }
+  if (y + 1u < H && x > 0u) { exchangeSed(faces[swBase() + i] * P.diagW, i, i + W - 1u, true, &delta); }
+  if (y > 0u && x > 0u) { exchangeSed(faces[seBase() + i - W - 1u] * P.diagW, i, i - W - 1u, false, &delta); }
+  if (y > 0u && x + 1u < W) { exchangeSed(faces[swBase() + i - W + 1u] * P.diagW, i, i - W + 1u, false, &delta); }
+  for (var c = 0u; c < G; c++) { sedNext[i * G + c] = max(0.0, sed[i * G + c] + delta[c]); }
+}
+
+@compute @workgroup_size(${WORKGROUP})
+fn depths(@builtin(global_invocation_id) id: vec3<u32>) {
+  let i = id.x;
+  if (i >= P.N) { return; }
+  let W = P.W;
+  let x = i % W;
+  let y = i / W;
+  let fw = y * (W + 1u) + x;
+  var net = axisW(x == 0u) * faces[qxBase() + fw] - axisW(x == W - 1u) * faces[qxBase() + fw + 1u]
+    + axisW(y == 0u) * faces[qyBase() + i] - axisW(y == P.H - 1u) * faces[qyBase() + i + W];
+  var diag = -faces[seBase() + i] - faces[swBase() + i];
+  if (y > 0u) {
+    if (x > 0u) { diag += faces[seBase() + i - W - 1u]; }
+    if (x + 1u < W) { diag += faces[swBase() + i - W + 1u]; }
+  }
+  net += P.diagW * diag;
+  setCf(${F.WATER}u, i, max(0.0, cf(${F.WATER}u, i) + (dt() / P.dx) * net));
+}
+
+@compute @workgroup_size(${WORKGROUP})
+fn velocities(@builtin(global_invocation_id) id: vec3<u32>) {
+  let i = id.x;
+  if (i >= P.N) { return; }
+  let W = P.W;
+  let x = i % W;
+  let y = i / W;
+  let h = surfaceDepth(i);
+  if (h < P.dryDepth) {
+    setCf(${F.VX}u, i, 0.0);
+    setCf(${F.VY}u, i, 0.0);
+    return;
+  }
+  let fw = y * (W + 1u) + x;
+  let hv = max(h, P.velMinDepth);
+  var seNW = 0.0;
+  if (y > 0u && x > 0u) { seNW = faces[seBase() + i - W - 1u]; }
+  var swNE = 0.0;
+  if (y > 0u && x + 1u < W) { swNE = faces[swBase() + i - W + 1u]; }
+  let se = 0.5 * (faces[seBase() + i] + seNW);
+  let sw = 0.5 * (faces[swBase() + i] + swNE);
+  let u = (0.5 * P.axisW * (faces[qxBase() + fw] + faces[qxBase() + fw + 1u]) + P.diagW * (se - sw)) / hv;
+  let v = (0.5 * P.axisW * (faces[qyBase() + i] + faces[qyBase() + i + W]) + P.diagW * (se + sw)) / hv;
+  setCf(${F.VX}u, i, clamp(u, -P.maxSpeed, P.maxSpeed));
+  setCf(${F.VY}u, i, clamp(v, -P.maxSpeed, P.maxSpeed));
+}
+`;
+}

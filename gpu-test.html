@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>GPU parity</title>
+  </head>
+  <body>
+    <pre id="out">running…</pre>
+    <script type="module">
+      import { benchmark, runParity } from "/src/gpu/parity.ts";
+      window.gpuCheck = async () => ({ parity: await runParity(), bench: await benchmark() });
+      window.gpuReady = true;
+    </script>
+  </body>
+</html>

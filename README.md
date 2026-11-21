@@ -96,6 +96,7 @@ src/sim/       Pure simulation, no DOM. Everything is flat typed arrays.
   edits.ts       Player edits
   history.ts     Per-stroke undo journal
   metrics.ts     Scoreboard: biomass change, water table, recharge, soil lost
+src/gpu/       WebGPU compute port of the wet clock's hydraulics (gpuFlow.ts, flowKernels.wgsl.ts) and its parity harness
 src/render/    Three.js views (heightfield terrain and water, rocks, plants, strata walls, markers, rain)
 src/ui/        DOM panels, tool input, cross-section panel
 src/game.ts    Session (scenario + views) and the frame loop
@@ -111,6 +112,7 @@ tools/         Playwright screenshot and input smoke-test scripts (need `npm run
 
 ```sh
 node tools/interact.mjs            # drives every tool with real pointer input and asserts the world changed
+node tools/gpu-check.mjs           # WebGPU solver vs CPU parity checks + benchmark (headless Chromium on the real GPU)
 SCENARIO=1 npx vitest run test/scenario.test.ts   # ~25 min: a year of desert with vs without check dams
 CHANNELING=1 ROCKS=tall ANGLE=30 DUMP=1 npx vitest run test/channeling.test.ts --silent=false  # grid-alignment probe
 PACING=1 LOG=pacing.log npx vitest run test/pacing.test.ts   # real-time length of storm/settle/dry phases at 50x
