@@ -59,6 +59,7 @@ winter rains, and long dry spells in between.
 | Soil organic matter | A fourth sediment class next to sand, silt and clay. Dead plants stand as surface litter (cured grass shows straw-gold) that rots into the topsoil over months; floods sweep litter up at low shear, and tear out living plants at higher shear, as suspended organic load that settles in slack water. Humus decomposes (faster when moist), holds water, infiltrates fast and feeds growth. | Vegetation builds healthy soil, which grows more vegetation; ponds collect dark, rich muck. |
 | Infiltration | Root-zone bucket, with percolation straight through once it's full. Field-capacity drainage. Seasonal PET drives evaporation. | Ponded water recharges the aquifer, which is the core restoration loop. |
 | Groundwater | Dupuit unconfined aquifer on a 4× coarse grid. Recharge, root uptake, seepage where the table meets the surface, regional throughflow. | Raising the water table makes springs and lets riparian trees establish. |
+| Perched water | Percolation collects above the least permeable layer between the root zone and the regional table (geometric-mean layer conductivity; clay ~1e-9 m/s), leaks through it, spreads sideways and spills off its edges. Shallow tables wet the root zone by capillary rise. The desert has patchy clay lenses under the plain. | A pond over clay holds up a local water table for months, so trees grow around it; over sand the same water recharges the regional table instead. |
 | Plants | Biomass fields for grass, shrub and riparian tree types. They differ in water stress, rooting depth, groundwater use, seed dispersal, competition, and flood damage. | Plants spread where your earthworks put water. Each type adds its own flow resistance (a tree thicket n≈0.2), so groves divert floods and trap sediment; cover adds cohesion and infiltration. |
 | Rendering | Heights as float textures. A 2× mesh displaced on the GPU with Catmull-Rom interpolation and analytic normals. Per-pixel filtered colour and water fields. | Hides the 1 m grid without a finer sim, and keeps dam crests at their true height. |
 
@@ -75,7 +76,8 @@ src/sim/       Pure simulation, no DOM. Everything is flat typed arrays.
   erosion.ts     Erosion, deposition, plunge pools
   slump.ts       Mass wasting for soil and rock
   hydrology.ts   Sources, rain, infiltration, percolation, evaporation
-  groundwater.ts Coarse-grid aquifer
+  groundwater.ts Coarse-grid aquifer, capillary rise
+  perched.ts     Perched water on slow layers (clay lenses) above the aquifer
   vegetation.ts  Plant functional types and their dynamics
   simulation.ts  Substepping and process clocks; dryStep for dry days
   climate.ts     Seasonal storm regimes and PET

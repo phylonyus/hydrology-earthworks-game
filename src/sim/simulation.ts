@@ -107,6 +107,7 @@ export class Simulation {
   private stepSlow(): void {
     this.hydrology.soilStep();
     this.groundwater.step(this.slowClock);
+    this.groundwater.capillaryRise(this.slowClock);
     this.vegetation.step(this.slowClock);
     this.slowClock = 0;
   }

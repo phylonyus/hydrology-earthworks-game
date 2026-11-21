@@ -59,7 +59,7 @@ export interface Stats {
   humusStart: number;
 }
 
-const OVERLAYS: Overlay[] = ["none", "erosion", "depth", "speed", "sediment", "moisture", "watertable", "cover", "humus"];
+const OVERLAYS: Overlay[] = ["none", "erosion", "depth", "speed", "sediment", "moisture", "recharge", "watertable", "cover", "humus"];
 const TOOLS: Tool[] = ["dig", "fill", "smooth", "rock", "plant", "spring", "section"];
 
 const LEGENDS: Partial<Record<Overlay, { ramp: string; lo: string; hi: string }>> = {
@@ -70,7 +70,12 @@ const LEGENDS: Partial<Record<Overlay, { ramp: string; lo: string; hi: string }>
   moisture: { ramp: "linear-gradient(90deg,#eef2f7,#1559a0)", lo: "dry", hi: "saturated" },
   cover: { ramp: "linear-gradient(90deg,#d9e6bf,#40731f)", lo: "sparse", hi: "full cover" },
   humus: { ramp: "linear-gradient(90deg,#e8dcc0,#3d2a1a)", lo: "bare mineral", hi: "5%+ humus" },
-  watertable: { ramp: "linear-gradient(90deg,#1559a0,#eef2f7)", lo: "at surface", hi: "8 m+ deep" },
+  recharge: { ramp: "linear-gradient(90deg,#eef2f7,#1559a0)", lo: "0.1 mm/day soaking down", hi: "100 mm/day" },
+  watertable: {
+    ramp: "linear-gradient(90deg,#59f2ff 0%,#73ff8c 8%,#33cc99 40%,#4089ff 45%,#26408f 100%)",
+    lo: "at surface · tree roots (4.5 m)",
+    hi: "deep · aqua grid: perched",
+  },
 };
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

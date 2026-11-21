@@ -287,7 +287,7 @@ export class Vegetation {
         const soilShare = gwWater > 0 ? 1 - t.groundwaterUse : 1;
         const fromSoil = Math.min(w.moisture[i], demand * soilShare);
         w.moisture[i] -= fromSoil;
-        if (gwWater > 0) w.gwUptake[i] += demand - fromSoil;
+        if (gwWater > 0) this.groundwater.drawRootWater(i, demand - fromSoil);
       }
     }
   }

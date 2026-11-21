@@ -1,4 +1,15 @@
+import { PerchedWater } from "./perched";
 import type { World } from "./world";
+
+/** Water tables shallower than this wet the root zone from below (m). */
+const CAPILLARY_FRINGE = 1.2;
+/** Root-zone wetness (fraction of capacity) a water table at the surface keeps up. */
+const CAPILLARY_WETNESS = 0.8;
+/** Time scale over which capillary rise refills the root zone (s). */
+const CAPILLARY_TIME = 2 * 86400;
+
+/** Time scale of the recent-recharge record behind the recharge overlay (s). */
+export const RECHARGE_MEMORY = 10 * 86400;
 
 /** Totals exchanged with the aquifer (m³), cumulative. */
 export interface AquiferBudget {
@@ -25,6 +36,13 @@ export class Groundwater {
   /** Aquifer base: lowest bedrock in the block (m). */
   readonly base: Float32Array;
   readonly budget: AquiferBudget = { recharge: 0, uptake: 0, seepage: 0, underflow: 0 };
+  /**
+   * Water that soaked below the root zone recently at each cell (m), decaying with a
+   * RECHARGE_MEMORY time scale: divide by it for a recent rate. Drives the recharge overlay.
+   */
+  readonly recentRecharge: Float32Array;
+  /** Water perched on slow layers above the regional table, under ponds and wet ground. */
+  readonly perched: PerchedWater;
   /** Whether groundwater exchanges with the regional table across the north and south edges. */
   throughflow = true;
   /** Regional heads beyond the upstream and downstream edges (per column), from the initial state. */
@@ -42,6 +60,8 @@ export class Groundwater {
     this.inletHead = new Float32Array(this.gw);
     this.outletHead = new Float32Array(this.gw);
     this.flux = new Float32Array(n);
+    this.perched = new PerchedWater(world, (i) => this.headAt(i));
+    this.recentRecharge = new Float32Array(world.cells);
   }
 
   private get blockSize(): number {
@@ -104,9 +124,43 @@ export class Groundwater {
     return a + (b - a) * ty;
   }
 
-  /** Depth from the ground surface down to the water table at cell i (negative = above ground). */
+  /**
+   * Depth from the ground surface down to the shallowest water table at cell i, perched or
+   * regional (negative = above ground). This is what roots can reach.
+   */
   depthToWater(i: number): number {
+    return this.world.ground(i) - Math.max(this.headAt(i), this.perched.tableAt(i));
+  }
+
+  /** Depth to the regional water table alone at cell i. */
+  regionalDepth(i: number): number {
     return this.world.ground(i) - this.headAt(i);
+  }
+
+  /**
+   * Capillary rise: where a water table (perched or regional) lies within CAPILLARY_FRINGE of the
+   * surface it keeps the root zone damp, the more so the shallower it is, drawing on that water.
+   * This is why the ground around a spring or over a shallow perched mound stays moist.
+   */
+  capillaryRise(dt: number): void {
+    const w = this.world;
+    const rate = Math.min(1, dt / CAPILLARY_TIME);
+    for (let i = 0; i < w.cells; i++) {
+      const d = this.depthToWater(i);
+      if (d >= CAPILLARY_FRINGE || w.soil.count[i] === 0) continue;
+      const target = w.moistureCapacityAt(i) * CAPILLARY_WETNESS * Math.min(1, 1 - d / CAPILLARY_FRINGE);
+      const add = (target - w.moisture[i]) * rate;
+      if (add <= 0) continue;
+      w.moisture[i] += add;
+      this.drawRootWater(i, add);
+    }
+  }
+
+  /** Roots take `amount` (m) of groundwater at cell i: from perched water when it is the shallower. */
+  drawRootWater(i: number, amount: number): void {
+    let rest = amount;
+    if (this.perched.tableAt(i) > this.headAt(i)) rest -= this.perched.draw(i, rest);
+    if (rest > 0) this.world.gwUptake[i] += rest;
   }
 
   /** Water stored in the aquifer (m³). */
@@ -119,6 +173,10 @@ export class Groundwater {
   }
 
   step(dt: number): void {
+    const w = this.world;
+    const keep = Math.exp(-dt / RECHARGE_MEMORY);
+    for (let i = 0; i < w.cells; i++) this.recentRecharge[i] = this.recentRecharge[i] * keep + w.recharge[i];
+    this.perched.step(dt);
     this.exchangeVertical();
     this.flowLaterally(dt);
     this.seep(dt);

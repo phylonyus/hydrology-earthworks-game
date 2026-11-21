@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { ARMOR_THICKNESS } from "../sim/erosion";
+import { RECHARGE_MEMORY } from "../sim/groundwater";
 import { GRAIN_CLASSES, ORGANIC } from "../sim/params";
 import type { World } from "../sim/world";
 import { bsplineGlsl, displaceByHeightfield, HeightTexture, makeGridGeometry } from "./heightfieldGeometry";
@@ -86,6 +87,7 @@ export type Overlay =
   | "speed"
   | "moisture"
   | "sediment"
+  | "recharge"
   | "watertable"
   | "cover"
   | "humus";
@@ -262,11 +264,16 @@ export class TerrainView {
         out[2] = 0.75 - 0.65 * t;
         return 1;
       }
-      case "watertable": {
-        const depth = this.sim.groundwater.depthToWater(i);
-        sequentialColor(1 - Math.min(1, Math.max(0, depth) / 8), out);
+      case "recharge": {
+        // Recent percolation below the root zone, log scale from 0.1 to 100 mm/day.
+        const mmPerDay = (this.sim.groundwater.recentRecharge[i] / RECHARGE_MEMORY) * 86400 * 1000;
+        if (mmPerDay < 0.1) return 0;
+        sequentialColor(Math.log10(mmPerDay / 0.1) / 3, out);
         return 1;
       }
+      case "watertable":
+        // Drawn in 3D under the ground by WaterTableView; the surface keeps its natural colour.
+        return 0;
       case "moisture":
         sequentialColor(w.moisture[i] / w.moistureCapacityAt(i), out);
         return 1;

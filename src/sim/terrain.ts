@@ -176,6 +176,8 @@ export const defaultDesert: DesertOptions = {
 };
 
 const WASH_SAND: Texture = [0.88, 0.08, 0.04, 0, 0];
+/** Dense clay (or caliche) lens: almost impermeable, it holds up perched water. */
+const CLAY_LENS: Texture = [0.1, 0.25, 0.65, 0, 0];
 /** Desert crust: almost no humus to start with. */
 const DESERT_LOAM: Texture = [0.5, 0.355, 0.14, 0.005, 0];
 /** Alluvial fill: sandy channel deposits alternating with silty overbank layers. */
@@ -203,6 +205,7 @@ export function generateDesertWash(world: World, opts: DesertOptions = defaultDe
   const H = world.height;
   const noise = makeNoise2D(opts.seed);
   const noise2 = makeNoise2D(opts.seed + 57);
+  const noise3 = makeNoise2D(opts.seed + 911);
   const headcutY = H * opts.headcutAt;
 
   const axis = (y: number) =>
@@ -238,12 +241,24 @@ export function generateDesertWash(world: World, opts: DesertOptions = defaultDe
       // Horizontal alluvial layers, then a surface layer: loose sand in the wash, crusted loam outside.
       const surfaceThickness = inWash > 0.5 ? 1.5 : 0.3;
       const fillTop = top - surfaceThickness;
+      // Patchy clay lenses a metre or two under the plain: they perch water soaking down.
+      const lensAt = fbm(noise3, x / 22, y / 22, 3);
+      const lensTop = inWash < 0.5 && lensAt > 0.15 ? top - 0.9 - 0.8 * (0.5 + 0.5 * fbm(noise2, x / 30, y / 30, 2)) : -Infinity;
+      const lensBottom = lensTop - 0.35 - 0.25 * Math.min(1, (lensAt - 0.15) * 4);
+      const push = (from: number, to: number, tex: Texture) => {
+        if (to <= lensBottom || from >= lensTop) {
+          world.soil.pushLayer(i, to - from, tex, 0);
+          return;
+        }
+        if (from < lensBottom) world.soil.pushLayer(i, lensBottom - from, tex, 0);
+        world.soil.pushLayer(i, Math.min(to, lensTop) - Math.max(from, lensBottom), CLAY_LENS, 0);
+        if (to > lensTop) world.soil.pushLayer(i, to - lensTop, tex, 0);
+      };
       let zz = bed;
       let band = Math.floor(zz / 0.9);
       while (zz < fillTop - 1e-4) {
         const next = Math.min(fillTop, (band + 1) * 0.9);
-        const tex = ALLUVIUM[((band % ALLUVIUM.length) + ALLUVIUM.length) % ALLUVIUM.length];
-        world.soil.pushLayer(i, next - zz, tex, 0);
+        push(zz, next, ALLUVIUM[((band % ALLUVIUM.length) + ALLUVIUM.length) % ALLUVIUM.length]);
         zz = next;
         band++;
       }

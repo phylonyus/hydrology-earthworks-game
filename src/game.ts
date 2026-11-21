@@ -8,6 +8,7 @@ import { RockView } from "./render/rockView";
 import { Stage } from "./render/stage";
 import { type Overlay, TerrainView } from "./render/terrainView";
 import { WallView } from "./render/wallView";
+import { WaterTableView } from "./render/waterTableView";
 import { WaterView } from "./render/waterView";
 import { EditHistory } from "./sim/history";
 import { buildScenario, type MapKind } from "./sim/maps";
@@ -51,6 +52,7 @@ class Session implements ToolTarget {
   readonly fallingRocks: FallingRocksView;
   readonly plants: PlantView;
   readonly walls: WallView;
+  readonly waterTable: WaterTableView;
   readonly markers: Markers;
   readonly section: CrossSectionPanel;
   readonly history: EditHistory;
@@ -79,8 +81,9 @@ class Session implements ToolTarget {
     this.fallingRocks = new FallingRocksView(this.world, this.terrain.heightAt);
     this.plants = new PlantView(this.world, this.sim.vegetation, this.terrain.heightAt);
     this.walls = new WallView(this.world, this.terrain.heightAt);
+    this.waterTable = new WaterTableView(this.world, this.sim.groundwater);
     this.markers = new Markers(this.world);
-    this.section = new CrossSectionPanel(this.world, onSectionClosed);
+    this.section = new CrossSectionPanel(this.world, this.sim.groundwater, onSectionClosed);
     this.history = new EditHistory(this.world, this.sim.vegetation);
     this.metrics = new Metrics(this.sim);
     this.milestones = new Milestones(this.sim, this.metrics);
@@ -91,6 +94,7 @@ class Session implements ToolTarget {
       this.fallingRocks.mesh,
       ...this.plants.meshes,
       this.walls.group,
+      this.waterTable.group,
       this.markers.group,
     );
     this.markers.updateSprings();
@@ -207,6 +211,7 @@ export class Game implements GameActions {
   private createSession(): Session {
     const s = new Session(this.mapKind, this.seed, this.stage.sunDir, () => this.setTool("dig"));
     s.terrain.overlay = this.overlay;
+    s.waterTable.visible = this.overlay === "watertable";
     s.terrain.contours = this.contours;
     this.stage.scene.add(s.group);
     return s;
@@ -255,6 +260,7 @@ export class Game implements GameActions {
   setOverlay(overlay: Overlay): void {
     this.overlay = overlay;
     this.session.terrain.overlay = overlay;
+    this.session.waterTable.visible = overlay === "watertable";
     this.session.surfaceDirty = true;
     this.controls.sync();
   }
@@ -392,6 +398,7 @@ export class Game implements GameActions {
       this.wallClock = 0;
       s.wallDirty = false;
       s.walls.update();
+      s.waterTable.update();
     }
     this.milestoneClock += dt;
     if (this.milestoneClock > 0.5) {

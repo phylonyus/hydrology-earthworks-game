@@ -1,4 +1,5 @@
 import { drawColumn } from "../render/strata";
+import type { Groundwater } from "../sim/groundwater";
 import type { World } from "../sim/world";
 
 export interface CellPoint {
@@ -6,7 +7,7 @@ export interface CellPoint {
   y: number;
 }
 
-/** 2D panel drawing the stratigraphy, rock and water along a line across the map. */
+/** 2D panel drawing the stratigraphy, rock, water and water tables along a line across the map. */
 export class CrossSectionPanel {
   private readonly panel = document.getElementById("section-panel")!;
   private readonly canvas = document.getElementById("section-canvas") as HTMLCanvasElement;
@@ -15,6 +16,7 @@ export class CrossSectionPanel {
 
   constructor(
     private readonly world: World,
+    private readonly groundwater: Groundwater,
     onClose: () => void,
   ) {
     document.getElementById("btn-close-section")!.addEventListener("click", () => {
@@ -60,8 +62,11 @@ export class CrossSectionPanel {
       hi = Math.max(hi, w.ground(i), w.waterLevel(i));
       lo = Math.min(lo, w.ground(i));
     }
-    // Show a few metres below the lowest surface so strata are visible, not the whole column.
-    lo -= 3;
+    // Show a few metres below the lowest surface so strata are visible, deeper if needed to
+    // include the water table (but not the whole column).
+    let table = Infinity;
+    for (const i of cells) table = Math.min(table, this.groundwater.headAt(i));
+    lo = Math.max(lo - 12, Math.min(lo - 3, table - 0.8));
     hi += 0.5;
     const pad = 18;
     const plotH = ch - pad;
@@ -73,6 +78,31 @@ export class CrossSectionPanel {
     for (let k = 0; k < samples; k++) {
       drawColumn(ctx, w, cells[k], Math.floor(k * colW), Math.ceil(colW) + 1, toPy, plotH, true);
     }
+
+    // Water tables: regional (blue) and perched (aqua), where they fall inside the plot.
+    const gw = this.groundwater;
+    const traceLine = (level: (i: number) => number, colour: string, dash: number[]) => {
+      ctx.strokeStyle = colour;
+      ctx.lineWidth = 2;
+      ctx.setLineDash(dash);
+      ctx.beginPath();
+      let drawing = false;
+      for (let k = 0; k < samples; k++) {
+        const z = level(cells[k]);
+        const px = (k + 0.5) * colW;
+        if (!Number.isFinite(z) || z < lo) {
+          drawing = false;
+          continue;
+        }
+        if (drawing) ctx.lineTo(px, toPy(z));
+        else ctx.moveTo(px, toPy(z));
+        drawing = true;
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+    };
+    traceLine((i) => gw.headAt(i), "#1d5fd1", [6, 4]);
+    traceLine((i) => gw.perched.tableAt(i), "#1fd3c4", []);
 
     // Scale bar and axis labels.
     const metres = lengthCells * w.params.dx;

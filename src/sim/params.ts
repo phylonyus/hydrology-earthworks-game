@@ -103,6 +103,16 @@ export interface SimParams {
   openWaterEvaporation: number;
 
   // --- Groundwater ---
+  /**
+   * Saturated conductivity of each class deep in the soil (m/s), combined geometrically per
+   * layer. Unlike the surface infiltration rates these span real-world orders of magnitude, so
+   * a clay lens can hold water up for months.
+   */
+  conductivity: PerClass;
+  /** Layers slower than this (m/s) perch percolating water above them. */
+  perchingConductivity: number;
+  /** Horizontal conductivity of the soil holding perched water (m/s). */
+  perchedConductivity: number;
   /** Drainable porosity of the alluvial aquifer. */
   specificYield: number;
   /** Aquifer hydraulic conductivity (m/s). */
@@ -174,6 +184,9 @@ export function defaultParams(): SimParams {
     bareSoilEvaporation: 0.35,
     openWaterEvaporation: 1.1,
 
+    conductivity: [5e-5, 5e-7, 1e-9, 1e-5, 1e-3],
+    perchingConductivity: 2e-6,
+    perchedConductivity: 2e-5,
     specificYield: 0.2,
     hydraulicConductivity: 5e-6,
     seepageRate: 2e-6,
