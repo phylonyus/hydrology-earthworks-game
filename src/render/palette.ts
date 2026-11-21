@@ -19,6 +19,26 @@ export const CURED_GRASS: RGB = [0.92, 0.8, 0.42];
 export const LITTER: RGB = [0.35, 0.36, 0.22];
 /** Tree canopy foliage. */
 export const CANOPY: RGB = [0.27, 0.45, 0.17];
+/** Darker, bluer crowns of shade-tolerant trees (box elder, ash). */
+export const LATE_CANOPY: RGB = [0.19, 0.36, 0.17];
+/** Silvery yellow-green willow leaves. */
+export const WILLOW_LEAF: RGB = [0.5, 0.6, 0.3];
+/** Cattail blades and seed heads. */
+export const REED: RGB = [0.55, 0.7, 0.3];
+export const REED_HEAD: RGB = [0.36, 0.22, 0.12];
+/** Sedge meadow: dense, dark olive tussocks. */
+export const SEDGE_GREEN: RGB = [0.3, 0.44, 0.2];
+/** Swatch per plant type (indexed like PLANT_TYPES) for the plant-community overlay and HUD. */
+export const PLANT_COLORS: readonly RGB[] = [
+  [0.86, 0.8, 0.45], // grassland: straw gold
+  [0.36, 0.62, 0.55], // sedge meadow: blue-green
+  [0.2, 0.45, 0.62], // emergent marsh: deep teal
+  [0.62, 0.6, 0.4], // desert shrub: sage
+  [0.72, 0.82, 0.3], // willow thicket: lime
+  [0.22, 0.52, 0.18], // pioneer tree: green
+  [0.12, 0.28, 0.12], // shade-tolerant tree: dark green
+];
+
 /** Weathered grey wood of standing dead trees. */
 export const SNAG: RGB = [0.52, 0.49, 0.45];
 

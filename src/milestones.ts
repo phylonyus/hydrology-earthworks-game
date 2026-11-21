@@ -1,15 +1,27 @@
 import type { Simulation } from "./sim/simulation";
-import { PLANT_TYPES, TREE } from "./sim/vegetation";
+import { CATTAIL, LATE_TREE, PLANT_TYPES, SEDGE, TREE, type Vegetation, WILLOW } from "./sim/vegetation";
 import type { Metrics } from "./sim/metrics";
 
 interface Milestone {
   /** True once the milestone has been reached. */
   reached(sim: Simulation, metrics: Metrics): boolean;
-  message: string;
+  message: string | ((sim: Simulation) => string);
 }
 
 /** Visible tree occupancy that counts as a sapling. */
 const SAPLING = 0.04;
+
+/** Cells where type k holds at least `occupancy` of its full stand. */
+function cellsWith(v: Vegetation, k: number, occupancy: number): number {
+  const b = v.biomass[k];
+  const min = occupancy * PLANT_TYPES[k].maxBiomass;
+  let n = 0;
+  for (let i = 0; i < b.length; i++) if (b[i] >= min) n++;
+  return n;
+}
+
+/** Capitalised species name of type k on this map. */
+const species = (s: Simulation, k: number) => s.vegetation.flora[k].replace(/^./, (c) => c.toUpperCase());
 
 const MILESTONES: Milestone[] = [
   {
@@ -17,13 +29,32 @@ const MILESTONES: Milestone[] = [
     reached: (_s, m) => m.recharge > 2000,
   },
   {
-    message: "🌳 The first cottonwood sapling has taken root!",
+    message: (s) => `🌳 The first ${s.vegetation.flora[TREE]} sapling has taken root!`,
+    reached: (s) => cellsWith(s.vegetation, TREE, SAPLING) > 0,
+  },
+  {
+    message: (s) => `🌿 ${species(s, WILLOW)} is sprouting along the wet banks. Beavers love it.`,
+    reached: (s) => cellsWith(s.vegetation, WILLOW, 0.1) >= 5,
+  },
+  {
+    message: "🌾 Sedges and rushes are knitting the wet ground together.",
+    reached: (s) => cellsWith(s.vegetation, SEDGE, 0.3) >= 40,
+  },
+  {
+    message: (s) => `🌾 A ${s.vegetation.flora[CATTAIL]} marsh is spreading through the shallows.`,
+    reached: (s) => cellsWith(s.vegetation, CATTAIL, 0.3) >= 30,
+  },
+  {
+    message: "🪵 Drowned trees stand as snags in the water: perches for herons and hawks.",
     reached: (s) => {
-      const b = s.vegetation.biomass[TREE];
-      const min = SAPLING * PLANT_TYPES[TREE].maxBiomass;
-      for (let i = 0; i < b.length; i++) if (b[i] > min) return true;
-      return false;
+      let n = 0;
+      for (let i = 0; i < s.vegetation.snagStems.length; i++) n += s.vegetation.snagStems[i];
+      return n * s.world.params.dx * s.world.params.dx > 5;
     },
+  },
+  {
+    message: (s) => `🍂 ${species(s, LATE_TREE)} is growing up in the shade of the ${s.vegetation.flora[TREE]}s: the forest is maturing.`,
+    reached: (s) => cellsWith(s.vegetation, LATE_TREE, 0.15) >= 10,
   },
   {
     message: "💧 A spring has emerged where the water table meets the surface!",
@@ -57,7 +88,7 @@ export class Milestones {
     for (const m of MILESTONES) {
       if (this.done.has(m) || !m.reached(this.sim, this.metrics)) continue;
       this.done.add(m);
-      out.push(m.message);
+      out.push(typeof m.message === "string" ? m.message : m.message(this.sim));
     }
     return out;
   }

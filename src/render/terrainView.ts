@@ -5,13 +5,15 @@ import { GRAIN_CLASSES, ORGANIC } from "../sim/params";
 import type { World } from "../sim/world";
 import { bsplineGlsl, displaceByHeightfield, HeightTexture, makeGridGeometry } from "./heightfieldGeometry";
 import type { Simulation } from "../sim/simulation";
-import { GRASS, PLANT_TYPES, SHRUB, TREE } from "../sim/vegetation";
+import { CATTAIL, GRASS, LATE_TREE, PLANT_TYPES, SEDGE, SHRUB, TREE, WILLOW } from "../sim/vegetation";
 import {
   divergingColor,
   GRASS_GREEN,
   CURED_GRASS,
   GRASS_STRAW,
   LITTER,
+  PLANT_COLORS,
+  SEDGE_GREEN,
   ROCK_COLOR,
   WOOD_DEBRIS_COLOR,
   type RGB,
@@ -91,6 +93,7 @@ export type Overlay =
   | "recharge"
   | "watertable"
   | "cover"
+  | "plants"
   | "humus";
 
 /** Strength of the overlay tint over the natural colours. */
@@ -164,8 +167,7 @@ export class TerrainView {
     const G = GRAIN_CLASSES;
     const veg = this.sim.vegetation;
     const grassMax = PLANT_TYPES[GRASS].maxBiomass;
-    const shrubMax = PLANT_TYPES[SHRUB].maxBiomass;
-    const treeMax = PLANT_TYPES[TREE].maxBiomass;
+    const occ = (k: number, i: number) => veg.biomass[k][i] / PLANT_TYPES[k].maxBiomass;
 
     for (let i = 0; i < w.cells; i++) {
       const s = soil.topSlot(i);
@@ -182,10 +184,13 @@ export class TerrainView {
       // Cured grass and litter lie straw-coloured through the dry season until a flood sweeps them.
       const litter = Math.min(0.85, Math.sqrt(veg.litter[i] / grassMax) * 1.1);
       if (litter > 0.02) mix(base, CURED_GRASS[0], CURED_GRASS[1], CURED_GRASS[2], litter);
-      const shrub = veg.biomass[SHRUB][i] / shrubMax;
+      // Sedge meadow and marsh: dark, dense green on wet ground.
+      const sedge = Math.min(1, Math.sqrt(occ(SEDGE, i)) * 1.1) + 0.6 * occ(CATTAIL, i);
+      if (sedge > 0.02) mix(base, SEDGE_GREEN[0], SEDGE_GREEN[1], SEDGE_GREEN[2], Math.min(0.9, sedge));
+      const shrub = occ(SHRUB, i);
       if (shrub > 0.01) mix(base, VEG_DRY[0], VEG_DRY[1], VEG_DRY[2], Math.min(0.5, shrub * 0.6));
-      const tree = veg.biomass[TREE][i] / treeMax;
-      if (tree > 0.01) mix(base, LITTER[0], LITTER[1], LITTER[2], Math.min(0.85, tree * 1.5));
+      const canopy = occ(TREE, i) + occ(LATE_TREE, i) + 0.6 * occ(WILLOW, i);
+      if (canopy > 0.01) mix(base, LITTER[0], LITTER[1], LITTER[2], Math.min(0.85, canopy * 1.5));
       const cov = w.cover[i];
 
       // Rock armour reads as grey gravel under the instanced boulders, turning to the colour
@@ -258,6 +263,29 @@ export class TerrainView {
         out[1] = 0.9 - 0.35 * w.cover[i];
         out[2] = 0.75 - 0.6 * w.cover[i];
         return 1;
+      case "plants": {
+        // The plant community you'd see from above: the tallest layer that's well established.
+        const veg = this.sim.vegetation;
+        let best = -1;
+        let bestOcc = 0.12;
+        let bestLayer = -1;
+        for (let k = 0; k < PLANT_TYPES.length; k++) {
+          const o = veg.biomass[k][i] / PLANT_TYPES[k].maxBiomass;
+          const layer = PLANT_TYPES[k].layer;
+          if (o < 0.12) continue;
+          if (layer > bestLayer || (layer === bestLayer && o > bestOcc)) {
+            best = k;
+            bestOcc = o;
+            bestLayer = layer;
+          }
+        }
+        if (best < 0) return 0;
+        const c = PLANT_COLORS[best];
+        out[0] = c[0];
+        out[1] = c[1];
+        out[2] = c[2];
+        return Math.min(1, 0.5 + bestOcc);
+      }
       case "humus": {
         if (w.soil.count[i] === 0) return 0;
         const t = Math.min(1, w.soil.topsoilFrac(i, ORGANIC) / 0.05);

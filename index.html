@@ -24,6 +24,10 @@
         <div title="Beavers move in where water lasts all year and willows or cottonwoods grow nearby"><span class="label">Beavers</span><span id="stat-beavers">none yet</span></div>
         <div title="Organic matter in the topsoil: litter from plants and silt from floods build it; it holds water and feeds growth"><span class="label">Topsoil humus</span><span id="stat-humus">0</span></div>
       </div>
+      <details class="plants-panel">
+        <summary>Plants</summary>
+        <div id="plant-list" class="stats plants"></div>
+      </details>
     </header>
 
     <section id="sim-controls" class="panel">
@@ -54,6 +58,7 @@
           <option value="recharge">Recharge (soaking down)</option>
           <option value="watertable">Water table (under ground)</option>
           <option value="cover">Plant cover</option>
+          <option value="plants">Plant communities</option>
           <option value="humus">Topsoil humus</option>
         </select>
         <button id="btn-contours" title="Contour lines every 25 cm, heavier every metre (C)">Contours</button>
@@ -79,7 +84,7 @@
       <button data-tool="smooth"><kbd>3</kbd>Smooth</button>
       <button data-tool="rock"><kbd>4</kbd>Rocks</button>
       <button data-tool="wood" title="Pour logs and branches: they pond water and catch silt better than rock, but rot and can wash out"><kbd>5</kbd>Wood</button>
-      <button data-tool="plant" title="Seed native plants: roots hold soil, stems slow water"><kbd>6</kbd>Plant</button>
+      <button data-tool="plant" title="Plant natives suited to the spot: cattail in shallow water, sedges and willow stakes on wet ground, grass and shrubs on dry ground"><kbd>6</kbd>Plant</button>
       <button data-tool="spring"><kbd>7</kbd>Spring</button>
       <button data-tool="section"><kbd>8</kbd>Section</button>
       <button id="btn-undo" title="Undo last stroke (Ctrl+Z)" aria-label="Undo">↶</button>

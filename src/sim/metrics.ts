@@ -1,6 +1,6 @@
 import type { Simulation } from "./simulation";
 import { ORGANIC } from "./params";
-import { GRASS, SHRUB, TREE } from "./vegetation";
+import { GRASS, PLANT_TYPES } from "./vegetation";
 
 /**
  * Restoration scoreboard, in the spirit of the design doc: how much is alive compared with
@@ -11,12 +11,14 @@ import { GRASS, SHRUB, TREE } from "./vegetation";
  * cures in drought, so it would swamp the lasting change. Grass is reported on its own.
  */
 export class Metrics {
-  /** Woody (shrub + tree) biomass now (kg). */
+  /** Woody (shrub, willow and tree) biomass now (kg). */
   biomass = 0;
   /** Woody biomass at the start (kg). */
   biomassStart = 0;
   /** Grass biomass now (kg). */
   grass = 0;
+  /** Living biomass per plant type now (kg). */
+  readonly byType: number[] = PLANT_TYPES.map(() => 0);
   /** Mean water-table rise since the start (m). */
   waterTableChange = 0;
   /** Water that has percolated toward the water table since the start (m³). */
@@ -55,6 +57,7 @@ export class Metrics {
     const { world, hydrology, vegetation } = this.sim;
     this.biomass = this.woody();
     this.grass = vegetation.total(GRASS);
+    for (let k = 0; k < PLANT_TYPES.length; k++) this.byType[k] = vegetation.total(k);
     this.waterTableChange = this.meanHead() - this.headStart;
     this.recharge = hydrology.budget.recharge - this.rechargeStart;
     this.soilLost = this.netExport() - this.soilLostStart;
@@ -85,7 +88,9 @@ export class Metrics {
 
   private woody(): number {
     const v = this.sim.vegetation;
-    return v.total(SHRUB) + v.total(TREE);
+    let s = 0;
+    for (let k = 0; k < PLANT_TYPES.length; k++) if (PLANT_TYPES[k].stemMass > 0) s += v.total(k);
+    return s;
   }
 
   /** Woody biomass change since the start, as a fraction of the starting amount. */

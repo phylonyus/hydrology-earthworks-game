@@ -1,5 +1,5 @@
 import { GRAIN_CLASSES, type PerClass } from "./params";
-import { GRASS, PLANT_TYPES, SHRUB, type Vegetation } from "./vegetation";
+import { CATTAIL, GRASS, PLANT_TYPES, SEDGE, SHRUB, type Vegetation, WILLOW } from "./vegetation";
 import type { World } from "./world";
 
 /** Texture of soil the player places with the fill tool (compacted loam). */
@@ -164,23 +164,42 @@ export function smooth(world: World, cx: number, cy: number, radius: number, str
   }
 }
 
+/** Water deeper than this is too deep to plant in (m). */
+const PLANTABLE_DEPTH = 0.8;
+/** A willow stake (a cut stem pushed into wet ground) starts this many times a seedling's size. */
+const STAKE = 20;
+
 /**
- * Seed and plant natives (not on rock or under water): mostly grass, plus shrub seedlings.
- * `amount` is the fraction of a full grass stand added at the brush centre. They still need
- * water to survive.
+ * Plant natives suited to the spot (not on rock): cattail plugs in shallow water; sedge plugs
+ * and willow stakes on wet ground; grass seed and shrub seedlings on dry ground. `amount` is
+ * the fraction of a full herb stand added at the brush centre. They still need water to survive.
  */
 export function plant(world: World, vegetation: Vegetation, cx: number, cy: number, radius: number, amount: number): void {
-  const grass = vegetation.biomass[GRASS];
-  const shrub = vegetation.biomass[SHRUB];
-  const grassMax = PLANT_TYPES[GRASS].maxBiomass;
-  const shrubMax = PLANT_TYPES[SHRUB].maxBiomass;
+  const add = (k: number, i: number, share: number) => {
+    const t = PLANT_TYPES[k];
+    const b = vegetation.biomass[k];
+    const kg = Math.min(t.maxBiomass - b[i], share * t.maxBiomass);
+    if (kg <= 0) return;
+    if (t.stemMass <= 0) {
+      b[i] += kg;
+      return;
+    }
+    // Woody plantings start in the understory (they join the stand as they grow).
+    vegetation.regenBiomass[k][i] += kg;
+    vegetation.regenStems[k][i] += kg / (t.seedlingMass * (k === WILLOW ? STAKE : 1));
+  };
   forEachInBrush(world, cx, cy, radius, (i, wgt) => {
-    if (world.rock[i] > 0.05 || world.surfaceDepth(i) > 0.05) return;
-    grass[i] = Math.min(grassMax, grass[i] + amount * wgt * grassMax);
-    const seedlings = Math.min(shrubMax - shrub[i], amount * wgt * shrubMax * 0.02);
-    if (seedlings <= 0) return;
-    shrub[i] += seedlings;
-    vegetation.stems[SHRUB][i] += seedlings / PLANT_TYPES[SHRUB].seedlingMass;
+    const depth = world.surfaceDepth(i);
+    if (world.rock[i] > 0.05 || depth > PLANTABLE_DEPTH) return;
+    const a = amount * wgt;
+    if (depth > 0.05) add(CATTAIL, i, a * 0.5);
+    else if (vegetation.isWet(i)) {
+      add(SEDGE, i, a);
+      add(WILLOW, i, a * 0.02);
+    } else {
+      add(GRASS, i, a);
+      add(SHRUB, i, a * 0.02);
+    }
   });
   vegetation.updateCover();
 }

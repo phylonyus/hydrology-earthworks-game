@@ -137,8 +137,6 @@ export interface SimParams {
   // --- Vegetation ---
   /** Bed shear (Pa) above which flow strips grass; woodier types tolerate multiples of it. */
   vegScourShear: number;
-  /** Burial depth (m) that smothers small plants. */
-  vegBurialDepth: number;
   /** Added critical shear (Pa) at full cover, from root cohesion. */
   vegCohesion: number;
   /** Settling speed-up among plant stems, per unit of plant Manning's n (1 + this·n). */
@@ -212,7 +210,6 @@ export function defaultParams(): SimParams {
     seepageRate: 2e-6,
 
     vegScourShear: 8,
-    vegBurialDepth: 0.12,
     vegCohesion: 6,
     vegSedimentTrap: 10,
     vegInfiltration: 2,

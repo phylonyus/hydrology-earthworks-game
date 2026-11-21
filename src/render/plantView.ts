@@ -1,11 +1,24 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { hash2 } from "../sim/noise";
-import { crownWidth, expectedAt, SHRUB_SALT, shrubHeight, shrubWidth, SLOT, spotAt, TREE_SALT, treeHeight } from "../sim/stands";
-import { SHRUB, TREE, type Vegetation } from "../sim/vegetation";
+import {
+  crownWidth,
+  occupant,
+  REED_SALT,
+  SHRUB_SALT,
+  shrubHeight,
+  shrubWidth,
+  SLOT,
+  spotAt,
+  TREE_SALT,
+  treeHeight,
+  willowHeight,
+  willowWidth,
+} from "../sim/stands";
+import { CATTAIL, LATE_TREE, PLANT_TYPES, SHRUB, TREE, type Vegetation, WILLOW } from "../sim/vegetation";
 import type { World } from "../sim/world";
 import { sceneX, sceneZ } from "./heightfieldGeometry";
-import { CANOPY, SNAG, VEG_DRY, VEG_LUSH } from "./palette";
+import { CANOPY, LATE_CANOPY, REED, REED_HEAD, SNAG, VEG_DRY, VEG_LUSH, WILLOW_LEAF } from "./palette";
 
 /** A lumpy, slightly flattened clump: an icosphere pushed in and out per vertex. */
 function clumpGeometry(radius: number, salt: number): THREE.BufferGeometry {
@@ -104,12 +117,52 @@ function snagGeometry(): THREE.BufferGeometry {
   return mergeGeometries(flat)!;
 }
 
+/** Unit-height willow clump: several upright, narrow leafy masses on thin stems. */
+function willowGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  for (const [x, z, h, s] of [
+    [0, 0, 0.62, 0],
+    [0.24, 0.1, 0.5, 1],
+    [-0.2, 0.16, 0.46, 2],
+    [0.04, -0.24, 0.48, 3],
+    [-0.16, -0.14, 0.42, 4],
+  ]) {
+    parts.push(paint(clumpGeometry(0.2, 10 + s).scale(1, 1.6, 1).translate(x, h, z).toNonIndexed(), 1, 1, 1));
+    parts.push(paint(new THREE.CylinderGeometry(0.008, 0.014, h, 4).translate(x * 0.6, h / 2, z * 0.6).toNonIndexed(), 0.55, 0.42, 0.3));
+  }
+  for (const p of parts) p.deleteAttribute("uv");
+  return mergeGeometries(parts)!;
+}
+
+/** Unit-height cattail clump: a fan of blades and a few brown seed heads, coloured per vertex. */
+function reedGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  for (let k = 0; k < 14; k++) {
+    const a = (k / 14) * Math.PI * 2 + hash2(k, 2, 77);
+    const h = 0.7 + 0.3 * hash2(k, 1, 77);
+    const r = 0.05 + 0.12 * hash2(k, 3, 77);
+    const blade = new THREE.ConeGeometry(0.045, h, 3).translate(0, h / 2, 0);
+    blade.rotateZ(0.22 * Math.cos(a)).rotateX(0.22 * Math.sin(a)).translate(r * Math.cos(a), 0, r * Math.sin(a));
+    parts.push(paint(blade.toNonIndexed(), REED[0], REED[1], REED[2]));
+  }
+  for (let k = 0; k < 3; k++) {
+    const a = (k / 3) * Math.PI * 2 + 0.5;
+    const head = new THREE.CylinderGeometry(0.022, 0.022, 0.13, 5).translate(0.05 * Math.cos(a), 0.78, 0.05 * Math.sin(a));
+    parts.push(paint(head.toNonIndexed(), REED_HEAD[0], REED_HEAD[1], REED_HEAD[2]));
+  }
+  for (const p of parts) p.deleteAttribute("uv");
+  return mergeGeometries(parts)!;
+}
+
+/** Young trees smaller than this (kg, about knee high) aren't drawn. */
+const SAPLING_KG = 0.3;
+
 /** The unit tree geometry's crown is about this wide. */
 const TREE_UNIT_WIDTH = 0.75;
 
 /**
- * Place a tree of `kg` at a stand spot: its matrix (in `d`) and canopy colour. Shared with the
- * felling animation, so the tree that falls is the one that stood there.
+ * Place a tree of type `type` and `kg` at a stand spot: its matrix (in `d`) and canopy colour.
+ * Shared with the felling animation, so the tree that falls is the one that stood there.
  */
 export function placeTree(
   world: World,
@@ -118,15 +171,19 @@ export function placeTree(
   ground: number,
   d: THREE.Object3D,
   color: THREE.Color,
+  type = TREE,
 ): void {
   const dx = world.params.dx;
-  const wide = (crownWidth(kg) / TREE_UNIT_WIDTH) * (0.9 + 0.2 * hash2(spot.sx, spot.sy, 8));
+  // Shade-tolerant trees spread rounder, darker crowns.
+  const late = type === LATE_TREE;
+  const wide = (crownWidth(kg) / TREE_UNIT_WIDTH) * (0.9 + 0.2 * hash2(spot.sx, spot.sy, 8)) * (late ? 1.15 : 1);
   d.position.set(sceneX(spot.x, world.width, dx), ground - 0.05, sceneZ(spot.y, world.height, dx));
   d.rotation.set(0, hash2(spot.sx, spot.sy, 7) * Math.PI * 2, 0);
-  d.scale.set(wide, treeHeight(kg), wide);
+  d.scale.set(wide, treeHeight(kg) * (late ? 0.9 : 1), wide);
   d.updateMatrix();
   const v = 1.05 + 0.25 * hash2(spot.sx, spot.sy, 9);
-  color.setRGB(CANOPY[0] * v, CANOPY[1] * v, CANOPY[2] * v, THREE.SRGBColorSpace);
+  const c = late ? LATE_CANOPY : CANOPY;
+  color.setRGB(c[0] * v, c[1] * v, c[2] * v, THREE.SRGBColorSpace);
 }
 
 /** Trunk radius at the base of a tree of `kg` (m), for stumps. */
@@ -135,8 +192,10 @@ export function trunkRadius(kg: number): number {
 }
 
 /**
- * Instanced shrubs, riparian trees and snags. Each stands at a fixed spot (see stands.ts),
- * present when the local stem density says one should be, sized by the mean plant there.
+ * Instanced plants: shrubs and willows share the shrub spots, cottonwoods, shade-tolerant
+ * trees and snags share the canopy spots (see stands.ts), and cattail clumps stand in the
+ * marsh. Each is present when the local stem density (or cover, for cattails) says one should
+ * be, sized by the mean plant there.
  */
 export class PlantView {
   readonly meshes: THREE.InstancedMesh[];
@@ -144,10 +203,16 @@ export class PlantView {
   showTrees = true;
   private readonly cut = { value: new THREE.Vector4(0, 0, 0, 0) };
   private readonly shrubs: THREE.InstancedMesh;
+  private readonly willows: THREE.InstancedMesh;
+  private readonly reeds: THREE.InstancedMesh;
   private readonly trees: THREE.InstancedMesh;
   private readonly snags: THREE.InstancedMesh;
   private readonly dummy = new THREE.Object3D();
   private readonly color = new THREE.Color();
+  /** Per spot: stand shrubs, stand willows, then their understory saplings. */
+  private readonly shrubDensity = new Float32Array(4);
+  /** Per spot: stand trees of both kinds, their understory saplings, then snags. */
+  private readonly canopyDensity = new Float32Array(5);
 
   constructor(
     private readonly world: World,
@@ -158,10 +223,12 @@ export class PlantView {
     const spots = Math.ceil(world.width / SLOT) * Math.ceil(world.height / SLOT);
     const shrubGeo = clumpGeometry(0.5, 0).translate(0, 0.3, 0).scale(1, 0.8, 1);
     this.shrubs = this.makeMesh(shrubGeo, spots, false);
+    this.willows = this.makeMesh(willowGeometry(), spots, true);
+    this.reeds = this.makeMesh(reedGeometry(), spots, true);
     this.trees = this.makeMesh(treeGeometry(), spots, true);
     this.snags = this.makeMesh(snagGeometry(), spots, false);
     (this.snags.material as THREE.MeshStandardMaterial).color.setRGB(SNAG[0], SNAG[1], SNAG[2], THREE.SRGBColorSpace);
-    this.meshes = [this.shrubs, this.trees, this.snags];
+    this.meshes = [this.shrubs, this.willows, this.reeds, this.trees, this.snags];
   }
 
   private makeMesh(geo: THREE.BufferGeometry, count: number, vertexColors: boolean): THREE.InstancedMesh {
@@ -195,53 +262,97 @@ export class PlantView {
 
   update(): void {
     this.updateShrubs();
+    this.updateReeds();
     this.trees.visible = this.snags.visible = this.showTrees;
     if (this.showTrees) this.updateTrees();
+  }
+
+  /** Put the dummy at a spot on the ground, turned and scaled. */
+  private stand(s: { sx: number; sy: number; x: number; y: number; i: number }, wide: number, high: number, sink = 0.05): void {
+    const w = this.world;
+    const d = this.dummy;
+    d.position.set(sceneX(s.x, w.width, w.params.dx), this.surfaceAt(s.i) - sink, sceneZ(s.y, w.height, w.params.dx));
+    d.rotation.set(0, hash2(s.sx, s.sy, 7) * Math.PI * 2, 0);
+    d.scale.set(wide, high, wide);
+    d.updateMatrix();
   }
 
   private updateShrubs(): void {
     const w = this.world;
     const veg = this.vegetation;
-    const b = veg.biomass[SHRUB];
-    const n = veg.stems[SHRUB];
     const cap = w.params.moistureCapacity;
-    const dx = w.params.dx;
-    const d = this.dummy;
-    const mesh = this.shrubs;
-    let count = 0;
+    const density = this.shrubDensity;
+    let shrubs = 0;
+    let willows = 0;
     for (let sy = 0; sy * SLOT < w.height; sy++) {
       for (let sx = 0; sx * SLOT < w.width; sx++) {
         const s = spotAt(w, sx, sy, SHRUB_SALT);
         const i = s.i;
-        if (n[i] <= 0 || s.rank >= expectedAt(w, n[i]) || w.surfaceDepth(i) > 0.05) continue;
-        const kg = b[i] / n[i];
-        const wide = shrubWidth(kg) * (0.85 + 0.3 * hash2(sx, sy, 8));
-        d.position.set(sceneX(s.x, w.width, dx), this.surfaceAt(i) - 0.05, sceneZ(s.y, w.height, dx));
-        d.rotation.set(0, hash2(sx, sy, 7) * Math.PI * 2, 0);
-        d.scale.set(wide, shrubHeight(kg) / 0.7, wide);
-        d.updateMatrix();
-        mesh.setMatrixAt(count, d.matrix);
+        density[0] = veg.stems[SHRUB][i];
+        density[1] = veg.stems[WILLOW][i];
+        density[2] = veg.regenStems[SHRUB][i];
+        density[3] = veg.regenStems[WILLOW][i];
+        const which = occupant(w, s.rank, density);
+        if (which < 0) continue;
+        const v = 1.05 + 0.25 * hash2(sx, sy, 9);
+        const young = which >= 2;
+        const pool = young ? veg.regenBiomass : veg.biomass;
+        if (which % 2 === 1) {
+          // Willows stand in water too.
+          const kg = pool[WILLOW][i] / density[which];
+          this.stand(s, willowWidth(kg) * (0.85 + 0.3 * hash2(sx, sy, 8)), willowHeight(kg), 0.1);
+          this.willows.setMatrixAt(willows, this.dummy.matrix);
+          this.color.setRGB(WILLOW_LEAF[0] * v, WILLOW_LEAF[1] * v, WILLOW_LEAF[2] * v, THREE.SRGBColorSpace);
+          this.willows.setColorAt(willows++, this.color);
+          continue;
+        }
+        if (w.surfaceDepth(i) > 0.05) continue;
+        const kg = pool[SHRUB][i] / density[which];
+        this.stand(s, shrubWidth(kg) * (0.85 + 0.3 * hash2(sx, sy, 8)), shrubHeight(kg) / 0.7);
+        this.shrubs.setMatrixAt(shrubs, this.dummy.matrix);
         // Shrubs read a touch greyer and brighter than the ground tint (sage-like).
         const lush = Math.min(1, w.moisture[i] / cap);
-        const v = 1.05 + 0.25 * hash2(sx, sy, 9);
         const r = VEG_DRY[0] + (VEG_LUSH[0] - VEG_DRY[0]) * lush;
         const g = VEG_DRY[1] + (VEG_LUSH[1] - VEG_DRY[1]) * lush;
         const bl = VEG_DRY[2] + (VEG_LUSH[2] - VEG_DRY[2]) * lush;
         this.color.setRGB((r * 0.85 + 0.08) * v, (g * 0.85 + 0.1) * v, (bl * 0.85 + 0.08) * v, THREE.SRGBColorSpace);
-        mesh.setColorAt(count, this.color);
-        count++;
+        this.shrubs.setColorAt(shrubs++, this.color);
       }
     }
-    finish(mesh, count);
+    finish(this.shrubs, shrubs);
+    finish(this.willows, willows);
   }
 
-  /** Trees, and the snags of dead ones at the same spots: the lowest ranks hold the living. */
+  /** Cattail clumps: one per spot where the marsh is thick enough, taller where it is lush. */
+  private updateReeds(): void {
+    const w = this.world;
+    const veg = this.vegetation;
+    const b = veg.biomass[CATTAIL];
+    const max = PLANT_TYPES[CATTAIL].maxBiomass;
+    let n = 0;
+    for (let sy = 0; sy * SLOT < w.height; sy++) {
+      for (let sx = 0; sx * SLOT < w.width; sx++) {
+        const s = spotAt(w, sx, sy, REED_SALT);
+        const occ = b[s.i] / max;
+        if (s.rank >= occ * 1.6) continue;
+        const high = (1.3 + 1.1 * Math.min(1, occ)) * (0.85 + 0.3 * hash2(sx, sy, 8));
+        this.stand(s, high * 1.1, high, 0.02);
+        this.reeds.setMatrixAt(n, this.dummy.matrix);
+        // Green while growing, tan when the marsh dries out.
+        const green = veg.isWet(s.i) ? 1 : 0.3;
+        const v = (0.9 + 0.2 * hash2(sx, sy, 9)) * (0.8 + 0.2 * green);
+        this.color.setRGB(v * (1.25 - 0.25 * green), v, v * (1.1 - 0.2 * green), THREE.SRGBColorSpace);
+        this.reeds.setColorAt(n++, this.color);
+      }
+    }
+    finish(this.reeds, n);
+  }
+
+  /** Trees of both kinds, and the snags of dead ones at the same spots: the living hold the lowest ranks. */
   private updateTrees(): void {
     const w = this.world;
     const veg = this.vegetation;
-    const b = veg.biomass[TREE];
-    const n = veg.stems[TREE];
-    const dx = w.params.dx;
+    const density = this.canopyDensity;
     const d = this.dummy;
     let trees = 0;
     let snags = 0;
@@ -249,24 +360,27 @@ export class PlantView {
       for (let sx = 0; sx * SLOT < w.width; sx++) {
         const s = spotAt(w, sx, sy, TREE_SALT);
         const i = s.i;
-        const living = n[i] > 0 ? expectedAt(w, n[i]) : 0;
-        if (s.rank < living) {
-          placeTree(w, s, b[i] / n[i], this.surfaceAt(i), d, this.color);
+        density[0] = veg.stems[TREE][i];
+        density[1] = veg.stems[LATE_TREE][i];
+        density[2] = veg.regenStems[TREE][i];
+        density[3] = veg.regenStems[LATE_TREE][i];
+        density[4] = veg.snagStems[i];
+        const which = occupant(w, s.rank, density);
+        if (which < 0) continue;
+        if (which < 4) {
+          const k = which % 2 === 0 ? TREE : LATE_TREE;
+          const pool = which < 2 ? veg.biomass : veg.regenBiomass;
+          const kg = pool[k][i] / density[which];
+          // Seedlings too small to see from above aren't drawn.
+          if (kg < SAPLING_KG) continue;
+          placeTree(w, s, kg, this.surfaceAt(i), d, this.color, k);
           this.trees.setMatrixAt(trees, d.matrix);
-          this.trees.setColorAt(trees, this.color);
-          trees++;
+          this.trees.setColorAt(trees++, this.color);
           continue;
         }
-        const ns = veg.snagStems[i];
-        if (ns <= 0 || s.rank >= living + expectedAt(w, ns)) continue;
-        const kg = veg.snags[i] / ns;
-        const wide = (crownWidth(kg) / TREE_UNIT_WIDTH) * 0.8;
-        d.position.set(sceneX(s.x, w.width, dx), this.surfaceAt(i) - 0.1, sceneZ(s.y, w.height, dx));
-        d.rotation.set(0, hash2(sx, sy, 7) * Math.PI * 2, 0);
-        d.scale.set(wide, treeHeight(kg) * 0.9, wide);
-        d.updateMatrix();
-        this.snags.setMatrixAt(snags, d.matrix);
-        snags++;
+        const kg = veg.snags[i] / density[4];
+        this.stand(s, (crownWidth(kg) / TREE_UNIT_WIDTH) * 0.8, treeHeight(kg) * 0.9, 0.1);
+        this.snags.setMatrixAt(snags++, d.matrix);
       }
     }
     finish(this.trees, trees);

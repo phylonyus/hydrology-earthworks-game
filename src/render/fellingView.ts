@@ -76,7 +76,7 @@ export class FellingView {
       if (this.falling.length >= MAX_FALLING) break;
       const i = Math.round(f.y) * w.width + Math.round(f.x);
       const color = new THREE.Color();
-      placeTree(w, f, f.kg, this.surfaceAt(i), this.d, color);
+      placeTree(w, f, f.kg, this.surfaceAt(i), this.d, color, f.type);
       const dir = new THREE.Vector3(Math.cos(f.angle), 0, Math.sin(f.angle));
       this.falling.push({
         matrix: this.d.matrix.clone(),

@@ -30,6 +30,8 @@ export interface ControlState {
   overlay: Overlay;
   contours: boolean;
   trees: boolean;
+  /** The map's plants: species, what they are, and their swatch (CSS colour). */
+  flora: Array<{ species: string; kind: string; color: string }>;
   tool: Tool;
   brush: number;
   map: MapKind;
@@ -63,9 +65,11 @@ export interface Stats {
   humusStart: number;
   beaverFamilies: number;
   beavers: number;
+  /** Living biomass per plant type (kg), indexed like ControlState.flora. */
+  plants: number[];
 }
 
-const OVERLAYS: Overlay[] = ["none", "erosion", "depth", "speed", "sediment", "moisture", "recharge", "watertable", "cover", "humus"];
+const OVERLAYS: Overlay[] = ["none", "erosion", "depth", "speed", "sediment", "moisture", "recharge", "watertable", "cover", "plants", "humus"];
 const TOOLS: Tool[] = ["dig", "fill", "smooth", "rock", "wood", "plant", "spring", "section"];
 
 const LEGENDS: Partial<Record<Overlay, { ramp: string; lo: string; hi: string }>> = {
@@ -115,6 +119,8 @@ export class Controls {
   private readonly mapSelect = $<HTMLSelectElement>("map");
   private bannerTimer = 0;
   private readonly bannerQueue: { text: string; seconds: number }[] = [];
+
+  private flora: ControlState["flora"] = [];
 
   constructor(private readonly actions: GameActions, private readonly state: () => ControlState) {
     $("btn-pause").addEventListener("click", () => actions.togglePause());
@@ -210,9 +216,16 @@ export class Controls {
     this.overlaySelect.value = s.overlay;
     this.brushInput.value = String(s.brush);
     const legend = LEGENDS[s.overlay];
-    $("legend").innerHTML = legend
-      ? `<div class="ramp" style="background:${legend.ramp}"></div><div class="ends"><span>${legend.lo}</span><span>${legend.hi}</span></div>`
-      : "";
+    if (s.overlay === "plants") {
+      $("legend").innerHTML = s.flora
+        .map((f) => `<div class="swatch-row" title="${f.kind}"><span class="swatch" style="background:${f.color}"></span>${f.species}</div>`)
+        .join("");
+    } else {
+      $("legend").innerHTML = legend
+        ? `<div class="ramp" style="background:${legend.ramp}"></div><div class="ends"><span>${legend.lo}</span><span>${legend.hi}</span></div>`
+        : "";
+    }
+    this.flora = s.flora;
   }
 
   showStats(st: Stats): void {
@@ -241,6 +254,18 @@ export class Controls {
     $("stat-humus").classList.toggle("down", humusChange < -0.005);
     $("stat-beavers").textContent =
       st.beaverFamilies === 0 ? "none yet" : `${st.beaverFamilies} ${st.beaverFamilies === 1 ? "family" : "families"} · ${st.beavers}`;
+    // Plants on the map: species and what they are, biggest first.
+    const rows = st.plants
+      .map((kg, k) => ({ kg, f: this.flora[k] }))
+      .filter((r) => r.f && r.kg >= 1)
+      .sort((a, b) => b.kg - a.kg)
+      .map(
+        (r) =>
+          `<div><span class="label"><span class="swatch" style="background:${r.f.color}"></span>${r.f.species} <span class="kind">${r.f.kind}</span></span><span>${formatMass(r.kg)}</span></div>`,
+      )
+      .join("");
+    const list = $("plant-list");
+    if (list.innerHTML !== rows) list.innerHTML = rows;
   }
 
   /** Briefly show a message across the top of the screen. */

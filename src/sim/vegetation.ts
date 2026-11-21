@@ -1,13 +1,21 @@
 import { addLoose } from "./edits";
+import { type Flora, VALLEY_FLORA } from "./flora";
 import type { Groundwater } from "./groundwater";
 import { GRAIN_CLASSES, ORGANIC } from "./params";
 import type { World } from "./world";
 
 const DAY = 86400;
 
+/** Vertical layers: herbs under shrubs under trees. Plants share space with their own layer and are shaded by the ones above. */
+export const HERB = 0;
+export const SHRUB_LAYER = 1;
+export const CANOPY = 2;
+
 /** Traits of a plant functional type. Rates are per day. */
 export interface PlantType {
+  /** What it is, whatever the map: "pioneer tree", "sedge meadow". */
   name: string;
+  layer: typeof HERB | typeof SHRUB_LAYER | typeof CANOPY;
   /** Biomass at full occupancy of a cell (kg/m²). */
   maxBiomass: number;
   /** Relative growth rate with ample water. */
@@ -17,6 +25,11 @@ export interface PlantType {
    * as seedlings per m² (each seedlingMass).
    */
   establishment: number;
+  /**
+   * Spread by runners, rhizomes or root suckers into neighbouring cells, per day under full
+   * pressure (as for `establishment`). Unlike seedlings these need no bare, moist seedbed.
+   */
+  clonal: number;
   /** Relative die-back rate under full water stress. */
   dieback: number;
   /** Rooting depth (m): groundwater within reach supplies water. */
@@ -27,6 +40,13 @@ export interface PlantType {
   establishMoisture: number;
   /** How much of its water can come from groundwater (0 = soil only, 1 = phreatophyte). */
   groundwaterUse: number;
+  /**
+   * Growth and seedlings in deep shade, relative to full sun (0 = needs open sky, 1 = indifferent).
+   * Pioneers can't replace themselves under their own canopy; shade-tolerant plants can.
+   */
+  shadeTolerance: number;
+  /** How much a full stand shades the layers below (0..1). */
+  canopyClosure: number;
   /** Contribution to ground cover per kg/m². */
   coverPerKg: number;
   /** Seed dispersal radius (cells). */
@@ -35,6 +55,8 @@ export interface PlantType {
   seedRain: number;
   /** Multiple of the base scour shear the plants withstand. */
   scourTolerance: number;
+  /** Fresh sediment (m) that smothers them. */
+  burialDepth: number;
   /** Fraction of PET transpired at full occupancy without stress. */
   transpiration: number;
   /** Manning's n added to flow at full occupancy: stems, trunks and the debris they catch. */
@@ -51,84 +73,253 @@ export interface PlantType {
    * fast each plant can grow; humus speeds it).
    */
   maturity: number;
+  /** Woody plants: years full-grown plants live (they die of age at 1/lifespan a year). 0 = no limit. */
+  lifespan: number;
   /** Days of waterlogged roots (standing water or a water table at the surface) before plants suffer. */
   floodTolerance: number;
-  /** Relative die-off per day once well past that. */
+  /** Standing water (m) the plants live in indefinitely: emergents. Deeper drowns them. */
+  maxDepth: number;
+  /** Relative die-off per day once well past either limit. */
   floodKill: number;
+  /** How much beavers want it (0 = not food). */
+  beaverFood: number;
 }
 
-/**
- * Plant functional types, from fast and shallow to slow and deep. Order matters: later
- * (taller) types overtop earlier ones, so they compete only with types at or after them.
- */
+/** Plant functional types. Order matters only within the loop: taller layers grow first. */
 export const PLANT_TYPES: readonly PlantType[] = [
   {
-    name: "grass",
+    name: "grassland",
+    layer: HERB,
     maxBiomass: 0.4,
     growth: 0.25,
     establishment: 0.05,
+    clonal: 0,
     dieback: 0.03,
     rootDepth: 0.5,
     moistureRange: [0.12, 0.6],
     establishMoisture: 0.3,
     groundwaterUse: 0,
+    shadeTolerance: 0.25,
+    canopyClosure: 0,
     coverPerKg: 4,
     seedRadius: 8,
     seedRain: 0.03, // a persistent soil seed bank: annuals germinate after good rains
     scourTolerance: 1,
+    burialDepth: 0.12,
     transpiration: 0.8,
     roughness: 0.03,
     stemMass: 0,
     seedlingMass: 0,
     maturity: 0,
+    lifespan: 0,
     floodTolerance: 20,
+    maxDepth: Infinity,
     floodKill: 0.05,
+    beaverFood: 0,
   },
   {
-    name: "shrub",
+    // Sedges and rushes: tussocks and dense rhizome mats on saturated ground. Their roots knit
+    // wet banks together like nothing else.
+    name: "sedge meadow",
+    layer: HERB,
+    maxBiomass: 0.8,
+    growth: 0.06,
+    establishment: 0.004,
+    clonal: 0.01,
+    dieback: 0.02,
+    rootDepth: 0.6,
+    moistureRange: [0.55, 0.9],
+    establishMoisture: 0.75,
+    groundwaterUse: 1,
+    shadeTolerance: 0.4,
+    canopyClosure: 0,
+    coverPerKg: 3,
+    seedRadius: 4,
+    seedRain: 0.01, // seeds ride floods and the feet of birds
+    scourTolerance: 3,
+    burialDepth: 0.25,
+    transpiration: 0.9,
+    roughness: 0.06,
+    stemMass: 0,
+    seedlingMass: 0,
+    maturity: 0,
+    lifespan: 0,
+    floodTolerance: Infinity,
+    maxDepth: 0.3,
+    floodKill: 0.03,
+    beaverFood: 0,
+  },
+  {
+    // Cattails and bulrushes: emergents rooted under standing water, spreading by rhizome.
+    name: "emergent marsh",
+    layer: SHRUB_LAYER,
+    maxBiomass: 2,
+    growth: 0.05,
+    establishment: 0.003,
+    clonal: 0.015,
+    dieback: 0.03,
+    rootDepth: 0.4,
+    moistureRange: [0.8, 1],
+    establishMoisture: 0.95,
+    groundwaterUse: 1,
+    shadeTolerance: 0.1,
+    canopyClosure: 0.3,
+    coverPerKg: 1.5,
+    seedRadius: 6,
+    seedRain: 0.01, // fluffy seed heads blow far
+    scourTolerance: 2,
+    burialDepth: 0.4,
+    transpiration: 1.2,
+    roughness: 0.15, // dense stems: water slows and drops its silt
+    stemMass: 0,
+    seedlingMass: 0,
+    maturity: 0,
+    lifespan: 0,
+    floodTolerance: Infinity,
+    maxDepth: 1,
+    floodKill: 0.03,
+    beaverFood: 0,
+  },
+  {
+    name: "desert shrub",
+    layer: SHRUB_LAYER,
     maxBiomass: 2.5,
     growth: 0.004,
     establishment: 0.0008,
+    clonal: 0,
     dieback: 0.0005, // creosote and saltbush sit out droughts
     rootDepth: 3.5,
     moistureRange: [0.04, 0.35],
     establishMoisture: 0.35,
     groundwaterUse: 0.5,
+    shadeTolerance: 0.2,
+    canopyClosure: 0.5,
     coverPerKg: 0.7,
     seedRadius: 4,
     seedRain: 0.003,
     scourTolerance: 2.5,
+    burialDepth: 0.48,
     transpiration: 0.5,
     roughness: 0.08,
     stemMass: 12,
     seedlingMass: 0.02,
     maturity: 10,
+    lifespan: 0,
     floodTolerance: 15,
+    maxDepth: Infinity,
     floodKill: 0.05,
+    beaverFood: 0.3,
   },
   {
-    name: "tree",
+    // Willows: thickets of whippy stems on wet banks. Flooding, burial and cutting only make
+    // them sprout again; beavers' favourite food.
+    name: "willow thicket",
+    layer: SHRUB_LAYER,
+    maxBiomass: 6,
+    growth: 0.01,
+    establishment: 0.02,
+    clonal: 0.004,
+    dieback: 0.004,
+    rootDepth: 2.5,
+    moistureRange: [0.45, 0.9],
+    establishMoisture: 0.5,
+    groundwaterUse: 1,
+    shadeTolerance: 0.1,
+    canopyClosure: 0.8,
+    coverPerKg: 0.5,
+    seedRadius: 5,
+    seedRain: 0.02,
+    scourTolerance: 5,
+    burialDepth: 1.5,
+    transpiration: 1,
+    roughness: 0.25, // flexible stems lie down and trap everything
+    stemMass: 40,
+    seedlingMass: 0.03,
+    maturity: 8,
+    lifespan: 0, // they renew themselves from the root
+    floodTolerance: 150,
+    maxDepth: Infinity,
+    floodKill: 0.015,
+    beaverFood: 1,
+  },
+  {
+    // Cottonwoods: the pioneer tree of bare, moist bars. Fast-growing and short-lived, and their
+    // seedlings can't stand shade, so they never replace themselves under their own canopy.
+    name: "pioneer tree",
+    layer: CANOPY,
     maxBiomass: 20,
     growth: 0.008,
     establishment: 0.03,
+    clonal: 0,
     dieback: 0.006,
     rootDepth: 4.5,
     moistureRange: [0.5, 1],
     establishMoisture: 0.45, // moist bars for the week after a flood, longer by ponds
     groundwaterUse: 1,
+    shadeTolerance: 0.05,
+    canopyClosure: 0.9,
     coverPerKg: 0.15,
     seedRadius: 5,
-    seedRain: 0.02, // cottonwood/willow fluff arrives on wind and floods
+    seedRain: 0.02, // cottonwood fluff arrives on wind and floods
     scourTolerance: 4,
+    burialDepth: 1,
     transpiration: 1,
     roughness: 0.2, // a riparian thicket: water slows right down and goes around
     stemMass: 1200, // a ~13 m cottonwood: ~170 trees/ha in a full stand
     seedlingMass: 0.05,
     maturity: 40, // on bare sand; ~25 years in humus-rich soil
+    lifespan: 90,
     floodTolerance: 60, // a season of flooded roots; a permanent pond kills them
+    maxDepth: Infinity,
     floodKill: 0.02,
+    beaverFood: 0.7,
+  },
+  {
+    // Box elder and ash: slower, shade-tolerant trees whose seedlings wait under the pioneers
+    // and take over as they die: the mature floodplain forest.
+    name: "shade-tolerant tree",
+    layer: CANOPY,
+    maxBiomass: 22,
+    growth: 0.006,
+    establishment: 0.006,
+    clonal: 0,
+    dieback: 0.005,
+    rootDepth: 3,
+    moistureRange: [0.35, 0.8],
+    establishMoisture: 0.3,
+    groundwaterUse: 0.7,
+    shadeTolerance: 0.75,
+    canopyClosure: 0.95,
+    coverPerKg: 0.18,
+    seedRadius: 6,
+    seedRain: 0.004, // winged seeds from upstream
+    scourTolerance: 3,
+    burialDepth: 0.6,
+    transpiration: 0.9,
+    roughness: 0.18,
+    stemMass: 800,
+    seedlingMass: 0.03,
+    maturity: 55,
+    lifespan: 120,
+    floodTolerance: 30,
+    maxDepth: Infinity,
+    floodKill: 0.025,
+    beaverFood: 0.5,
   },
 ];
+
+export const GRASS = 0;
+export const SEDGE = 1;
+export const CATTAIL = 2;
+export const SHRUB = 3;
+export const WILLOW = 4;
+export const TREE = 5;
+export const LATE_TREE = 6;
+/** Types in each layer. */
+const LAYER_TYPES = [HERB, SHRUB_LAYER, CANOPY].map((layer) => PLANT_TYPES.map((_, k) => k).filter((k) => PLANT_TYPES[k].layer === layer));
+
+/** The woody types beavers fell whole (the rest they strip). */
+export const TREES = [TREE, LATE_TREE];
 
 /** Plants can root in a rock pile once sediment fills this much of its voids. */
 const ROOTABLE_FILL = 0.6;
@@ -150,6 +341,14 @@ const STEM_GROWTH = PLANT_TYPES.map((t) =>
 );
 /** No plant grows past this multiple of its type's stemMass. */
 const MAX_STEM = 2;
+/** A water table this close under the surface (m) saturates the root zone (its capillary fringe). */
+const WATERLOGGED_TABLE = 0.15;
+/** Seedlings join an understory cohort only while its plants are under this many times seedling size. */
+const COHORT = 20;
+/** A root sucker or runner starts this many times bigger than a seedling: it has its parent's roots. */
+const SUCKER = 10;
+/** Relative die-off per day in full shade for plants that can't stand any. */
+const SHADE_KILL = 0.003;
 /** Mass of a thinned-out stem, as a share of the mean: competition kills plants of every size. */
 const SUPPRESSED = 1;
 /** Dead trees with stems at least this big stand as snags (kg). */
@@ -170,9 +369,6 @@ export function initialStems(k: number, biomass: number): number {
   return Math.min((THINNING[k] / biomass) ** 2, biomass / (0.3 * t.stemMass));
 }
 
-export const GRASS = 0;
-export const SHRUB = 1;
-export const TREE = 2;
 
 const smoothstep = (lo: number, hi: number, v: number) => {
   const t = Math.min(1, Math.max(0, (v - lo) / (hi - lo)));
@@ -187,10 +383,15 @@ const smoothstep = (lo: number, hi: number, v: number) => {
  * through ground cover (roughness, root cohesion, infiltration).
  */
 export class Vegetation {
+  /** What each type is called on this map. */
+  flora: Flora = VALLEY_FLORA;
   /** Biomass per type (kg/m²). */
   readonly biomass: Float32Array[];
   /** Stem density per type (stems/m²; woody types only): biomass / stems is the mean plant size. */
   readonly stems: Float32Array[];
+  /** Woody understory per type, waiting for room in the stand: biomass (kg/m²) and stems (stems/m²). */
+  readonly regenBiomass: Float32Array[];
+  readonly regenStems: Float32Array[];
   /** Standing dead trees: biomass (kg/m²) and stems (stems/m²). They fall as logs over years. */
   readonly snags: Float32Array;
   readonly snagStems: Float32Array;
@@ -211,6 +412,16 @@ export class Vegetation {
   /** Bed level at the last update, to detect burial and digging. */
   private readonly lastBed: Float32Array;
   private readonly seeds: Float32Array;
+  private readonly clonalPressure: Float32Array;
+  /** Per-step caches: standing water (m), depth to the water table (m), and cells where nothing roots. */
+  private readonly depth: Float32Array;
+  private readonly toTable: Float32Array;
+  private readonly noRoots: Uint8Array;
+  /** Shade on each layer from those above, for established plants and for seedlings. */
+  private readonly shadeAbove: Float32Array[];
+  private readonly seedShadeAbove: Float32Array[];
+  /** Whether each type grows anywhere on the map (as of its last update). */
+  private readonly present: boolean[] = PLANT_TYPES.map(() => true);
   private readonly scratch: Float32Array;
 
   /** Organic matter flows (m³ of humus): rotted into topsoil, swept away by floods, decomposed. */
@@ -225,6 +436,8 @@ export class Vegetation {
     const n = world.cells;
     this.biomass = PLANT_TYPES.map(() => new Float32Array(n));
     this.stems = PLANT_TYPES.map(() => new Float32Array(n));
+    this.regenBiomass = PLANT_TYPES.map(() => new Float32Array(n));
+    this.regenStems = PLANT_TYPES.map(() => new Float32Array(n));
     this.snags = new Float32Array(n);
     this.snagStems = new Float32Array(n);
     this.waterlogged = new Float32Array(n);
@@ -234,6 +447,12 @@ export class Vegetation {
     this.capacity = new Float32Array(n);
     this.lastBed = new Float32Array(n);
     this.seeds = new Float32Array(n);
+    this.clonalPressure = new Float32Array(n);
+    this.depth = new Float32Array(n);
+    this.toTable = new Float32Array(n);
+    this.noRoots = new Uint8Array(n);
+    this.shadeAbove = [0, 1, 2].map(() => new Float32Array(n));
+    this.seedShadeAbove = [0, 1, 2].map(() => new Float32Array(n));
     this.scratch = new Float32Array(n);
     this.rememberBed();
   }
@@ -250,6 +469,11 @@ export class Vegetation {
     }
     this.rememberBed();
     this.updateCover();
+  }
+
+  /** A type's name for the player: the species, and what it is. */
+  label(k: number): string {
+    return `${this.flora[k]} (${PLANT_TYPES[k].name})`;
   }
 
   /** Total living biomass (kg). */
@@ -270,6 +494,7 @@ export class Vegetation {
     this.disturb();
     this.readSoil();
     this.soak(days);
+    this.shadeLayers();
     for (let k = PLANT_TYPES.length - 1; k >= 0; k--) this.grow(k, days, dt);
     this.fellSnags(days);
     // Litter and humus change over months: update them every few days.
@@ -303,9 +528,11 @@ export class Vegetation {
       w.peakShear[i] = 0;
       const bedChange = w.soilTop(i) - this.lastBed[i];
       this.disturbLitter(i, tau, bedChange);
+      // Most cells saw no flood strong enough to scour, no burial and no digging.
+      if (tau <= p.vegScourShear && bedChange <= 0 && bedChange >= -0.05) continue;
       for (let k = 0; k < PLANT_TYPES.length; k++) {
         const b = this.biomass[k];
-        if (b[i] <= 0) continue;
+        if (b[i] <= 0 && this.regenBiomass[k][i] <= 0) continue;
         const t = PLANT_TYPES[k];
         let keep = 1;
         // Seedlings wash out as easily as grass; roots anchor plants as they grow, so the
@@ -313,13 +540,15 @@ export class Vegetation {
         const grown = Math.min(1, b[i] / t.maxBiomass / ESTABLISHED);
         const threshold = p.vegScourShear * (1 + (t.scourTolerance - 1) * grown);
         if (tau > threshold) keep *= Math.exp(-0.7 * (tau / threshold - 1));
-        // Burial smothers small plants; trees shrug off anything short of a metre.
-        const smother = k === TREE ? 1 : p.vegBurialDepth * (1 + 3 * k);
-        if (bedChange > 0) keep *= Math.max(0, 1 - bedChange / smother);
+        // Burial smothers small plants; trees shrug off anything short of a metre, and willows
+        // sprout up through more.
+        if (bedChange > 0) keep *= Math.max(0, 1 - bedChange / t.burialDepth);
         if (bedChange < -0.05) keep *= 0.2;
-        if (keep < 1) this.returnToSoil(i, b[i] * (1 - keep));
+        if (keep < 1) this.returnToSoil(i, (b[i] + this.regenBiomass[k][i]) * (1 - keep));
         b[i] *= keep;
         this.stems[k][i] *= keep;
+        this.regenBiomass[k][i] *= keep;
+        this.regenStems[k][i] *= keep;
       }
     }
   }
@@ -332,64 +561,106 @@ export class Vegetation {
     const [lo, hi] = t.moistureRange;
     this.computeSeedPressure(k);
     const seeds = this.seeds;
+    const clonal = this.clonalPressure;
     const transpire = w.pet * dt * t.transpiration;
     const stems = this.stems[k];
     const woody = t.stemMass > 0;
+    const tol = t.shadeTolerance;
+    const oldAge = t.lifespan > 0 ? 1 / (t.lifespan * 365) : 0;
+    let present = false;
 
     for (let i = 0; i < w.cells; i++) {
-      if ((w.rock[i] > 0.05 && w.rockFillFraction(i) < ROOTABLE_FILL) || w.soil.count[i] === 0) {
-        if (b[i] > 0) this.returnToSoil(i, b[i]);
+      if (this.noRoots[i]) {
+        if (b[i] > 0) this.returnToSoil(i, b[i] + this.regenBiomass[k][i]);
         b[i] = 0;
         stems[i] = 0;
+        this.regenBiomass[k][i] = this.regenStems[k][i] = 0;
         continue;
       }
-      const occ = b[i] / t.maxBiomass;
-      // Space left: this type competes with itself and anything taller.
-      let used = 0;
-      for (let j = k; j < PLANT_TYPES.length; j++) used += this.biomass[j][i] / PLANT_TYPES[j].maxBiomass;
-      const space = Math.max(0, 1 - used);
-
-      const moist = w.moisture[i] / this.capacity[i];
+      // Soil under standing water is saturated.
+      const depth = this.depth[i];
+      const moist = depth > 0.01 ? 1 : w.moisture[i] / this.capacity[i];
+      const lw = this.waterlogged[i];
+      // Seeds need a moist seedbed above water, not one waterlogged past what the type stands.
+      const canEstablish = moist >= t.establishMoisture && depth <= 0.05 && lw <= t.floodTolerance ? 1 : 0;
       const soilWater = smoothstep(lo, hi, moist);
-      // Groundwater counts fully once the table is a metre inside rooting depth. Phreatophytes
-      // lean on it, so dry soil alone only half-sustains them.
-      const gwWater = t.groundwaterUse > 0 ? Math.min(1, Math.max(0, t.rootDepth - this.groundwater.depthToWater(i))) : 0;
+      // Groundwater counts fully once the table is well inside rooting depth (or the roots
+      // stand in water). Phreatophytes lean on it, so dry soil alone only half-sustains them.
+      let gwWater = 0;
+      if (t.groundwaterUse > 0) {
+        gwWater = depth > 0.02 ? 1 : Math.min(1, Math.max(0, (t.rootDepth - this.toTable[i]) / Math.min(1, t.rootDepth)));
+      }
       const water = Math.max(soilWater * (1 - 0.5 * t.groundwaterUse), gwWater);
       if (k === GRASS) this.vigor[i] = water;
+      // Nothing here, and nothing can start: skip the rest.
+      if (b[i] <= 0 && this.regenBiomass[k][i] <= 0 && !canEstablish && (t.clonal <= 0 || clonal[i] <= 0)) continue;
 
-      // Roots drown after weeks to months under water, depending on the type.
-      const lw = this.waterlogged[i];
-      const flooded = lw > t.floodTolerance ? t.floodKill * smoothstep(t.floodTolerance, 2 * t.floodTolerance, lw) : 0;
-      const canEstablish = moist >= t.establishMoisture ? 1 : 0;
+      const occ = b[i] / t.maxBiomass;
+      const size = woody && stems[i] > 0 ? b[i] / stems[i] : 0;
+      // Space is shared within the layer; light is cut by the layers above, and by bigger
+      // plants of other types in this one. Seedlings start under everything, their own kind too.
+      let used = 0;
+      let shade = this.shadeAbove[t.layer][i];
+      let seedShade = this.seedShadeAbove[t.layer][i];
+      for (const j of LAYER_TYPES[t.layer]) {
+        const u = PLANT_TYPES[j];
+        const o = this.biomass[j][i];
+        const r = this.regenBiomass[j][i];
+        if (o <= 0 && r <= 0) continue;
+        const oj = o / u.maxBiomass;
+        seedShade += (oj + r / u.maxBiomass) * u.canopyClosure;
+        // In this layer, plants of another kind much taller than these shade them, and much
+        // smaller ones grow up beneath them; only their own kind and similar sizes crowd them.
+        const sj = woody && j !== k ? o / Math.max(1e-9, this.stems[j][i]) : size;
+        if (sj > 2 * size) shade += oj * u.canopyClosure;
+        else if (sj * 2 >= size) used += oj;
+      }
+      const space = Math.max(0, 1 - used);
+      // In deep shade even tolerant plants grow slowly, but their seedlings take and they
+      // persist; intolerant ones barely grow, rarely take, and die out.
+      const sh = Math.min(1, shade);
+      const ssh = Math.min(1, seedShade);
+      const light = 1 - sh + sh * tol * 0.4;
+      const seedLight = 1 - ssh + ssh * tol;
+      const shadeStress = sh * (1 - tol);
+
+      // Roots drown after weeks to months waterlogged, or at once in water deeper than they stand.
+      // Drowning roots stop growing, then die.
+      const drowning = Math.max(
+        lw > t.floodTolerance ? smoothstep(t.floodTolerance, 2 * t.floodTolerance, lw) : 0,
+        depth > t.maxDepth ? smoothstep(t.maxDepth, 1.5 * t.maxDepth, depth) : 0,
+      );
+      const flooded = t.floodKill * drowning;
       // Humus feeds growth.
       const fertility = 1 + p.organicFertility * this.humus[i];
       // Plants with no stem count yet (planted, restored) are taken as an even-aged stand.
       if (woody && stems[i] <= 0 && b[i] > 0) stems[i] = initialStems(k, b[i]);
-      let growth = t.growth * water * occ * space * fertility * t.maxBiomass * days;
+      const vigour = water * (1 - drowning);
+      let growth = t.growth * vigour * occ * space * light * fertility * t.maxBiomass * days;
       // Woody stands can grow no faster than their plants can.
-      if (woody && stems[i] > 0) growth = Math.min(growth, stems[i] * STEM_GROWTH[k] * Math.pow(b[i] / stems[i], 0.75) * water * fertility * days);
-      // Seedlings: woody ones only where the stand has room for more stems.
-      const seedlings = t.establishment * canEstablish * water * seeds[i] * space * fertility * days;
-      let newStems = 0;
-      let recruits = seedlings * t.maxBiomass;
-      if (woody) {
-        const room = b[i] > 0 ? (THINNING[k] / b[i]) ** 2 - stems[i] : Infinity;
-        newStems = Math.max(0, Math.min(seedlings, room));
-        recruits = newStems * t.seedlingMass;
-      }
-      const loss = (t.dieback * (1 - water) + flooded) * occ;
-      const grown = b[i] + growth + recruits;
+      if (woody && stems[i] > 0) growth = Math.min(growth, stems[i] * STEM_GROWTH[k] * Math.pow(size, 0.75) * vigour * light * fertility * days);
+      // Seedlings need a moist seedbed and light; runners and suckers just need room and water.
+      // New plants: herbs join the sward; woody seedlings and suckers start in the understory.
+      const seedlings = t.establishment * canEstablish * water * seeds[i] * seedLight * seedLight * fertility * days;
+      const sprouts = t.clonal * clonal[i] * vigour * space * light * fertility * days;
+      const recruits = woody ? 0 : (seedlings * space + sprouts) * t.maxBiomass;
+      // Drought, drowning, deep shade, and (for full-grown woody plants) old age.
+      const aging = oldAge > 0 ? oldAge * smoothstep(0.6, 1.2, size / t.stemMass) : 0;
+      const loss = (t.dieback * (1 - water) + flooded + SHADE_KILL * shadeStress * shadeStress + aging) * occ;
+      // (Herbs never outgrow a full stand, even over a long step.)
+      const grown = woody ? b[i] + growth : Math.min(Math.max(b[i], t.maxBiomass), b[i] + growth + recruits);
       const died = Math.min(grown, loss * t.maxBiomass * days);
       b[i] = grown - died;
       if (woody) {
-        const n = stems[i] + newStems;
+        const n = stems[i];
         stems[i] = grown > 0 ? n * (b[i] / grown) : 0;
-        // Big dead trees stand as snags; small ones fall as litter.
-        if (died > 0 && k === TREE && grown / n >= SNAG_MIN) {
+        // Big dead trees stand as snags; small plants fall as litter.
+        if (died > 0 && t.layer === CANOPY && grown / n >= SNAG_MIN) {
           this.snags[i] += died;
           this.snagStems[i] += (died / grown) * n;
         } else if (died > 0) this.litter[i] += died;
         this.thin(k, i);
+        this.regenerate(k, i, seedlings, sprouts, water, vigour, flooded, ssh, fertility, days);
       } else if (died > 0) this.litter[i] += died; // what dies back stays standing or lies as litter
 
       // Transpiration: soil water first, the rest from the water table if roots reach it.
@@ -400,7 +671,71 @@ export class Vegetation {
         w.moisture[i] -= fromSoil;
         if (gwWater > 0) this.groundwater.drawRootWater(i, demand - fromSoil);
       }
+      if (b[i] > 0 || this.regenBiomass[k][i] > 0) present = true;
     }
+    this.present[k] = present;
+  }
+
+  /**
+   * The understory of woody type k at cell i: seedlings and suckers grow up in the shade of
+   * whatever stands over them (their own kind included), thin themselves, and join the stand
+   * once there is none, they have grown to half its size, or they outweigh it. Kept apart so a stand of big trees
+   * doesn't average its seedlings in, and then thin away adults in their place.
+   */
+  private regenerate(
+    k: number,
+    i: number,
+    seedlings: number,
+    sprouts: number,
+    water: number,
+    vigour: number,
+    flooded: number,
+    shade: number,
+    fertility: number,
+    days: number,
+  ): void {
+    const t = PLANT_TYPES[k];
+    const rb = this.regenBiomass[k];
+    const rn = this.regenStems[k];
+    // One cohort at a time: once the saplings outgrow seedlings, newcomers wait their turn
+    // (mixed in, they'd be averaged up and thinned out in the saplings' place).
+    if (rn[i] > 0 && rb[i] / rn[i] > COHORT * t.seedlingMass) seedlings = sprouts = 0;
+    let n = rn[i] + seedlings + sprouts;
+    if (n <= 0) return;
+    let bm = rb[i] + (seedlings + sprouts * SUCKER) * t.seedlingMass;
+    const tol = t.shadeTolerance;
+    const light = 1 - shade + shade * tol * 0.4;
+    bm += n * STEM_GROWTH[k] * Math.pow(bm / n, 0.75) * vigour * light * fertility * days;
+    const stress = shade * (1 - tol);
+    const loss = Math.min(1, (t.dieback * (1 - water) + flooded + SHADE_KILL * stress * stress) * days);
+    let dead = bm * loss;
+    bm -= dead;
+    n *= 1 - loss;
+    const most = (THINNING[k] / bm) ** 2;
+    if (n > most) {
+      const lost = (n - most) * (bm / n);
+      bm -= lost;
+      dead += lost;
+      n = most;
+    }
+    this.litter[i] += dead;
+    if (bm <= 1e-7) {
+      rb[i] = rn[i] = 0;
+      return;
+    }
+    const stems = this.stems[k];
+    const b = this.biomass[k];
+    // They join the stand when there is none, when they have grown up to it, or when they
+    // outweigh what is left of it (a few old trees among a thicket of young ones).
+    if (stems[i] <= 0 || bm / n >= 0.5 * (b[i] / stems[i]) || bm >= b[i]) {
+      b[i] += bm;
+      stems[i] += n;
+      rb[i] = rn[i] = 0;
+      this.thin(k, i);
+      return;
+    }
+    rb[i] = bm;
+    rn[i] = n;
   }
 
   /**
@@ -427,11 +762,52 @@ export class Vegetation {
     if (b[i] > cap) b[i] = cap;
   }
 
-  /** Count days of waterlogged roots: standing water, or a water table at the surface. */
+  /** No roots here: bare bedrock, or a pile of stone whose voids haven't silted up (logs and branches are fine). */
+  private unrootable(i: number): boolean {
+    const w = this.world;
+    return (w.rock[i] * (1 - w.woodShare[i]) > 0.05 && w.rockFillFraction(i) < ROOTABLE_FILL) || w.soil.count[i] === 0;
+  }
+
+  /** Wet ground: under water, waterlogged, a shallow water table, or soil near capacity. */
+  isWet(i: number): boolean {
+    const w = this.world;
+    return this.waterlogged[i] > 0 || w.surfaceDepth(i) > 0.02 || this.groundwater.depthToWater(i) < 0.3 || w.moisture[i] > 0.7 * w.moistureCapacityAt(i);
+  }
+
+  /**
+   * Shade each layer gets from the layers above it, as it stands at the start of the step: on
+   * established plants, and on seedlings (which saplings shade too).
+   */
+  private shadeLayers(): void {
+    for (const a of this.shadeAbove) a.fill(0);
+    for (const a of this.seedShadeAbove) a.fill(0);
+    for (let k = 0; k < PLANT_TYPES.length; k++) {
+      const t = PLANT_TYPES[k];
+      if (t.canopyClosure <= 0 || !this.present[k]) continue;
+      const b = this.biomass[k];
+      const r = this.regenBiomass[k];
+      const c = t.canopyClosure / t.maxBiomass;
+      for (let below = 0; below < t.layer; below++) {
+        const shade = this.shadeAbove[below];
+        const seed = this.seedShadeAbove[below];
+        for (let i = 0; i < b.length; i++) {
+          if (b[i] <= 0 && r[i] <= 0) continue;
+          shade[i] += b[i] * c;
+          seed[i] += (b[i] + r[i]) * c;
+        }
+      }
+    }
+  }
+
+  /** Count days of waterlogged roots: standing water, or a water table just under the surface. */
   private soak(days: number): void {
     const w = this.world;
     for (let i = 0; i < w.cells; i++) {
-      const wet = w.surfaceDepth(i) > 0.05 || this.groundwater.depthToWater(i) < 0.05;
+      // Read once per step for every type: standing water, the water table, rooting room.
+      this.depth[i] = w.surfaceDepth(i);
+      this.toTable[i] = this.groundwater.depthToWater(i);
+      this.noRoots[i] = this.unrootable(i) ? 1 : 0;
+      const wet = this.depth[i] > 0.02 || this.toTable[i] < WATERLOGGED_TABLE;
       this.waterlogged[i] = wet ? this.waterlogged[i] + days : Math.max(0, this.waterlogged[i] - 2 * days);
     }
   }
@@ -453,14 +829,14 @@ export class Vegetation {
   }
 
   /**
-   * Fell the tree standing at cell i: the plants within its share of the stand (a disc of one
-   * stem's ground area) are cut. Returns the biomass cut (kg).
+   * Fell the tree of type k standing at cell i: the plants of that type within its share of the
+   * stand (a disc of one stem's ground area) are cut. Returns the biomass cut (kg).
    */
-  fellTree(i0: number): number {
+  fellTree(i0: number, k: number): number {
     const w = this.world;
     const W = w.width;
-    const b = this.biomass[TREE];
-    const n = this.stems[TREE];
+    const b = this.biomass[k];
+    const n = this.stems[k];
     const area = w.params.dx * w.params.dx;
     if (n[i0] <= 0) return 0;
     const r = Math.sqrt(1 / (Math.PI * n[i0])) / w.params.dx;
@@ -504,7 +880,7 @@ export class Vegetation {
     const w = this.world;
     const l = this.litter[i];
     if (l <= 0) return;
-    if ((w.rock[i] > 0.05 && w.rockFillFraction(i) < ROOTABLE_FILL) || bedChange > 0.02) {
+    if ((w.rock[i] * (1 - w.woodShare[i]) > 0.05 && w.rockFillFraction(i) < ROOTABLE_FILL) || bedChange > 0.02) {
       this.litter[i] = 0;
       this.returnToSoil(i, l, false);
       return;
@@ -545,13 +921,29 @@ export class Vegetation {
     this.organicBudget.decomposed += total * p.dx * p.dx;
   }
 
-  /** Seed pressure for type k: neighbourhood occupancy (box-blurred) plus seed rain from outside. */
+  /**
+   * Seed pressure for type k: neighbourhood occupancy (box-blurred) plus seed rain from outside;
+   * and for clonal types, how much of the cells next door it already holds.
+   */
   private computeSeedPressure(k: number): void {
     const t = PLANT_TYPES[k];
     const b = this.biomass[k];
     const s = this.seeds;
+    const W = this.world.width;
+    const H = this.world.height;
+    // None on the map yet: only seeds from outside (no need to blur nothing).
+    if (!this.present[k]) {
+      s.fill(t.seedRain);
+      this.clonalPressure.fill(0);
+      return;
+    }
     for (let i = 0; i < s.length; i++) s[i] = Math.min(1, b[i] / t.maxBiomass);
-    boxBlur(s, this.scratch, this.world.width, this.world.height, t.seedRadius);
+    if (t.clonal > 0) {
+      const c = this.clonalPressure;
+      c.set(s);
+      boxBlur(c, this.scratch, W, H, 1);
+    }
+    boxBlur(s, this.scratch, W, H, t.seedRadius);
     for (let i = 0; i < s.length; i++) s[i] = Math.min(1, s[i] * 4 + t.seedRain);
   }
 

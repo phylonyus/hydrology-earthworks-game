@@ -6,7 +6,7 @@ import type { WaterSource, World } from "./world";
 const MAX_STROKES = 30;
 
 interface Stroke {
-  cells: Map<number, { soil: SoilColumn; rock: number; woodShare: number; rockFill: Float32Array; biomass: number[]; stems: number[]; litter: number }>;
+  cells: Map<number, { soil: SoilColumn; rock: number; woodShare: number; rockFill: Float32Array; biomass: number[]; stems: number[]; regen: number[][]; litter: number }>;
   sources: WaterSource[];
 }
 
@@ -38,6 +38,7 @@ export class EditHistory {
       rockFill: this.world.rockFill.slice(i * GRAIN_CLASSES, (i + 1) * GRAIN_CLASSES),
       biomass: this.vegetation.biomass.map((b) => b[i]),
       stems: this.vegetation.stems.map((n) => n[i]),
+      regen: this.vegetation.regenBiomass.map((r, k) => [r[i], this.vegetation.regenStems[k][i]]),
       litter: this.vegetation.litter[i],
     });
   }
@@ -68,6 +69,10 @@ export class EditHistory {
       w.rockFill.set(cell.rockFill, i * GRAIN_CLASSES);
       cell.biomass.forEach((v, k) => (this.vegetation.biomass[k][i] = v));
       cell.stems.forEach((v, k) => (this.vegetation.stems[k][i] = v));
+      cell.regen.forEach(([rb, rn], k) => {
+        this.vegetation.regenBiomass[k][i] = rb;
+        this.vegetation.regenStems[k][i] = rn;
+      });
       this.vegetation.litter[i] = cell.litter;
     }
     w.sources = s.sources;

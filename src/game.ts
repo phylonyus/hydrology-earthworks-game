@@ -12,13 +12,14 @@ import { WallView } from "./render/wallView";
 import { WaterTableView } from "./render/waterTableView";
 import { BeaverView } from "./render/beaverView";
 import { FellingView } from "./render/fellingView";
+import { PLANT_COLORS } from "./render/palette";
 import { WaterView } from "./render/waterView";
 import { EditHistory } from "./sim/history";
 import { buildScenario, type MapKind } from "./sim/maps";
 import { Metrics } from "./sim/metrics";
 import type { Simulation } from "./sim/simulation";
 import type { Advance, Mode, Timeline } from "./sim/timeline";
-import type { Vegetation } from "./sim/vegetation";
+import { PLANT_TYPES, type Vegetation } from "./sim/vegetation";
 import type { RainLevel, Weather } from "./sim/weather";
 import type { World } from "./sim/world";
 import { type ControlState, Controls, type GameActions } from "./ui/controls";
@@ -303,6 +304,11 @@ export class Game implements GameActions {
       overlay: this.overlay,
       contours: this.contours,
       trees: this.showTrees,
+      flora: PLANT_TYPES.map((t, k) => ({
+        species: s.sim.vegetation.flora[k],
+        kind: t.name,
+        color: `rgb(${PLANT_COLORS[k].map((c) => Math.round(c * 255)).join(",")})`,
+      })),
       tool: this.tools.tool,
       brush: this.tools.brush,
       map: this.mapKind,
@@ -454,6 +460,7 @@ export class Game implements GameActions {
       humusStart: m.humusStart,
       beaverFamilies: s.sim.beavers.colonies.length,
       beavers: s.sim.beavers.population,
+      plants: m.byType,
     });
     if (s.weather.storming !== this.lastStorming) {
       this.lastStorming = s.weather.storming;

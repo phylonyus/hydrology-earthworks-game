@@ -49,9 +49,24 @@ export function expectedAt(world: World, stemsPerM2: number): number {
   return stemsPerM2 * side * side;
 }
 
+/**
+ * Which of several plant kinds stacked at a spot stands there: kinds fill the expected count in
+ * order (so a dying kind's spots pass to the next, e.g. living trees to snags). Returns the
+ * index into `densities` (stems/m² of each kind at the spot's cell), or -1 for none.
+ */
+export function occupant(world: World, rank: number, densities: ArrayLike<number>): number {
+  let upTo = 0;
+  for (let k = 0; k < densities.length; k++) {
+    if (densities[k] > 0) upTo += expectedAt(world, densities[k]);
+    if (rank < upTo) return k;
+  }
+  return -1;
+}
+
 /** Salts for the plant layers. */
 export const SHRUB_SALT = 31;
 export const TREE_SALT = 62;
+export const REED_SALT = 93;
 
 /** Tree height (m) and crown width (m) for a stem's above-ground biomass (kg). */
 export function treeHeight(kg: number): number {
@@ -67,4 +82,12 @@ export function shrubHeight(kg: number): number {
 }
 export function shrubWidth(kg: number): number {
   return Math.min(4, 2 * Math.pow(kg / 12, 0.4));
+}
+
+/** Willow clump height (m) and width (m) for a plant's biomass (kg). */
+export function willowHeight(kg: number): number {
+  return Math.min(7, 5 * Math.cbrt(kg / 40));
+}
+export function willowWidth(kg: number): number {
+  return Math.min(5, 3.2 * Math.pow(kg / 40, 0.4));
 }

@@ -4,6 +4,7 @@ import { defaultParams } from "./params";
 import { Simulation } from "./simulation";
 import { defaultDesert, generateDesertWash, generateValley, valleyForSeed } from "./terrain";
 import { Timeline } from "./timeline";
+import { DESERT_FLORA } from "./flora";
 import { GRASS, SHRUB } from "./vegetation";
 import { Weather } from "./weather";
 import { World } from "./world";
@@ -43,6 +44,7 @@ export function buildScenario(kind: MapKind, seed: number): Scenario {
     // A regional water table sloping with the valley: just out of tree roots' reach under the
     // arroyo below the headcut, well out of reach above it.
     sim.groundwater.initialise((_bx, by) => layout.plain(by * 4 + 2) - defaultDesert.incisionBelow - 4.4);
+    sim.vegetation.flora = DESERT_FLORA;
     sim.vegetation.initialise((type, i) => {
       if (world.soil.topFrac(i, 0) > 0.8) return 0; // nothing lives in the scoured sandy bed
       if (type === SHRUB) return Math.max(0, patch(i, 9) - 0.45) * 1.4; // scattered creosote

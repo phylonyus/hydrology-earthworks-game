@@ -364,3 +364,28 @@ button.active kbd {
   background: var(--accent);
   color: var(--accent-text);
 }
+
+/* Plant list and community legend */
+.swatch {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  margin-right: 6px;
+  vertical-align: baseline;
+}
+
+.plants .kind {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.plants-panel summary {
+  cursor: pointer;
+  color: var(--muted);
+  margin-top: 4px;
+}
+
+.legend .swatch-row {
+  line-height: 1.5;
+}
