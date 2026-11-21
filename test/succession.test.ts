@@ -6,8 +6,8 @@ import { makeWorld } from "./helpers";
 const DAY = 86400;
 
 /** Flat ground with groundwater 1.5 m down, held there (recharge keeps up with the trees). */
-function floodplain(size = 10) {
-  const w = makeWorld(size, size, () => 10, {}, [0.6, 0.3, 0.1, 0, 0], 8);
+function floodplain(size = 10, ecologySpeed = 1) {
+  const w = makeWorld(size, size, () => 10, { ecologySpeed }, [0.6, 0.3, 0.1, 0, 0], 8);
   w.pet = 5e-3 / DAY;
   const gw = new Groundwater(w);
   const table = () => gw.initialise((_bx, _by, low) => low - 1.5);
@@ -82,5 +82,20 @@ describe("Succession", () => {
     }
     expect(veg.biomass[TREE][i]).toBeLessThan(tree * 0.8);
     expect(veg.biomass[WILLOW][i]).toBeGreaterThan(willow * 0.95);
+  });
+
+  it("the ecological clock: at 10x a grove grows up in a few calendar years, but floods drown it no faster", { timeout: 60_000 }, () => {
+    const { w, veg, years } = floodplain(6, 10);
+    veg.initialise((k) => (k === TREE ? 0.01 : 0));
+    const i = w.index(3, 3);
+    years(4);
+    expect(veg.biomass[TREE][i] / veg.stems[TREE][i]).toBeGreaterThan(900); // full-grown cottonwoods
+    const before = veg.biomass[TREE][i];
+    for (let d = 0; d < 45; d += 5) {
+      w.water.fill(0.4);
+      veg.step(5 * DAY);
+    }
+    // A six-week flood is within what cottonwoods stand, whatever the ecological clock.
+    expect(veg.biomass[TREE][i]).toBeGreaterThan(before * 0.9);
   });
 });

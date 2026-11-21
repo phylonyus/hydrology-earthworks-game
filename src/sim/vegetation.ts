@@ -83,6 +83,12 @@ export interface PlantType {
   floodKill: number;
   /** How much beavers want it (0 = not food). */
   beaverFood: number;
+  /**
+   * Develops on the ecological clock (SimParams.ecologySpeed): the riparian woody plants whose
+   * decades of growth and succession the player should see. Desert shrubs live for centuries
+   * and herbs already change by the season, so they keep the calendar.
+   */
+  ecological: boolean;
 }
 
 /** Plant functional types. Order matters only within the loop: taller layers grow first. */
@@ -116,6 +122,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     maxDepth: Infinity,
     floodKill: 0.05,
     beaverFood: 0,
+    ecological: false,
   },
   {
     // Sedges and rushes: tussocks and dense rhizome mats on saturated ground. Their roots knit
@@ -148,6 +155,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     maxDepth: 0.3,
     floodKill: 0.03,
     beaverFood: 0,
+    ecological: false,
   },
   {
     // Cattails and bulrushes: emergents rooted under standing water, spreading by rhizome.
@@ -179,6 +187,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     maxDepth: 1,
     floodKill: 0.03,
     beaverFood: 0,
+    ecological: false,
   },
   {
     name: "desert shrub",
@@ -209,6 +218,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     maxDepth: Infinity,
     floodKill: 0.05,
     beaverFood: 0.3,
+    ecological: false,
   },
   {
     // Willows: thickets of whippy stems on wet banks. Flooding, burial and cutting only make
@@ -241,6 +251,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     maxDepth: Infinity,
     floodKill: 0.015,
     beaverFood: 1,
+    ecological: true,
   },
   {
     // Cottonwoods: the pioneer tree of bare, moist bars. Fast-growing and short-lived, and their
@@ -273,6 +284,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     maxDepth: Infinity,
     floodKill: 0.02,
     beaverFood: 0.7,
+    ecological: true,
   },
   {
     // Box elder and ash: slower, shade-tolerant trees whose seedlings wait under the pioneers
@@ -305,6 +317,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     maxDepth: Infinity,
     floodKill: 0.025,
     beaverFood: 0.5,
+    ecological: true,
   },
 ];
 
@@ -496,7 +509,7 @@ export class Vegetation {
     this.soak(days);
     this.shadeLayers();
     for (let k = PLANT_TYPES.length - 1; k >= 0; k--) this.grow(k, days, dt);
-    this.fellSnags(days);
+    this.fellSnags(days * this.world.params.ecologySpeed);
     // Litter and humus change over months: update them every few days.
     this.organicClock += dt;
     if (this.organicClock >= ORGANIC_INTERVAL) {
@@ -567,6 +580,8 @@ export class Vegetation {
     const woody = t.stemMass > 0;
     const tol = t.shadeTolerance;
     const oldAge = t.lifespan > 0 ? 1 / (t.lifespan * 365) : 0;
+    // Days of development: riparian woody plants live on the ecological clock.
+    const dev = t.ecological ? days * p.ecologySpeed : days;
     let present = false;
 
     for (let i = 0; i < w.cells; i++) {
@@ -636,20 +651,20 @@ export class Vegetation {
       // Plants with no stem count yet (planted, restored) are taken as an even-aged stand.
       if (woody && stems[i] <= 0 && b[i] > 0) stems[i] = initialStems(k, b[i]);
       const vigour = water * (1 - drowning);
-      let growth = t.growth * vigour * occ * space * light * fertility * t.maxBiomass * days;
+      let growth = t.growth * vigour * occ * space * light * fertility * t.maxBiomass * dev;
       // Woody stands can grow no faster than their plants can.
-      if (woody && stems[i] > 0) growth = Math.min(growth, stems[i] * STEM_GROWTH[k] * Math.pow(size, 0.75) * vigour * light * fertility * days);
+      if (woody && stems[i] > 0) growth = Math.min(growth, stems[i] * STEM_GROWTH[k] * Math.pow(size, 0.75) * vigour * light * fertility * dev);
       // Seedlings need a moist seedbed and light; runners and suckers just need room and water.
       // New plants: herbs join the sward; woody seedlings and suckers start in the understory.
-      const seedlings = t.establishment * canEstablish * water * seeds[i] * seedLight * seedLight * fertility * days;
-      const sprouts = t.clonal * clonal[i] * vigour * space * light * fertility * days;
+      const seedlings = t.establishment * canEstablish * water * seeds[i] * seedLight * seedLight * fertility * dev;
+      const sprouts = t.clonal * clonal[i] * vigour * space * light * fertility * dev;
       const recruits = woody ? 0 : (seedlings * space + sprouts) * t.maxBiomass;
-      // Drought, drowning, deep shade, and (for full-grown woody plants) old age.
+      // Drought and drowning (in real time); deep shade and, for full-grown woody plants, old age.
       const aging = oldAge > 0 ? oldAge * smoothstep(0.6, 1.2, size / t.stemMass) : 0;
-      const loss = (t.dieback * (1 - water) + flooded + SHADE_KILL * shadeStress * shadeStress + aging) * occ;
+      const loss = ((t.dieback * (1 - water) + flooded) * days + (SHADE_KILL * shadeStress * shadeStress + aging) * dev) * occ;
       // (Herbs never outgrow a full stand, even over a long step.)
       const grown = woody ? b[i] + growth : Math.min(Math.max(b[i], t.maxBiomass), b[i] + growth + recruits);
-      const died = Math.min(grown, loss * t.maxBiomass * days);
+      const died = Math.min(grown, loss * t.maxBiomass);
       b[i] = grown - died;
       if (woody) {
         const n = stems[i];
@@ -660,7 +675,7 @@ export class Vegetation {
           this.snagStems[i] += (died / grown) * n;
         } else if (died > 0) this.litter[i] += died;
         this.thin(k, i);
-        this.regenerate(k, i, seedlings, sprouts, water, vigour, flooded, ssh, fertility, days);
+        this.regenerate(k, i, seedlings, sprouts, water, vigour, flooded, ssh, fertility, days, dev);
       } else if (died > 0) this.litter[i] += died; // what dies back stays standing or lies as litter
 
       // Transpiration: soil water first, the rest from the water table if roots reach it.
@@ -693,6 +708,7 @@ export class Vegetation {
     shade: number,
     fertility: number,
     days: number,
+    dev: number,
   ): void {
     const t = PLANT_TYPES[k];
     const rb = this.regenBiomass[k];
@@ -705,9 +721,9 @@ export class Vegetation {
     let bm = rb[i] + (seedlings + sprouts * SUCKER) * t.seedlingMass;
     const tol = t.shadeTolerance;
     const light = 1 - shade + shade * tol * 0.4;
-    bm += n * STEM_GROWTH[k] * Math.pow(bm / n, 0.75) * vigour * light * fertility * days;
+    bm += n * STEM_GROWTH[k] * Math.pow(bm / n, 0.75) * vigour * light * fertility * dev;
     const stress = shade * (1 - tol);
-    const loss = Math.min(1, (t.dieback * (1 - water) + flooded + SHADE_KILL * stress * stress) * days);
+    const loss = Math.min(1, (t.dieback * (1 - water) + flooded) * days + SHADE_KILL * stress * stress * dev);
     let dead = bm * loss;
     bm -= dead;
     n *= 1 - loss;

@@ -145,6 +145,13 @@ export interface SimParams {
   vegInfiltration: number;
   /** Sim seconds between groundwater and vegetation updates while water is flowing. */
   slowInterval: number;
+  /**
+   * Ecological time scale: riparian trees and willows grow, recruit, age and fall this many times
+   * faster than the calendar, so decades of forest change fit in a session. Their responses to
+   * actual water (drought, drowning, transpiration) stay in real time, as do herbs and desert
+   * shrubs (see PlantType.ecological).
+   */
+  ecologySpeed: number;
 
   // --- Stratigraphy ---
   /** Max soil layers stored per cell. */
@@ -214,6 +221,7 @@ export function defaultParams(): SimParams {
     vegSedimentTrap: 10,
     vegInfiltration: 2,
     slowInterval: 600,
+    ecologySpeed: 10,
 
     maxLayers: 16,
     epochSeconds: 600,

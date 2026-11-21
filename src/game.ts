@@ -278,6 +278,8 @@ export class Game implements GameActions {
 
   private createSession(): Session {
     const s = new Session(this.mapKind, this.seed, this.stage.sunDir, () => this.setTool("dig"));
+    document.getElementById("stat-date")!.title =
+      `Calendar time: water, storms and seasons run on it. Riparian trees and willows grow ${s.world.params.ecologySpeed}× faster, so a forest grows up in a few years.`;
     if (this.useGpu) {
       void GpuFlow.create(s.world).then((gpu) => {
         if (this.session === s) s.attachGpu(gpu);

@@ -3,7 +3,8 @@ import { World } from "../src/sim/world";
 
 /**
  * World with uniform soil over bedrock and a ground surface given by `elevation(x, y)`.
- * All edges closed, no infiltration unless overridden, and no evaporation (pet stays 0).
+ * All edges closed, no infiltration unless overridden, no evaporation (pet stays 0), and plants
+ * on the real calendar (ecologySpeed 1).
  */
 export function makeWorld(
   w: number,
@@ -13,7 +14,8 @@ export function makeWorld(
   texture: Readonly<PerClass> = [0.34, 0.33, 0.33, 0, 0],
   soilDepth = 2,
 ): World {
-  const params: SimParams = { ...defaultParams(), infiltration: [0, 0, 0, 0, 0], ...overrides };
+  // Plants on the real calendar, so tests read in real years.
+  const params: SimParams = { ...defaultParams(), infiltration: [0, 0, 0, 0, 0], ecologySpeed: 1, ...overrides };
   const world = new World(w, h, params);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
