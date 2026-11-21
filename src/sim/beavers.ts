@@ -1,6 +1,7 @@
 import { addLoose } from "./edits";
 import { GRAIN_CLASSES } from "./params";
-import { boxBlur, SHRUB, TREE, type Vegetation } from "./vegetation";
+import { expectedAt, spotOfCell, TREE_SALT, treeHeight } from "./stands";
+import { boxBlur, LOG_BULK, SHRUB, TREE, type Vegetation } from "./vegetation";
 import type { World } from "./world";
 
 const DAY = 86400;
@@ -39,6 +40,36 @@ const HARDSHIP_LIMIT = 60;
 const LODGE_HEIGHT = 0.9;
 /** Most cells a pond flood fill visits. */
 const MAX_POND = 4000;
+/** Trees with stems at least this big (kg) are felled whole; smaller ones are stripped like shrubs. */
+const FELL_MIN = 25;
+/** Share of a felled tree left lying as a trunk; the rest is branches and bark the family uses. */
+const TRUNK = 0.5;
+/** Stumps stay visible this long (days). */
+const STUMP_DAYS = 3 * 365;
+
+/** A tree a beaver felled: where it stood (cells), its size (kg) and the way it fell (radians). */
+export interface Felling {
+  /** The spot's lattice block (see stands.ts). */
+  sx: number;
+  sy: number;
+  x: number;
+  y: number;
+  kg: number;
+  angle: number;
+}
+
+/** A stump left by a felled tree, and the trunk lying beside it (cells along `angle`). */
+export interface Stump {
+  sx: number;
+  sy: number;
+  x: number;
+  y: number;
+  kg: number;
+  angle: number;
+  /** Cells the trunk lies across, or [] if it fell off the map. */
+  trunk: number[];
+  age: number;
+}
 
 /** A beaver family: its lodge in the pond, its size, and how it is faring. */
 export interface Colony {
@@ -53,6 +84,8 @@ export interface Colony {
   age: number;
   /** Building wood cut but not yet placed (m³ of pile). */
   wood: number;
+  /** Branches and bark from felled trees not yet eaten or built with (kg). */
+  stock: number;
 }
 
 /**
@@ -64,6 +97,9 @@ export interface Colony {
  */
 export class Beavers {
   readonly colonies: Colony[] = [];
+  readonly stumps: Stump[] = [];
+  /** Trees felled since the last call to `takeFellings`. */
+  private fellings: Felling[] = [];
   /** Messages for the player since the last call to `takeEvents`. */
   private events: string[] = [];
   /** How long each cell has stayed under POND_DEPTH of water (s). */
@@ -100,6 +136,13 @@ export class Beavers {
     return e;
   }
 
+  /** Trees felled since the last call (for the view to topple). */
+  takeFellings(): Felling[] {
+    const f = this.fellings;
+    this.fellings = [];
+    return f;
+  }
+
   /** Total beavers on the map. */
   get population(): number {
     return this.colonies.reduce((a, c) => a + c.size, 0);
@@ -109,6 +152,10 @@ export class Beavers {
     const w = this.world;
     for (let i = 0; i < w.cells; i++) this.wetTime[i] = w.surfaceDepth(i) >= POND_DEPTH ? this.wetTime[i] + dt : 0;
     const days = dt / DAY;
+    for (let k = this.stumps.length - 1; k >= 0; k--) {
+      this.stumps[k].age += days;
+      if (this.stumps[k].age > STUMP_DAYS) this.stumps.splice(k, 1);
+    }
     for (let k = this.colonies.length - 1; k >= 0; k--) {
       const c = this.colonies[k];
       this.live(c, days, epoch);
@@ -161,7 +208,7 @@ export class Beavers {
     }
     if (best < 0) return;
     const lodge = this.buildLodge(best);
-    this.colonies.push({ pond: best, lodge, size: 2 + Math.floor(this.rand() * 3), hardship: 0, age: 0, wood: 0 });
+    this.colonies.push({ pond: best, lodge, size: 2 + Math.floor(this.rand() * 3), hardship: 0, age: 0, wood: 0, stock: 0 });
     this.events.push("🦫 A family of beavers has moved into your pond! They'll cut willows and build their own dam.");
   }
 
@@ -222,14 +269,19 @@ export class Beavers {
     if (!dry) this.build(c, Math.min(c.wood * 2, c.size * BUILD_PER_BEAVER * days), epoch);
   }
 
-  /** Cut up to `need` kg of woody plants, nearest the lodge first. Returns what was cut. */
+  /**
+   * Get `need` kg of woody plants, nearest the lodge first: from the stock of felled trees, then
+   * by stripping shrubs and saplings, or felling a tree (whose branches last a while). Returns
+   * what was got.
+   */
   private forage(c: Colony, need: number): number {
     const w = this.world;
     const veg = this.vegetation;
     const area = w.params.dx * w.params.dx;
     const x0 = c.pond % w.width;
     const y0 = (c.pond - x0) / w.width;
-    let cut = 0;
+    let cut = Math.min(c.stock, need);
+    c.stock -= cut;
     for (const [dx, dy] of this.ring) {
       if (cut >= need) break;
       const x = x0 + dx;
@@ -237,17 +289,62 @@ export class Beavers {
       if (x < 0 || y < 0 || x >= w.width || y >= w.height) continue;
       const i = y * w.width + x;
       for (const k of [TREE, SHRUB]) {
-        const have = veg.biomass[k][i] * area;
+        const b = veg.biomass[k];
+        const have = b[i] * area;
         if (have < 0.5) continue;
-        // Fell or strip about half of what stands, as much as is still wanted.
-        const take = Math.min(have * 0.5, need - cut);
-        veg.biomass[k][i] -= take / area;
-        veg.litter[i] += ((1 - EATEN - BUILT) * take) / area;
-        cut += take;
+        const stems = veg.stems[k];
+        if (k === TREE && b[i] / stems[i] >= FELL_MIN) {
+          cut += this.fell(c, i);
+        } else {
+          // Strip about half of what stands, as much as is still wanted.
+          const take = Math.min(have * 0.5, need - cut);
+          stems[i] *= 1 - take / have;
+          b[i] -= take / area;
+          veg.litter[i] += ((1 - EATEN - BUILT) * take) / area;
+          cut += take;
+        }
         if (cut >= need) break;
       }
     }
+    if (cut > need) {
+      c.stock += cut - need;
+      cut = need;
+    }
     return cut;
+  }
+
+  /**
+   * Fell the tree standing at cell i, if one stands there: it topples toward the pond, its trunk
+   * left lying where it fell. Returns the branches and bark the family gets (kg).
+   */
+  private fell(c: Colony, i: number): number {
+    const w = this.world;
+    const veg = this.vegetation;
+    const n = veg.stems[TREE][i];
+    const spot = spotOfCell(w, i, TREE_SALT);
+    if (!spot || n <= 0 || spot.rank >= expectedAt(w, n)) return 0;
+    const size = veg.biomass[TREE][i] / n;
+    const kg = veg.fellTree(i);
+    if (kg <= 0) return 0;
+    const px = c.pond % w.width;
+    const py = (c.pond - px) / w.width;
+    const angle = Math.atan2(py - spot.y, px - spot.x);
+    this.fellings.push({ sx: spot.sx, sy: spot.sy, x: spot.x, y: spot.y, kg: size, angle });
+    // The trunk lies along the line it fell, reaching into the water if the pond is close.
+    const length = Math.max(1, Math.round(treeHeight(size) / w.params.dx));
+    const cells: number[] = [];
+    for (let s = 1; s <= length; s++) {
+      const x = Math.round(spot.x + Math.cos(angle) * s);
+      const y = Math.round(spot.y + Math.sin(angle) * s);
+      if (x < 0 || y < 0 || x >= w.width || y >= w.height) break;
+      const j = y * w.width + x;
+      if (cells[cells.length - 1] !== j) cells.push(j);
+    }
+    this.stumps.push({ sx: spot.sx, sy: spot.sy, x: spot.x, y: spot.y, kg: size, angle, trunk: cells, age: 0 });
+    const area = w.params.dx * w.params.dx;
+    for (const j of cells) addLoose(w, j, (kg * TRUNK) / LOG_BULK / cells.length / area, true);
+    if (cells.length === 0) veg.litter[i] += (kg * TRUNK) / area;
+    return kg * (1 - TRUNK);
   }
 
   /**

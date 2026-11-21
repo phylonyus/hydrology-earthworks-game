@@ -20,7 +20,7 @@ const ROCKS_PER_SECOND = 10;
 const PLANT_RATE = 1.5;
 const SPRING_RATE = 0.15; // m³/s
 /** How far beyond the brush ring plants turn see-through (cells). */
-const CUTAWAY_MARGIN = 3;
+const CUTAWAY_MARGIN = 7;
 /** Rocks pour in a tighter stream than the earth brush so lines of boulders stay narrow. */
 const ROCK_BRUSH_SCALE = 0.4;
 

@@ -1,25 +1,11 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { hash2 } from "../sim/noise";
-import { PLANT_TYPES, SHRUB, TREE, type Vegetation } from "../sim/vegetation";
+import { crownWidth, expectedAt, SHRUB_SALT, shrubHeight, shrubWidth, SLOT, spotAt, TREE_SALT, treeHeight } from "../sim/stands";
+import { SHRUB, TREE, type Vegetation } from "../sim/vegetation";
 import type { World } from "../sim/world";
 import { sceneX, sceneZ } from "./heightfieldGeometry";
-import { CANOPY, VEG_DRY, VEG_LUSH } from "./palette";
-
-/**
- * How plants of one type are scattered: candidate spots on a lattice (cells apart), a spot is
- * filled with probability rising with the local biomass, and plants are sized by it too.
- */
-interface Scatter {
-  type: number;
-  spacing: number;
-  max: number;
-  /** Occupancy (biomass / max) below which no plant is drawn. */
-  minOccupancy: number;
-}
-
-const SHRUBS: Scatter = { type: SHRUB, spacing: 2, max: 20000, minOccupancy: 0.08 };
-const TREES: Scatter = { type: TREE, spacing: 4, max: 4000, minOccupancy: 0.01 };
+import { CANOPY, SNAG, VEG_DRY, VEG_LUSH } from "./palette";
 
 /** A lumpy, slightly flattened clump: an icosphere pushed in and out per vertex. */
 function clumpGeometry(radius: number, salt: number): THREE.BufferGeometry {
@@ -45,7 +31,7 @@ function paint(geo: THREE.BufferGeometry, r: number, g: number, b: number): THRE
 }
 
 /** Unit-height cottonwood: a trunk and a few canopy clumps, coloured per vertex. */
-function treeGeometry(): THREE.BufferGeometry {
+export function treeGeometry(): THREE.BufferGeometry {
   const trunk = new THREE.CylinderGeometry(0.035, 0.06, 0.55, 6).translate(0, 0.275, 0);
   const parts = [
     paint(trunk.toNonIndexed(), 0.36, 0.3, 0.24),
@@ -62,7 +48,7 @@ function treeGeometry(): THREE.BufferGeometry {
  * (scene xyz in .xyz, radius in .w; radius ≤ 0 disables it), so the ground under a canopy
  * stays visible while working there.
  */
-function addCutaway(material: THREE.Material, cut: { value: THREE.Vector4 }): void {
+export function addCutaway(material: THREE.Material, cut: { value: THREE.Vector4 }): void {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uCut = cut;
     shader.vertexShader = shader.vertexShader
@@ -98,12 +84,68 @@ function addCutaway(material: THREE.Material, cut: { value: THREE.Vector4 }): vo
   };
 }
 
-/** Instanced shrubs and riparian trees scattered by the vegetation biomass fields. */
+/** Unit-height dead tree: a trunk broken off short and a few bare limbs. */
+function snagGeometry(): THREE.BufferGeometry {
+  const parts = [new THREE.CylinderGeometry(0.03, 0.06, 0.8, 6).translate(0, 0.4, 0)];
+  for (const [yaw, tilt, at, len] of [
+    [0.3, 0.7, 0.45, 0.3],
+    [2.4, 0.8, 0.55, 0.25],
+    [4.3, 0.6, 0.65, 0.22],
+  ]) {
+    const limb = new THREE.CylinderGeometry(0.012, 0.022, len, 5).translate(0, len / 2, 0);
+    limb.rotateZ(-tilt).rotateY(yaw).translate(0, at, 0);
+    parts.push(limb);
+  }
+  const flat = parts.map((p) => {
+    const g = p.toNonIndexed();
+    g.deleteAttribute("uv");
+    return g;
+  });
+  return mergeGeometries(flat)!;
+}
+
+/** The unit tree geometry's crown is about this wide. */
+const TREE_UNIT_WIDTH = 0.75;
+
+/**
+ * Place a tree of `kg` at a stand spot: its matrix (in `d`) and canopy colour. Shared with the
+ * felling animation, so the tree that falls is the one that stood there.
+ */
+export function placeTree(
+  world: World,
+  spot: { sx: number; sy: number; x: number; y: number },
+  kg: number,
+  ground: number,
+  d: THREE.Object3D,
+  color: THREE.Color,
+): void {
+  const dx = world.params.dx;
+  const wide = (crownWidth(kg) / TREE_UNIT_WIDTH) * (0.9 + 0.2 * hash2(spot.sx, spot.sy, 8));
+  d.position.set(sceneX(spot.x, world.width, dx), ground - 0.05, sceneZ(spot.y, world.height, dx));
+  d.rotation.set(0, hash2(spot.sx, spot.sy, 7) * Math.PI * 2, 0);
+  d.scale.set(wide, treeHeight(kg), wide);
+  d.updateMatrix();
+  const v = 1.05 + 0.25 * hash2(spot.sx, spot.sy, 9);
+  color.setRGB(CANOPY[0] * v, CANOPY[1] * v, CANOPY[2] * v, THREE.SRGBColorSpace);
+}
+
+/** Trunk radius at the base of a tree of `kg` (m), for stumps. */
+export function trunkRadius(kg: number): number {
+  return 0.06 * (crownWidth(kg) / TREE_UNIT_WIDTH);
+}
+
+/**
+ * Instanced shrubs, riparian trees and snags. Each stands at a fixed spot (see stands.ts),
+ * present when the local stem density says one should be, sized by the mean plant there.
+ */
 export class PlantView {
   readonly meshes: THREE.InstancedMesh[];
+  /** Hide trees and snags to see the ground and water beneath them. */
+  showTrees = true;
   private readonly cut = { value: new THREE.Vector4(0, 0, 0, 0) };
   private readonly shrubs: THREE.InstancedMesh;
   private readonly trees: THREE.InstancedMesh;
+  private readonly snags: THREE.InstancedMesh;
   private readonly dummy = new THREE.Object3D();
   private readonly color = new THREE.Color();
 
@@ -113,10 +155,13 @@ export class PlantView {
     /** Rendered ground height per cell, so plants sit on the smoothed terrain. */
     private readonly surfaceAt: (i: number) => number,
   ) {
+    const spots = Math.ceil(world.width / SLOT) * Math.ceil(world.height / SLOT);
     const shrubGeo = clumpGeometry(0.5, 0).translate(0, 0.3, 0).scale(1, 0.8, 1);
-    this.shrubs = this.makeMesh(shrubGeo, SHRUBS.max, false);
-    this.trees = this.makeMesh(treeGeometry(), TREES.max, true);
-    this.meshes = [this.shrubs, this.trees];
+    this.shrubs = this.makeMesh(shrubGeo, spots, false);
+    this.trees = this.makeMesh(treeGeometry(), spots, true);
+    this.snags = this.makeMesh(snagGeometry(), spots, false);
+    (this.snags.material as THREE.MeshStandardMaterial).color.setRGB(SNAG[0], SNAG[1], SNAG[2], THREE.SRGBColorSpace);
+    this.meshes = [this.shrubs, this.trees, this.snags];
   }
 
   private makeMesh(geo: THREE.BufferGeometry, count: number, vertexColors: boolean): THREE.InstancedMesh {
@@ -129,6 +174,11 @@ export class PlantView {
     mesh.frustumCulled = false;
     mesh.count = 0;
     return mesh;
+  }
+
+  /** The see-through uniform, shared with other plant-like meshes (falling trees). */
+  get cutaway(): { value: THREE.Vector4 } {
+    return this.cut;
   }
 
   /** See-through hole around cell (x, y) with the given radius in cells; null removes it. */
@@ -144,57 +194,88 @@ export class PlantView {
   }
 
   update(): void {
-    // Shrubs: 1–2.5 m clumps (creosote, saltbush).
-    this.scatter(this.shrubs, SHRUBS, (occ, x, y) => (0.9 + 0.8 * hash2(x, y, 4)) * (0.7 + 0.7 * occ));
-    // Trees: saplings at low biomass, up to ~12 m cottonwoods at full.
-    this.scatter(this.trees, TREES, (occ, x, y) => (1.2 + 11 * Math.sqrt(occ)) * (0.8 + 0.4 * hash2(x, y, 4)));
+    this.updateShrubs();
+    this.trees.visible = this.snags.visible = this.showTrees;
+    if (this.showTrees) this.updateTrees();
   }
 
-  private scatter(mesh: THREE.InstancedMesh, s: Scatter, sizeOf: (occ: number, x: number, y: number) => number): void {
+  private updateShrubs(): void {
     const w = this.world;
-    const { width: W, height: H } = w;
+    const veg = this.vegetation;
+    const b = veg.biomass[SHRUB];
+    const n = veg.stems[SHRUB];
+    const cap = w.params.moistureCapacity;
     const dx = w.params.dx;
     const d = this.dummy;
-    const cap = w.params.moistureCapacity;
-    const b = this.vegetation.biomass[s.type];
-    const max = PLANT_TYPES[s.type].maxBiomass;
-    const salt = s.type * 31;
-    let n = 0;
-    for (let y = 0; y < H && n < s.max; y += s.spacing) {
-      for (let x = 0; x < W && n < s.max; x += s.spacing) {
-        // Jitter within the lattice cell, then read the field there.
-        const jx = Math.min(W - 1, x + Math.floor(hash2(x, y, 1 + salt) * s.spacing));
-        const jy = Math.min(H - 1, y + Math.floor(hash2(x, y, 2 + salt) * s.spacing));
-        const i = jy * W + jx;
-        const occ = b[i] / max;
-        // Sparse stands keep only some spots, so patches thin out at their edges.
-        if (occ < s.minOccupancy || hash2(x, y, 3 + salt) > (occ - s.minOccupancy) * 3 + 0.15) continue;
-        if (s.type !== TREE && w.surfaceDepth(i) > 0.05) continue;
-
-        const size = sizeOf(Math.min(1, occ), x, y);
-        d.position.set(sceneX(jx + hash2(x, y, 5) - 0.5, W, dx), this.surfaceAt(i) - 0.05, sceneZ(jy + hash2(x, y, 6) - 0.5, H, dx));
-        d.rotation.set(0, hash2(x, y, 7) * Math.PI * 2, 0);
-        d.scale.set(size * (0.9 + 0.3 * hash2(x, y, 8)), size, size);
+    const mesh = this.shrubs;
+    let count = 0;
+    for (let sy = 0; sy * SLOT < w.height; sy++) {
+      for (let sx = 0; sx * SLOT < w.width; sx++) {
+        const s = spotAt(w, sx, sy, SHRUB_SALT);
+        const i = s.i;
+        if (n[i] <= 0 || s.rank >= expectedAt(w, n[i]) || w.surfaceDepth(i) > 0.05) continue;
+        const kg = b[i] / n[i];
+        const wide = shrubWidth(kg) * (0.85 + 0.3 * hash2(sx, sy, 8));
+        d.position.set(sceneX(s.x, w.width, dx), this.surfaceAt(i) - 0.05, sceneZ(s.y, w.height, dx));
+        d.rotation.set(0, hash2(sx, sy, 7) * Math.PI * 2, 0);
+        d.scale.set(wide, shrubHeight(kg) / 0.7, wide);
         d.updateMatrix();
-        mesh.setMatrixAt(n, d.matrix);
-
+        mesh.setMatrixAt(count, d.matrix);
+        // Shrubs read a touch greyer and brighter than the ground tint (sage-like).
         const lush = Math.min(1, w.moisture[i] / cap);
-        const v = 1.05 + 0.25 * hash2(x, y, 9);
-        if (s.type === TREE) {
-          this.color.setRGB(CANOPY[0] * v, CANOPY[1] * v, CANOPY[2] * v, THREE.SRGBColorSpace);
-        } else {
-          // Shrubs read a touch greyer and brighter than the ground tint (sage-like).
-          const r = VEG_DRY[0] + (VEG_LUSH[0] - VEG_DRY[0]) * lush;
-          const g = VEG_DRY[1] + (VEG_LUSH[1] - VEG_DRY[1]) * lush;
-          const bl = VEG_DRY[2] + (VEG_LUSH[2] - VEG_DRY[2]) * lush;
-          this.color.setRGB((r * 0.85 + 0.08) * v, (g * 0.85 + 0.1) * v, (bl * 0.85 + 0.08) * v, THREE.SRGBColorSpace);
-        }
-        mesh.setColorAt(n, this.color);
-        n++;
+        const v = 1.05 + 0.25 * hash2(sx, sy, 9);
+        const r = VEG_DRY[0] + (VEG_LUSH[0] - VEG_DRY[0]) * lush;
+        const g = VEG_DRY[1] + (VEG_LUSH[1] - VEG_DRY[1]) * lush;
+        const bl = VEG_DRY[2] + (VEG_LUSH[2] - VEG_DRY[2]) * lush;
+        this.color.setRGB((r * 0.85 + 0.08) * v, (g * 0.85 + 0.1) * v, (bl * 0.85 + 0.08) * v, THREE.SRGBColorSpace);
+        mesh.setColorAt(count, this.color);
+        count++;
       }
     }
-    mesh.count = n;
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    finish(mesh, count);
   }
+
+  /** Trees, and the snags of dead ones at the same spots: the lowest ranks hold the living. */
+  private updateTrees(): void {
+    const w = this.world;
+    const veg = this.vegetation;
+    const b = veg.biomass[TREE];
+    const n = veg.stems[TREE];
+    const dx = w.params.dx;
+    const d = this.dummy;
+    let trees = 0;
+    let snags = 0;
+    for (let sy = 0; sy * SLOT < w.height; sy++) {
+      for (let sx = 0; sx * SLOT < w.width; sx++) {
+        const s = spotAt(w, sx, sy, TREE_SALT);
+        const i = s.i;
+        const living = n[i] > 0 ? expectedAt(w, n[i]) : 0;
+        if (s.rank < living) {
+          placeTree(w, s, b[i] / n[i], this.surfaceAt(i), d, this.color);
+          this.trees.setMatrixAt(trees, d.matrix);
+          this.trees.setColorAt(trees, this.color);
+          trees++;
+          continue;
+        }
+        const ns = veg.snagStems[i];
+        if (ns <= 0 || s.rank >= living + expectedAt(w, ns)) continue;
+        const kg = veg.snags[i] / ns;
+        const wide = (crownWidth(kg) / TREE_UNIT_WIDTH) * 0.8;
+        d.position.set(sceneX(s.x, w.width, dx), this.surfaceAt(i) - 0.1, sceneZ(s.y, w.height, dx));
+        d.rotation.set(0, hash2(sx, sy, 7) * Math.PI * 2, 0);
+        d.scale.set(wide, treeHeight(kg) * 0.9, wide);
+        d.updateMatrix();
+        this.snags.setMatrixAt(snags, d.matrix);
+        snags++;
+      }
+    }
+    finish(this.trees, trees);
+    finish(this.snags, snags);
+  }
+}
+
+function finish(mesh: THREE.InstancedMesh, count: number): void {
+  mesh.count = count;
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
 }

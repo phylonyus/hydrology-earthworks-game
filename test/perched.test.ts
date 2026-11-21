@@ -79,7 +79,7 @@ describe("Perched groundwater", () => {
 });
 
 describe("Ponds and trees", () => {
-  /** A 6×6 pond refilled by a flood every month; tree biomass in the ring around it after 8 months. */
+  /** A 6×6 pond refilled by a flood every month; young trees (stems) in the ring around it after 8 months. */
   const pondRing = (lens: boolean) => {
     const { w, gw } = setup(lens);
     const sim = new Simulation(w);
@@ -94,14 +94,14 @@ describe("Ponds and trees", () => {
       sim.dryStep(DAY);
     }
     let ring = 0;
-    for (let y = 8; y < 24; y++) for (let x = 8; x < 24; x++) if (!inPond(x, y)) ring += veg.biomass[TREE][w.index(x, y)];
+    for (let y = 8; y < 24; y++) for (let x = 8; x < 24; x++) if (!inPond(x, y)) ring += veg.stems[TREE][w.index(x, y)];
     return ring;
   };
 
   it("trees grow around a pond over a clay lens, not around one over plain sand", { timeout: 60_000 }, () => {
     const lens = pondRing(true);
     const sand = pondRing(false);
-    expect(lens).toBeGreaterThan(20);
+    expect(lens).toBeGreaterThan(2);
     expect(lens).toBeGreaterThan(sand * 5);
   });
 });

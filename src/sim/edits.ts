@@ -177,7 +177,10 @@ export function plant(world: World, vegetation: Vegetation, cx: number, cy: numb
   forEachInBrush(world, cx, cy, radius, (i, wgt) => {
     if (world.rock[i] > 0.05 || world.surfaceDepth(i) > 0.05) return;
     grass[i] = Math.min(grassMax, grass[i] + amount * wgt * grassMax);
-    shrub[i] = Math.min(shrubMax, shrub[i] + amount * wgt * shrubMax * 0.02);
+    const seedlings = Math.min(shrubMax - shrub[i], amount * wgt * shrubMax * 0.02);
+    if (seedlings <= 0) return;
+    shrub[i] += seedlings;
+    vegetation.stems[SHRUB][i] += seedlings / PLANT_TYPES[SHRUB].seedlingMass;
   });
   vegetation.updateCover();
 }

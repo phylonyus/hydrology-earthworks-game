@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Beavers } from "../src/sim/beavers";
 import { Simulation } from "../src/sim/simulation";
+import { expectedAt, spotAt, TREE_SALT } from "../src/sim/stands";
 import { TREE } from "../src/sim/vegetation";
 import { makeWorld } from "./helpers";
 
@@ -45,9 +46,20 @@ describe("Beavers", () => {
     const lodge = beavers.colonies[0].lodge;
     expect(w.rock[lodge] * w.woodShare[lodge]).toBeGreaterThan(0.5); // a lodge of branches
     days(60);
-    // They cut trees, nearest the pond first.
+    // They fell whole trees, nearest the pond first, leaving stumps.
     expect(sim.vegetation.total(TREE)).toBeLessThan(trees * 0.97);
-    expect(sim.vegetation.biomass[TREE][w.index(30, 42)]).toBeLessThan(sim.vegetation.biomass[TREE][w.index(30, 49)]);
+    const fellings = beavers.takeFellings();
+    expect(fellings.length).toBeGreaterThan(0);
+    expect(beavers.stumps.length).toBe(fellings.length);
+    for (const f of fellings) {
+      // The felled tree is gone from the spot the view drew it at.
+      const spot = spotAt(w, f.sx, f.sy, TREE_SALT);
+      const n = sim.vegetation.stems[TREE][spot.i];
+      expect(n === 0 || spot.rank >= expectedAt(w, n)).toBe(true);
+      expect(f.y).toBeLessThan(46);
+      // It fell toward the pond (north, to smaller y).
+      expect(Math.sin(f.angle)).toBeLessThan(0);
+    }
     // ...and raised the pond's rim with branches packed with mud.
     let woodOnRim = 0;
     let mud = 0;

@@ -19,6 +19,8 @@ export const CURED_GRASS: RGB = [0.92, 0.8, 0.42];
 export const LITTER: RGB = [0.35, 0.36, 0.22];
 /** Tree canopy foliage. */
 export const CANOPY: RGB = [0.27, 0.45, 0.17];
+/** Weathered grey wood of standing dead trees. */
+export const SNAG: RGB = [0.52, 0.49, 0.45];
 
 /** Bark and broken branches matting the ground under woody debris. */
 export const WOOD_DEBRIS_COLOR: RGB = [0.33, 0.25, 0.17];

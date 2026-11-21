@@ -155,12 +155,59 @@ describe("Soil organic matter", () => {
       const { w, veg } = withTopsoil();
       for (let i = 0; i < w.cells; i++) w.soil.mixIntoTopsoil(i, ORGANIC, humus);
       veg.initialise((k) => (k === SHRUB ? 0.2 : 0));
-      for (let d = 0; d < 60; d++) {
+      for (let d = 0; d < 2 * 365; d += 5) {
         w.moisture.fill(w.moistureCapacityAt(0) * 0.8);
-        veg.step(DAY);
+        veg.step(5 * DAY);
       }
       return veg.total(SHRUB);
     };
     expect(grow(0.01)).toBeGreaterThan(grow(0) * 1.05);
+  });
+
+  /** A cottonwood grove grown from seed on a moist bar with groundwater in reach. */
+  function grove(years: number) {
+    const { w, veg } = setup(1.5);
+    veg.initialise((k) => (k === TREE ? 0.01 : 0));
+    const i = w.index(20, 20);
+    const at: Array<{ perHa: number; kg: number }> = [];
+    for (let y = 0; y < years; y++) {
+      for (let d = 0; d < 365; d += 5) {
+        w.moisture.fill(w.params.moistureCapacity * 0.5);
+        veg.step(5 * DAY);
+      }
+      at.push({ perHa: veg.stems[TREE][i] * 1e4, kg: veg.biomass[TREE][i] / veg.stems[TREE][i] });
+    }
+    return { w, veg, at };
+  }
+
+  it("a grove thins from a sapling thicket to a few hundred big trees per hectare over decades", { timeout: 60_000 }, () => {
+    const { at } = grove(30);
+    expect(at[2].perHa).toBeGreaterThan(2000); // a thicket of saplings
+    expect(at[2].kg).toBeLessThan(5);
+    expect(at[9].kg).toBeLessThan(300); // still poles at ten years
+    expect(at[29].perHa).toBeGreaterThan(120); // mature: ~170 cottonwoods per hectare
+    expect(at[29].perHa).toBeLessThan(250);
+    expect(at[29].kg).toBeGreaterThan(900);
+  });
+
+  it("a permanent pond drowns trees: they stand as snags, then fall as logs", { timeout: 60_000 }, () => {
+    const { w, veg } = grove(30);
+    const i = w.index(20, 20);
+    const before = veg.biomass[TREE][i];
+    const flood = (days: number) => {
+      for (let d = 0; d < days; d += 5) {
+        w.water.fill(0.6);
+        veg.step(5 * DAY);
+      }
+    };
+    flood(45);
+    expect(veg.biomass[TREE][i]).toBeGreaterThan(before * 0.95); // a few weeks' flood is fine
+    flood(365);
+    expect(veg.biomass[TREE][i]).toBeLessThan(before * 0.05);
+    expect(veg.snags[i]).toBeGreaterThan(before * 0.6);
+    const snags = veg.snags[i];
+    flood(3 * 365);
+    expect(veg.snags[i]).toBeLessThan(snags * 0.65);
+    expect(w.rock[i] * w.woodShare[i]).toBeGreaterThan(0.01); // fallen logs
   });
 });

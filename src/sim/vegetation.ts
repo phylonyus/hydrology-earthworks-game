@@ -1,3 +1,4 @@
+import { addLoose } from "./edits";
 import type { Groundwater } from "./groundwater";
 import { GRAIN_CLASSES, ORGANIC } from "./params";
 import type { World } from "./world";
@@ -11,7 +12,10 @@ export interface PlantType {
   maxBiomass: number;
   /** Relative growth rate with ample water. */
   growth: number;
-  /** New plants per day under full seed pressure, as a fraction of maxBiomass. */
+  /**
+   * New plants per day under full seed pressure: herbs as a fraction of maxBiomass, woody plants
+   * as seedlings per m² (each seedlingMass).
+   */
   establishment: number;
   /** Relative die-back rate under full water stress. */
   dieback: number;
@@ -35,6 +39,22 @@ export interface PlantType {
   transpiration: number;
   /** Manning's n added to flow at full occupancy: stems, trunks and the debris they catch. */
   roughness: number;
+  /**
+   * Woody plants only (0 for herbs): biomass of one stem in a full, mature stand (kg). Sets the
+   * self-thinning line, so a dense thicket of saplings thins to this many big plants.
+   */
+  stemMass: number;
+  /** Biomass of a new seedling (kg). */
+  seedlingMass: number;
+  /**
+   * Years a seedling takes to reach stemMass with ample water in soil without humus (sets how
+   * fast each plant can grow; humus speeds it).
+   */
+  maturity: number;
+  /** Days of waterlogged roots (standing water or a water table at the surface) before plants suffer. */
+  floodTolerance: number;
+  /** Relative die-off per day once well past that. */
+  floodKill: number;
 }
 
 /**
@@ -58,6 +78,11 @@ export const PLANT_TYPES: readonly PlantType[] = [
     scourTolerance: 1,
     transpiration: 0.8,
     roughness: 0.03,
+    stemMass: 0,
+    seedlingMass: 0,
+    maturity: 0,
+    floodTolerance: 20,
+    floodKill: 0.05,
   },
   {
     name: "shrub",
@@ -75,6 +100,11 @@ export const PLANT_TYPES: readonly PlantType[] = [
     scourTolerance: 2.5,
     transpiration: 0.5,
     roughness: 0.08,
+    stemMass: 12,
+    seedlingMass: 0.02,
+    maturity: 20,
+    floodTolerance: 15,
+    floodKill: 0.05,
   },
   {
     name: "tree",
@@ -92,6 +122,11 @@ export const PLANT_TYPES: readonly PlantType[] = [
     scourTolerance: 4,
     transpiration: 1,
     roughness: 0.2, // a riparian thicket: water slows right down and goes around
+    stemMass: 1200, // a ~13 m cottonwood: ~170 trees/ha in a full stand
+    seedlingMass: 0.05,
+    maturity: 40, // on bare sand; ~25 years in humus-rich soil
+    floodTolerance: 60, // a season of flooded roots; a permanent pond kills them
+    floodKill: 0.02,
   },
 ];
 
@@ -103,6 +138,37 @@ const ORGANIC_INTERVAL = 4 * DAY;
 
 /** Occupancy at which a stand is fully rooted and reaches its full scour tolerance. */
 const ESTABLISHED = 0.25;
+
+/** The self-thinning line (Yoda's -3/2 law): stems/m² ≤ (K / biomass)², with K set by stemMass. */
+const THINNING = PLANT_TYPES.map((t) => (t.stemMass > 0 ? t.stemMass * Math.pow(t.maxBiomass / t.stemMass, 1.5) : 0));
+/**
+ * How fast one plant can grow: dm/dt = rate·m^¾ (kg/day), the metabolic scaling of growth with
+ * size, calibrated so a seedling reaches stemMass in `maturity` years.
+ */
+const STEM_GROWTH = PLANT_TYPES.map((t) =>
+  t.stemMass > 0 ? (4 * (Math.pow(t.stemMass, 0.25) - Math.pow(t.seedlingMass, 0.25))) / (t.maturity * 365) : 0,
+);
+/** No plant grows past this multiple of its type's stemMass. */
+const MAX_STEM = 2;
+/** Mass of a thinned-out stem, as a share of the mean: competition kills plants of every size. */
+const SUPPRESSED = 1;
+/** Dead trees with stems at least this big stand as snags (kg). */
+const SNAG_MIN = 30;
+/** Snags fall at this rate (per year); half of a fallen snag lies as logs, half rots as litter. */
+const SNAG_FALL = 0.2;
+const YEAR_DAYS = 365;
+/** Bulk of fallen logs (kg of wood per m³ of debris, voids included). */
+export const LOG_BULK = 500 * (1 - 0.6);
+
+/**
+ * Stems for a stand of `biomass` (kg/m²) of a woody type with no history: mature, scattered
+ * plants when sparse, closing to the thinning line when dense.
+ */
+export function initialStems(k: number, biomass: number): number {
+  const t = PLANT_TYPES[k];
+  if (t.stemMass <= 0 || biomass <= 0) return 0;
+  return Math.min((THINNING[k] / biomass) ** 2, biomass / (0.3 * t.stemMass));
+}
 
 export const GRASS = 0;
 export const SHRUB = 1;
@@ -123,6 +189,13 @@ const smoothstep = (lo: number, hi: number, v: number) => {
 export class Vegetation {
   /** Biomass per type (kg/m²). */
   readonly biomass: Float32Array[];
+  /** Stem density per type (stems/m²; woody types only): biomass / stems is the mean plant size. */
+  readonly stems: Float32Array[];
+  /** Standing dead trees: biomass (kg/m²) and stems (stems/m²). They fall as logs over years. */
+  readonly snags: Float32Array;
+  readonly snagStems: Float32Array;
+  /** Days the roots have been waterlogged (falls again as the ground drains). */
+  readonly waterlogged: Float32Array;
   /** Water status of the herbaceous layer (0..1): how green it looks. */
   readonly vigor: Float32Array;
   /**
@@ -142,6 +215,8 @@ export class Vegetation {
 
   /** Organic matter flows (m³ of humus): rotted into topsoil, swept away by floods, decomposed. */
   readonly organicBudget = { litter: 0, washedAway: 0, decomposed: 0 };
+  /** Wood from fallen snags laid on the ground as logs (kg). */
+  fallenLogs = 0;
 
   constructor(
     private readonly world: World,
@@ -149,6 +224,10 @@ export class Vegetation {
   ) {
     const n = world.cells;
     this.biomass = PLANT_TYPES.map(() => new Float32Array(n));
+    this.stems = PLANT_TYPES.map(() => new Float32Array(n));
+    this.snags = new Float32Array(n);
+    this.snagStems = new Float32Array(n);
+    this.waterlogged = new Float32Array(n);
     this.vigor = new Float32Array(n);
     this.litter = new Float32Array(n);
     this.humus = new Float32Array(n);
@@ -163,7 +242,11 @@ export class Vegetation {
   initialise(biomassAt: (type: number, i: number) => number): void {
     for (let k = 0; k < PLANT_TYPES.length; k++) {
       const b = this.biomass[k];
-      for (let i = 0; i < b.length; i++) b[i] = Math.max(0, biomassAt(k, i));
+      const st = this.stems[k];
+      for (let i = 0; i < b.length; i++) {
+        b[i] = Math.max(0, biomassAt(k, i));
+        st[i] = initialStems(k, b[i]);
+      }
     }
     this.rememberBed();
     this.updateCover();
@@ -186,7 +269,9 @@ export class Vegetation {
     const days = dt / DAY;
     this.disturb();
     this.readSoil();
+    this.soak(days);
     for (let k = PLANT_TYPES.length - 1; k >= 0; k--) this.grow(k, days, dt);
+    this.fellSnags(days);
     // Litter and humus change over months: update them every few days.
     this.organicClock += dt;
     if (this.organicClock >= ORGANIC_INTERVAL) {
@@ -234,6 +319,7 @@ export class Vegetation {
         if (bedChange < -0.05) keep *= 0.2;
         if (keep < 1) this.returnToSoil(i, b[i] * (1 - keep));
         b[i] *= keep;
+        this.stems[k][i] *= keep;
       }
     }
   }
@@ -247,11 +333,14 @@ export class Vegetation {
     this.computeSeedPressure(k);
     const seeds = this.seeds;
     const transpire = w.pet * dt * t.transpiration;
+    const stems = this.stems[k];
+    const woody = t.stemMass > 0;
 
     for (let i = 0; i < w.cells; i++) {
       if ((w.rock[i] > 0.05 && w.rockFillFraction(i) < ROOTABLE_FILL) || w.soil.count[i] === 0) {
         if (b[i] > 0) this.returnToSoil(i, b[i]);
         b[i] = 0;
+        stems[i] = 0;
         continue;
       }
       const occ = b[i] / t.maxBiomass;
@@ -268,18 +357,40 @@ export class Vegetation {
       const water = Math.max(soilWater * (1 - 0.5 * t.groundwaterUse), gwWater);
       if (k === GRASS) this.vigor[i] = water;
 
-      // Standing water drowns all but the trees.
-      const flooded = k !== TREE && w.surfaceDepth(i) > 0.3 ? 0.05 : 0;
+      // Roots drown after weeks to months under water, depending on the type.
+      const lw = this.waterlogged[i];
+      const flooded = lw > t.floodTolerance ? t.floodKill * smoothstep(t.floodTolerance, 2 * t.floodTolerance, lw) : 0;
       const canEstablish = moist >= t.establishMoisture ? 1 : 0;
       // Humus feeds growth.
       const fertility = 1 + p.organicFertility * this.humus[i];
-      const gain = (t.growth * water * occ * space + t.establishment * canEstablish * water * seeds[i] * space) * fertility;
+      // Plants with no stem count yet (planted, restored) are taken as an even-aged stand.
+      if (woody && stems[i] <= 0 && b[i] > 0) stems[i] = initialStems(k, b[i]);
+      let growth = t.growth * water * occ * space * fertility * t.maxBiomass * days;
+      // Woody stands can grow no faster than their plants can.
+      if (woody && stems[i] > 0) growth = Math.min(growth, stems[i] * STEM_GROWTH[k] * Math.pow(b[i] / stems[i], 0.75) * water * fertility * days);
+      // Seedlings: woody ones only where the stand has room for more stems.
+      const seedlings = t.establishment * canEstablish * water * seeds[i] * space * fertility * days;
+      let newStems = 0;
+      let recruits = seedlings * t.maxBiomass;
+      if (woody) {
+        const room = b[i] > 0 ? (THINNING[k] / b[i]) ** 2 - stems[i] : Infinity;
+        newStems = Math.max(0, Math.min(seedlings, room));
+        recruits = newStems * t.seedlingMass;
+      }
       const loss = (t.dieback * (1 - water) + flooded) * occ;
-      const grown = b[i] + gain * t.maxBiomass * days;
+      const grown = b[i] + growth + recruits;
       const died = Math.min(grown, loss * t.maxBiomass * days);
       b[i] = grown - died;
-      // What dies back stays standing or lies on the surface as litter.
-      if (died > 0) this.litter[i] += died;
+      if (woody) {
+        const n = stems[i] + newStems;
+        stems[i] = grown > 0 ? n * (b[i] / grown) : 0;
+        // Big dead trees stand as snags; small ones fall as litter.
+        if (died > 0 && k === TREE && grown / n >= SNAG_MIN) {
+          this.snags[i] += died;
+          this.snagStems[i] += (died / grown) * n;
+        } else if (died > 0) this.litter[i] += died;
+        this.thin(k, i);
+      } else if (died > 0) this.litter[i] += died; // what dies back stays standing or lies as litter
 
       // Transpiration: soil water first, the rest from the water table if roots reach it.
       const demand = transpire * occ * water;
@@ -290,6 +401,83 @@ export class Vegetation {
         if (gwWater > 0) this.groundwater.drawRootWater(i, demand - fromSoil);
       }
     }
+  }
+
+  /**
+   * Self-thinning: as plants grow, the stand holds fewer of them; the suppressed (small) ones
+   * die and fall as litter. No plant grows past MAX_STEM times its type's stemMass.
+   */
+  private thin(k: number, i: number): void {
+    const t = PLANT_TYPES[k];
+    const b = this.biomass[k];
+    const stems = this.stems[k];
+    if (b[i] <= 1e-6) {
+      b[i] = 0;
+      stems[i] = 0;
+      return;
+    }
+    const most = (THINNING[k] / b[i]) ** 2;
+    if (stems[i] > most) {
+      const lost = (stems[i] - most) * (b[i] / stems[i]) * SUPPRESSED;
+      b[i] -= lost;
+      this.litter[i] += lost;
+      stems[i] = most;
+    }
+    const cap = stems[i] * t.stemMass * MAX_STEM;
+    if (b[i] > cap) b[i] = cap;
+  }
+
+  /** Count days of waterlogged roots: standing water, or a water table at the surface. */
+  private soak(days: number): void {
+    const w = this.world;
+    for (let i = 0; i < w.cells; i++) {
+      const wet = w.surfaceDepth(i) > 0.05 || this.groundwater.depthToWater(i) < 0.05;
+      this.waterlogged[i] = wet ? this.waterlogged[i] + days : Math.max(0, this.waterlogged[i] - 2 * days);
+    }
+  }
+
+  /** Snags fall over the years: half lies as logs on the ground, half rots into the litter. */
+  private fellSnags(days: number): void {
+    const w = this.world;
+    const f = Math.min(1, (SNAG_FALL / YEAR_DAYS) * days);
+    for (let i = 0; i < w.cells; i++) {
+      const s = this.snags[i];
+      if (s <= 0) continue;
+      const fallen = s < 1e-3 ? s : s * f;
+      this.snags[i] = s - fallen;
+      this.snagStems[i] = this.snags[i] > 0 ? this.snagStems[i] * (1 - fallen / s) : 0;
+      this.litter[i] += fallen / 2;
+      this.fallenLogs += (fallen / 2) * w.params.dx * w.params.dx;
+      addLoose(w, i, fallen / 2 / LOG_BULK, true);
+    }
+  }
+
+  /**
+   * Fell the tree standing at cell i: the plants within its share of the stand (a disc of one
+   * stem's ground area) are cut. Returns the biomass cut (kg).
+   */
+  fellTree(i0: number): number {
+    const w = this.world;
+    const W = w.width;
+    const b = this.biomass[TREE];
+    const n = this.stems[TREE];
+    const area = w.params.dx * w.params.dx;
+    if (n[i0] <= 0) return 0;
+    const r = Math.sqrt(1 / (Math.PI * n[i0])) / w.params.dx;
+    const R = Math.ceil(r);
+    const x0 = i0 % W;
+    const y0 = (i0 - x0) / W;
+    let cut = 0;
+    for (let y = Math.max(0, y0 - R); y <= Math.min(w.height - 1, y0 + R); y++) {
+      for (let x = Math.max(0, x0 - R); x <= Math.min(W - 1, x0 + R); x++) {
+        if ((x - x0) ** 2 + (y - y0) ** 2 > r * r && !(x === x0 && y === y0)) continue;
+        const i = y * W + x;
+        cut += b[i] * area;
+        b[i] = 0;
+        n[i] = 0;
+      }
+    }
+    return cut;
   }
 
   /**

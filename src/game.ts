@@ -11,6 +11,7 @@ import { type Overlay, TerrainView } from "./render/terrainView";
 import { WallView } from "./render/wallView";
 import { WaterTableView } from "./render/waterTableView";
 import { BeaverView } from "./render/beaverView";
+import { FellingView } from "./render/fellingView";
 import { WaterView } from "./render/waterView";
 import { EditHistory } from "./sim/history";
 import { buildScenario, type MapKind } from "./sim/maps";
@@ -58,6 +59,7 @@ class Session implements ToolTarget {
   readonly walls: WallView;
   readonly waterTable: WaterTableView;
   readonly beaverView: BeaverView;
+  readonly fellings: FellingView;
   readonly markers: Markers;
   readonly section: CrossSectionPanel;
   readonly history: EditHistory;
@@ -88,6 +90,7 @@ class Session implements ToolTarget {
     this.walls = new WallView(this.world, this.terrain.heightAt);
     this.waterTable = new WaterTableView(this.world, this.sim.groundwater);
     this.beaverView = new BeaverView(this.world, this.sim.beavers);
+    this.fellings = new FellingView(this.world, this.sim.beavers, this.terrain.heightAt, this.plants.cutaway);
     this.markers = new Markers(this.world);
     this.section = new CrossSectionPanel(this.world, this.sim.groundwater, onSectionClosed);
     this.history = new EditHistory(this.world, this.sim.vegetation);
@@ -102,6 +105,7 @@ class Session implements ToolTarget {
       this.walls.group,
       this.waterTable.group,
       this.beaverView.mesh,
+      ...this.fellings.meshes,
       this.markers.group,
     );
     this.markers.updateSprings();
@@ -242,6 +246,7 @@ export class Game implements GameActions {
   private speed = 10;
   private overlay: Overlay = "none";
   private contours = false;
+  private showTrees = true;
 
   private lastFrame = performance.now();
   private clock = 0;
@@ -282,6 +287,7 @@ export class Game implements GameActions {
     s.terrain.overlay = this.overlay;
     s.waterTable.visible = this.overlay === "watertable";
     s.terrain.contours = this.contours;
+    s.plants.showTrees = this.showTrees;
     this.stage.scene.add(s.group);
     return s;
   }
@@ -296,6 +302,7 @@ export class Game implements GameActions {
       skipping: s.timeline.skipping,
       overlay: this.overlay,
       contours: this.contours,
+      trees: this.showTrees,
       tool: this.tools.tool,
       brush: this.tools.brush,
       map: this.mapKind,
@@ -336,6 +343,12 @@ export class Game implements GameActions {
   toggleContours(): void {
     this.contours = !this.contours;
     this.session.terrain.contours = this.contours;
+    this.controls.sync();
+  }
+  toggleTrees(): void {
+    this.showTrees = !this.showTrees;
+    this.session.plants.showTrees = this.showTrees;
+    this.session.plantDirty = true;
     this.controls.sync();
   }
   resetRecord(): void {
@@ -454,6 +467,8 @@ export class Game implements GameActions {
   private updatePeriodic(dt: number): void {
     const s = this.session;
     s.beaverView.update(dt);
+    // A felled tree must leave its spot as it starts to fall.
+    if (s.fellings.update(dt)) s.plantDirty = true;
     this.rockClock += dt;
     if (s.rockDirty || this.rockClock > ROCK_REFRESH_S) {
       this.rockClock = 0;
