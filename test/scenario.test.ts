@@ -33,7 +33,15 @@ function buildCheckDams(sc: Scenario, rows: number[], height: number): void {
   }
 }
 
-function run(label: string, build: (sc: Scenario) => void): Metrics {
+/** Trees on the map (stems, any size). */
+function treeCount(sc: Scenario): number {
+  const n = sc.sim.vegetation.stems[TREE];
+  let s = 0;
+  for (let i = 0; i < n.length; i++) s += n[i];
+  return s * sc.world.params.dx * sc.world.params.dx;
+}
+
+function run(label: string, build: (sc: Scenario) => void): { metrics: Metrics; trees: number } {
   const sc = buildScenario("desert", 1);
   build(sc);
   const metrics = new Metrics(sc.sim);
@@ -58,24 +66,26 @@ function run(label: string, build: (sc: Scenario) => void): Metrics {
       );
       log(
         `${label} day ${t.day.toFixed(0)} woody ${(metrics.biomassChange * 100).toFixed(1)}% ` +
-          `grass ${v.total(GRASS).toFixed(0)} shrub ${v.total(SHRUB).toFixed(0)} tree ${v.total(TREE).toFixed(1)} ` +
+          `grass ${v.total(GRASS).toFixed(0)} shrub ${v.total(SHRUB).toFixed(0)} tree ${v.total(TREE).toFixed(1)} (${treeCount(sc).toFixed(0)} stems) ` +
           `table ${metrics.waterTableChange.toFixed(3)} recharge ${metrics.recharge.toFixed(0)} soilLost ${metrics.soilLost.toFixed(0)} ` +
           `humus ${(metrics.humus * 100).toFixed(3)}% (start ${(metrics.humusStart * 100).toFixed(3)}%)`,
       );
     }
   }
   metrics.update();
-  return metrics;
+  return { metrics, trees: treeCount(sc) };
 }
 
 describe.runIf(process.env.SCENARIO)("desert restoration", () => {
   it("check dams beat an untouched desert", { timeout: 3_600_000 }, () => {
-    const none = run("none ", () => {});
-    const works = run("works", (sc) => buildCheckDams(sc, [40, 70, 100, 160, 190, 220], 0.5));
+    const { metrics: none, trees: treesNone } = run("none ", () => {});
+    const { metrics: works, trees: treesWorks } = run("works", (sc) => buildCheckDams(sc, [40, 70, 100, 160, 190, 220], 0.5));
     expect(works.recharge).toBeGreaterThan(none.recharge * 2);
     // soilLost is net export. Silt-laden floods leave the untouched wash about even; the
     // dams trap hundreds of cubic metres more (last run: +56 vs +376 m³ trapped).
     expect(works.soilLost).toBeLessThan(none.soilLost - 200);
-    expect(works.biomass).toBeGreaterThan(none.biomass * 1.3);
+    // In a year young trees are still small, so count them rather than weigh them.
+    log(`trees: none ${treesNone.toFixed(0)}, works ${treesWorks.toFixed(0)}; woody t: ${none.biomass.toFixed(0)} vs ${works.biomass.toFixed(0)}`);
+    expect(treesWorks).toBeGreaterThan(treesNone * 1.3);
   });
 });

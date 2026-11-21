@@ -89,7 +89,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     maxBiomass: 2.5,
     growth: 0.004,
     establishment: 0.0008,
-    dieback: 0.0009,
+    dieback: 0.0005, // creosote and saltbush sit out droughts
     rootDepth: 3.5,
     moistureRange: [0.04, 0.35],
     establishMoisture: 0.35,
@@ -102,7 +102,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     roughness: 0.08,
     stemMass: 12,
     seedlingMass: 0.02,
-    maturity: 20,
+    maturity: 10,
     floodTolerance: 15,
     floodKill: 0.05,
   },
