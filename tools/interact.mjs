@@ -1,9 +1,9 @@
 // Smoke test of real pointer input: drag each brush tool across the screen centre and
 // check that the world changed as expected. Usage: node tools/interact.mjs [out.png]
-import { chromium } from "playwright";
+import { launchBrowser } from "./browser.mjs";
 
 const out = process.argv[2];
-const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+const browser = await launchBrowser();
 const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
 const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
@@ -54,13 +54,15 @@ await drag("1", [560, 480], [660, 480]);
 after = await totals();
 check("dig", after.soil < before.soil - 1, `${before.soil.toFixed(1)} -> ${after.soil.toFixed(1)}`);
 before = after;
+const beforeFill = before.soil;
 await drag("2", [560, 520], [660, 520]);
 after = await totals();
 check("fill", after.soil > before.soil + 1, `${before.soil.toFixed(1)} -> ${after.soil.toFixed(1)}`);
 before = after;
 await page.keyboard.press("Control+z");
 after = await totals();
-check("undo", Math.abs(after.soil - (before.soil - 9)) < 1, `${before.soil.toFixed(1)} -> ${after.soil.toFixed(1)}`);
+// Undo puts back exactly what the fill stroke added.
+check("undo", Math.abs(after.soil - beforeFill) < 0.01, `${before.soil.toFixed(1)} -> ${after.soil.toFixed(1)}`);
 before = after;
 await drag("6", [300, 600], [420, 600]);
 after = await totals();

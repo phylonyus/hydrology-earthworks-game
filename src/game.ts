@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { GpuFlow } from "./gpu/gpuFlow";
 import { Milestones } from "./milestones";
 import { FallingRocksView } from "./render/fallingRocks";
 import { Markers } from "./render/markers";
@@ -30,6 +31,8 @@ const SIM_BUDGET_MS = 13;
 const DRY_DAYS_PER_SECOND = 0.25;
 /** Floods start no faster than this, so the player sees the water hit their work. */
 const WET_SPEED_CAP = 50;
+/** A GPU batch catches up at most this many frames of owed time (avoids a spiral when it can't keep up). */
+const MAX_OWED_FRAMES = 6;
 const WALL_REFRESH_S = 1;
 const SECTION_REFRESH_S = 0.25;
 const ROCK_REFRESH_S = 0.5;
@@ -117,6 +120,7 @@ class Session implements ToolTarget {
     if (kind === "plants") this.plantDirty = true;
     if (kind === "springs") this.markers.updateSprings();
     if (kind !== "springs") this.sim.hydrology.soilChanged();
+    this.sim.invalidateGpu();
     this.wallDirty = true;
     this.surfaceDirty = true;
   }
@@ -133,9 +137,30 @@ class Session implements ToolTarget {
    * Advance by up to `wetSeconds` of flowing-water time or `dryDays` of dry-spell time,
    * within `budgetMs` of real time. While warming up, runs the warm-up instead.
    */
+  /** A GPU batch is running; its result lands in `gpuResult`. */
+  private gpuBusy = false;
+  private gpuResult: Advance | null = null;
+  /** Wet-clock time requested while a batch was running, for the next batch (s). */
+  private gpuOwed = 0;
+
+  /** Run the wet clock on this GPU solver from now on (null: back to the CPU). */
+  attachGpu(gpu: GpuFlow | null): void {
+    this.sim.gpu?.destroy();
+    this.sim.gpu = gpu;
+    this.sim.invalidateGpu();
+  }
+
+  /** Which engine runs the wet clock. */
+  get engine(): "GPU" | "CPU" {
+    return this.sim.gpu ? "GPU" : "CPU";
+  }
+
   step(wetSeconds: number, dryDays: number, budgetMs = Infinity): Advance {
     if (this.warming) wetSeconds = this.warmupLeft;
-    const result = this.timeline.advance(wetSeconds, dryDays, budgetMs);
+    const result =
+      this.sim.gpu && !this.warming && this.timeline.mode === "wet"
+        ? this.stepGpu(wetSeconds)
+        : this.timeline.advance(wetSeconds, dryDays, budgetMs);
     if (this.warming) {
       this.warmupLeft = Math.max(0, this.warmupLeft - result.seconds);
       if (!this.warming) this.endWarmup();
@@ -161,7 +186,37 @@ class Session implements ToolTarget {
     return w.ground(w.index(w.width >> 1, w.height >> 1));
   }
 
+  /**
+   * The wet clock on the GPU: start a batch when none is running and hand back the last
+   * finished one, so the frame never waits on the GPU (the view trails it by a batch).
+   */
+  private stepGpu(seconds: number): Advance {
+    const done = this.gpuResult;
+    this.gpuResult = null;
+    // A batch spans however many frames it takes, so the next one covers all of them.
+    this.gpuOwed = Math.min(this.gpuOwed + seconds, seconds * MAX_OWED_FRAMES);
+    if (!this.gpuBusy && this.gpuOwed > 0) {
+      const batch = this.gpuOwed;
+      this.gpuOwed = 0;
+      this.gpuBusy = true;
+      this.timeline
+        .advanceWetGpu(batch)
+        .then((r) => {
+          this.gpuResult = r;
+        })
+        .catch((e) => {
+          console.error("GPU simulation failed; continuing on the CPU.", e);
+          this.attachGpu(null);
+        })
+        .finally(() => {
+          this.gpuBusy = false;
+        });
+    }
+    return done ?? { seconds: 0, wetStarted: false, wetEnded: false };
+  }
+
   dispose(): void {
+    this.sim.gpu?.destroy();
     this.section.hide();
     this.group.traverse((o) => {
       const mesh = o as THREE.Mesh;
@@ -200,6 +255,9 @@ export class Game implements GameActions {
   private lastStorming = false;
   private lastMode: Mode = "dry";
 
+  /** Run the wet clock on the GPU when WebGPU is there (?cpu in the URL to compare). */
+  private readonly useGpu = !new URLSearchParams(location.search).has("cpu");
+
   constructor(canvas: HTMLCanvasElement) {
     this.stage = new Stage(canvas, MAP_SIZE, 8);
     this.session = this.createSession();
@@ -214,6 +272,13 @@ export class Game implements GameActions {
 
   private createSession(): Session {
     const s = new Session(this.mapKind, this.seed, this.stage.sunDir, () => this.setTool("dig"));
+    if (this.useGpu) {
+      void GpuFlow.create(s.world).then((gpu) => {
+        if (this.session === s) s.attachGpu(gpu);
+        else gpu?.destroy();
+        this.controls?.sync();
+      });
+    }
     s.terrain.overlay = this.overlay;
     s.waterTable.visible = this.overlay === "watertable";
     s.terrain.contours = this.contours;
@@ -362,6 +427,7 @@ export class Game implements GameActions {
       year: t.year,
       dayOfYear: t.dayOfYear,
       mode: s.warming ? "warming" : t.mode,
+      engine: s.engine,
       daysToStorm: t.daysToStorm,
       rate: running ? this.achievedRate : 0,
       biomass: m.biomass,

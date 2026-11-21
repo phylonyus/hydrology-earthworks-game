@@ -53,7 +53,7 @@ winter rains, and long dry spells in between.
 | Decision | Choice | Why |
 | --- | --- | --- |
 | Platform | TypeScript, Vite, Three.js in the browser | Easy to share. Typed-array sim code is GPU-portable later. |
-| Sim location | CPU on the main thread, 256×256 cells at 1 m. Surface solvers work only in an active region around water. | About 0.6 ms per substep and 300× realtime for a channel flow. |
+| Sim location | 256×256 cells at 1 m. The wet clock's hydraulics and erosion run on the GPU (WebGPU compute) when available, batching many substeps per frame; soil layers, slumping and the slow processes stay on the CPU, which applies the GPU's erosion tallies each batch. Without WebGPU (or with `?cpu`) everything runs on the CPU in an active region around water. | A storm on the desert map runs ~200× realtime on the GPU vs ~45× on the CPU; the GPU path is checked against the CPU solvers (`tools/gpu-check.mjs`). |
 | Surface flow | Local inertial shallow water (Bates 2010) with θ-weighting (de Almeida 2012), staggered grid, Courant 0.5 | Friction is implicit and depth-aware. This is the CAESAR-Lisflood scheme. |
 | Erosion | Bulk erosion over a texture-weighted critical shear. Per-class settling, suppressed by turbulence. | Sorting emerges: sand drops at structures, fines settle in slack water. |
 | Headcuts | Plunge-pool power from the fall height, cushioned by pool depth, plus wet/dry repose slumping | Steps migrate upstream. Armoring them (a Zuni bowl) stops them. |

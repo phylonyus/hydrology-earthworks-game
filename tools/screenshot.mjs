@@ -1,12 +1,12 @@
 // Usage: [HOVER=x,y] [VIEWPORT=WxH] node tools/screenshot.mjs <out.png> [waitSeconds] [script.js]
 // Opens the dev server, waits, optionally evaluates a script in the page, and saves a screenshot.
 // Prints browser console errors so rendering problems surface without a manual check.
-import { chromium } from "playwright";
+import { launchBrowser } from "./browser.mjs";
 import { readFileSync } from "node:fs";
 
 const [out = "shot.png", wait = "4", scriptPath] = process.argv.slice(2);
 const url = process.env.URL ?? "http://localhost:5173/";
-const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
+const browser = await launchBrowser();
 const [vw, vh] = (process.env.VIEWPORT ?? "1400x860").split("x").map(Number);
 const page = await browser.newPage({ viewport: { width: vw, height: vh } });
 page.on("console", (m) => { if (m.type() === "error" || m.type() === "warning") console.log(`[${m.type()}] ${m.text()}`); });

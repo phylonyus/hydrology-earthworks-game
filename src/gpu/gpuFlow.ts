@@ -14,6 +14,26 @@ const MAX_SPEED = 6;
 const MAX_SOURCES = 256;
 const STATE_WORDS = 16;
 const PARAM_BYTES = 256;
+/** Fields derived from the soil, rock and plants: refreshed for cells the CPU changes. */
+const SOIL_FIELDS = [
+  F.BED, F.ROCK, F.PHI, F.PORE_N, F.FILL, F.WOOD, F.PLANT, F.INFIL, F.CAP, F.COVER, F.SOIL, F.TOP_THICK,
+  ...Array.from({ length: G }, (_, k) => F.TOP_FRAC + k),
+];
+/** Per-download tallies, cleared after each download (PEAK through FILLED are contiguous). */
+const TALLY_FIRST = F.PEAK;
+const TALLY_LAST = F.FILLED + G - 1;
+
+let sharedDevice: Promise<GPUDevice | null> | null = null;
+
+/** One WebGPU device for the whole game (maps come and go; the device stays). */
+function gpuDevice(): Promise<GPUDevice | null> {
+  sharedDevice ??= (async () => {
+    if (typeof navigator === "undefined" || !("gpu" in navigator)) return null;
+    const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+    return adapter ? adapter.requestDevice() : null;
+  })();
+  return sharedDevice;
+}
 
 /** What a readback reports besides the fields it copies into the world. */
 export interface GpuAdvance {
@@ -52,6 +72,8 @@ export class GpuFlow {
   private readonly pipelines: Record<string, GPUComputePipeline>;
   private readonly faceCount: number;
   private readonly paramData = new ArrayBuffer(PARAM_BYTES);
+  /** CPU copy of the cells buffer, for writing back individual field blocks. */
+  private readonly mirror: Float32Array;
   /** Run erosion and deposition (off during warm-up, as on the CPU). */
   erosion = true;
   private nSources = 0;
@@ -62,6 +84,7 @@ export class GpuFlow {
   ) {
     const { width: W, height: H, cells: N } = world;
     this.faceCount = (W + 1) * H + W * (H + 1) + 2 * N;
+    this.mirror = new Float32Array(CELL_FIELDS * N);
     const storage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
     this.cells = device.createBuffer({ size: CELL_FIELDS * N * 4, usage: storage });
     this.faces = device.createBuffer({ size: this.faceCount * 4, usage: storage });
@@ -123,39 +146,55 @@ export class GpuFlow {
 
   /** A GPU solver for this world, or null where WebGPU isn't available. */
   static async create(world: World): Promise<GpuFlow | null> {
-    if (typeof navigator === "undefined" || !("gpu" in navigator)) return null;
-    const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
-    if (!adapter) return null;
-    const device = await adapter.requestDevice();
-    return new GpuFlow(device, world);
+    const device = await gpuDevice();
+    return device ? new GpuFlow(device, world) : null;
   }
 
-  /** Copy the world's current state (and its hydrology's cached soil properties) to the GPU. */
-  upload(hydrology: HydrologySolver): void {
+  /** Compute cell i's soil-derived fields into the mirror. */
+  private soilCell(i: number, hydrology: HydrologySolver): void {
     const w = this.world;
     const N = w.cells;
     const p = w.params;
-    const c = new Float32Array(CELL_FIELDS * N);
+    const c = this.mirror;
+    const share = w.woodShare[i];
+    c[F.BED * N + i] = w.soilTop(i);
+    c[F.ROCK * N + i] = w.rock[i];
+    c[F.PHI * N + i] = w.porosity(i);
+    c[F.PORE_N * N + i] = p.manningRockPores + (p.manningWoodPores - p.manningRockPores) * share;
+    c[F.FILL * N + i] = w.rockFillFraction(i);
+    c[F.WOOD * N + i] = share;
+    c[F.PLANT * N + i] = w.plantRoughness[i];
+    c[F.INFIL * N + i] = w.soil.count[i] > 0 ? hydrology.infiltrationRate(i) : 0;
+    c[F.CAP * N + i] = w.moistureCapacityAt(i);
+    c[F.COVER * N + i] = w.cover[i];
+    c[F.SOIL * N + i] = w.soil.total[i];
+    const top = w.soil.topSlot(i);
+    c[F.TOP_THICK * N + i] = top >= 0 ? w.soil.thick[top] : 0;
+    for (let k = 0; k < G; k++) c[(F.TOP_FRAC + k) * N + i] = w.soil.topFrac(i, k);
+  }
+
+  /**
+   * Re-send the soil-derived fields of the given cells (eroded, slumped or edited on the CPU)
+   * without touching the GPU's water, flow or tallies.
+   */
+  refreshSoil(hydrology: HydrologySolver, cells: Iterable<number>): void {
+    for (const i of cells) this.soilCell(i, hydrology);
+    const N = this.world.cells;
+    for (const field of SOIL_FIELDS) this.device.queue.writeBuffer(this.cells, field * N * 4, this.mirror, field * N, N);
+  }
+
+  /** Copy the world's whole current state (and its hydrology's soil properties) to the GPU. */
+  upload(hydrology: HydrologySolver): void {
+    const w = this.world;
+    const N = w.cells;
+    const c = this.mirror;
+    c.fill(0);
     for (let i = 0; i < N; i++) {
-      const share = w.woodShare[i];
-      c[F.BED * N + i] = w.soilTop(i);
-      c[F.ROCK * N + i] = w.rock[i];
-      c[F.PHI * N + i] = w.porosity(i);
-      c[F.PORE_N * N + i] = p.manningRockPores + (p.manningWoodPores - p.manningRockPores) * share;
-      c[F.FILL * N + i] = w.rockFillFraction(i);
-      c[F.WOOD * N + i] = share;
-      c[F.PLANT * N + i] = w.plantRoughness[i];
-      c[F.INFIL * N + i] = w.soil.count[i] > 0 ? hydrology.infiltrationRate(i) : 0;
-      c[F.CAP * N + i] = w.moistureCapacityAt(i);
+      this.soilCell(i, hydrology);
       c[F.WATER * N + i] = w.water[i];
       c[F.MOIST * N + i] = w.moisture[i];
       c[F.VX * N + i] = w.vx[i];
       c[F.VY * N + i] = w.vy[i];
-      c[F.COVER * N + i] = w.cover[i];
-      c[F.SOIL * N + i] = w.soil.total[i];
-      const top = w.soil.topSlot(i);
-      c[F.TOP_THICK * N + i] = top >= 0 ? w.soil.thick[top] : 0;
-      for (let k = 0; k < G; k++) c[(F.TOP_FRAC + k) * N + i] = w.soil.topFrac(i, k);
     }
     this.device.queue.writeBuffer(this.cells, 0, c);
     const f = new Float32Array(this.faceCount);
@@ -269,7 +308,7 @@ export class GpuFlow {
    * (deposits in `epoch`), rock voids filled (burying full piles), peak shear and the erosion
    * record merged. Resets the GPU's per-download tallies; `upload` again before the next run.
    */
-  async download(hydrology: HydrologySolver, epoch = 0): Promise<GpuAdvance> {
+  async download(hydrology: HydrologySolver, epoch = 0, touched?: (i: number) => void): Promise<GpuAdvance> {
     const w = this.world;
     const N = w.cells;
     const enc = this.device.createCommandEncoder();
@@ -294,7 +333,7 @@ export class GpuFlow {
       }
     }
     hydrology.budget.recharge += recharged * area;
-    if (this.erosion) this.applyErosion(c, epoch);
+    if (this.erosion) this.applyErosion(c, epoch, touched);
     const f = new Float32Array(this.readFaces.getMappedRange());
     let o = 0;
     for (const q of [w.qx, w.qy, w.qse, w.qsw]) {
@@ -309,8 +348,8 @@ export class GpuFlow {
     const reset = new Uint32Array(STATE_WORDS);
     reset[S.DT] = st[S.DT];
     this.device.queue.writeBuffer(this.state, 0, reset);
-    const zero = new Float32Array(N);
-    this.device.queue.writeBuffer(this.cells, F.RECHARGE * N * 4, zero);
+    this.device.queue.writeBuffer(this.cells, F.RECHARGE * N * 4, new Float32Array(N));
+    this.device.queue.writeBuffer(this.cells, TALLY_FIRST * N * 4, new Float32Array((TALLY_LAST - TALLY_FIRST + 1) * N));
     return {
       seconds: sf[S.TIME],
       substeps: st[S.STEPS],
@@ -320,7 +359,7 @@ export class GpuFlow {
   }
 
   /** Apply the GPU's erosion tallies to the soil layers, rock voids and records. */
-  private applyErosion(c: Float32Array, epoch: number): void {
+  private applyErosion(c: Float32Array, epoch: number, touched?: (i: number) => void): void {
     const w = this.world;
     const N = w.cells;
     const amounts = new Float64Array(G);
@@ -337,6 +376,7 @@ export class GpuFlow {
         if (w.rock[i] > 0) fillRock(w, i, amounts, filled, epoch);
         else w.soil.deposit(i, amounts, epoch);
       }
+      if (eroded > 0 || dep > 0 || filled > 0) touched?.(i);
       const peak = c[F.PEAK * N + i];
       if (peak > w.peakShear[i]) w.peakShear[i] = peak;
       w.bedChange[i] += c[F.BED_CHANGE * N + i];
@@ -345,6 +385,5 @@ export class GpuFlow {
 
   destroy(): void {
     for (const b of [this.cells, this.faces, this.facesPrev, this.sed, this.sedNext, this.state, this.params, this.sources, this.readCells, this.readFaces, this.readSed, this.readState]) b.destroy();
-    this.device.destroy();
   }
 }

@@ -29,6 +29,8 @@ export class SlumpSolver {
   /** Share of moveOut going to each of 8 neighbours, index i * 8 + dir. */
   private readonly shares: Float32Array;
   private readonly removed = new Float64Array(G);
+  /** Called for every cell whose soil or rock a pass changes (keeps GPU copies in sync). */
+  touched: ((i: number) => void) | null = null;
   /** Per-row x-ranges this step works on, and the same grown by one cell (neighbour heights). */
   private readonly rowLo: Int32Array;
   private readonly rowHi: Int32Array;
@@ -115,12 +117,14 @@ export class SlumpSolver {
       const got = w.soil.remove(i, m, removed);
       if (got <= 0) continue;
       w.bedChange[i] -= got;
+      this.touched?.(i);
       for (let d = 0; d < N8; d++) {
         const s = this.shares[i * N8 + d];
         if (s <= 0) continue;
         const j = i + DX[d] + DY[d] * W;
         w.soil.deposit(j, removed, epoch, s);
         w.bedChange[j] += got * s;
+        this.touched?.(j);
       }
       }
     }
@@ -156,9 +160,11 @@ export class SlumpSolver {
           const moved = m * s;
           w.woodShare[j] = (w.woodShare[j] * w.rock[j] + share * moved) / (w.rock[j] + moved);
           w.rock[j] += moved;
+          this.touched?.(j);
           for (let k = 0; k < G; k++) w.rockFill[j * G + k] += w.rockFill[i * G + k] * part * s;
         }
         for (let k = 0; k < G; k++) w.rockFill[i * G + k] *= 1 - part;
+        this.touched?.(i);
       }
     }
   }

@@ -130,6 +130,31 @@ export class Timeline {
     }
   }
 
+  /**
+   * One batch of the wet clock on the GPU (see Simulation.advanceGpu): storms come due, the
+   * weather moves on, and the clock switches to dry once the water settles.
+   */
+  async advanceWetGpu(seconds: number): Promise<Advance> {
+    const out: Advance = { seconds: 0, wetStarted: false, wetEnded: false };
+    if (this.next.day <= this.day) {
+      this.weather.startStorm(this.next.event);
+      this.next = this.climate.nextEventAfter(this.day);
+      this.sinceStorm = 0;
+      out.wetStarted = true;
+    }
+    const dt = await this.sim.advanceGpu(seconds);
+    this.weather.update(dt);
+    this.passTime(dt, out);
+    if (!this.weather.storming) this.sinceStorm += dt;
+    if (this.settled()) {
+      this.mode = "dry";
+      this.sim.flow.halt();
+      this.sim.invalidateGpu();
+      out.wetEnded = true;
+    }
+    return out;
+  }
+
   private passTime(dt: number, out: Advance): void {
     this.day += dt / DAY;
     out.seconds += dt;

@@ -1,4 +1,6 @@
+import type { GpuFlow } from "../gpu/gpuFlow";
 import { ActiveRegion } from "./active";
+import { GRAIN_CLASSES } from "./params";
 import { Beavers } from "./beavers";
 import { ErosionSolver } from "./erosion";
 import { FlowSolver } from "./flow";
@@ -10,6 +12,8 @@ import { ageWoodyDebris } from "./structures";
 import { Vegetation } from "./vegetation";
 import type { World } from "./world";
 
+/** Most substeps in one GPU batch. */
+const MAX_GPU_BATCH = 400;
 /** Erosion and deposition run once per this many flow substeps, over their combined time. */
 const EROSION_STRIDE = 2;
 /** Every this many slump passes, one covers the whole map instead of just around the water. */
@@ -33,6 +37,15 @@ export class Simulation {
   readonly beavers: Beavers;
   /** Routes steady inflow (springs, base flow) downhill on the dry clock. */
   readonly steady: SteadyRouter;
+  /** WebGPU solver for the wet clock's hydraulics and erosion, when the browser has one. */
+  gpu: GpuFlow | null = null;
+  /** The GPU's copy needs a full upload before the next batch (new spell, slow processes ran). */
+  private gpuStale = true;
+  /** Cells whose soil changed on the CPU since the last batch (sent to the GPU then). */
+  private readonly soilTouched: Uint8Array;
+  private touchedCells: number[] = [];
+  /** Recent GPU substep length, for sizing batches (s). */
+  private gpuDt = 0.1;
 
   /** Simulated seconds elapsed. */
   time = 0;
@@ -55,6 +68,82 @@ export class Simulation {
     this.vegetation = new Vegetation(world, this.groundwater);
     this.beavers = new Beavers(world, this.vegetation);
     this.steady = new SteadyRouter(world);
+    this.soilTouched = new Uint8Array(world.cells);
+    this.slump.touched = (i) => this.touchSoil(i);
+  }
+
+  /** Note that cell i's soil, rock or plants changed on the CPU (the GPU copy must follow). */
+  touchSoil(i: number): void {
+    if (this.soilTouched[i]) return;
+    this.soilTouched[i] = 1;
+    this.touchedCells.push(i);
+  }
+
+  /** Make the GPU take a full copy of the world before its next batch. */
+  invalidateGpu(): void {
+    this.gpuStale = true;
+  }
+
+  /**
+   * Advance about `seconds` of the wet clock on the GPU: one batch of substeps, then the CPU's
+   * share (applying erosion to the soil layers, slumping, the slow processes on their clock).
+   * Returns the simulated time actually advanced.
+   */
+  async advanceGpu(seconds: number): Promise<number> {
+    const gpu = this.gpu;
+    if (!gpu) return 0;
+    if (this.gpuStale) {
+      gpu.upload(this.hydrology);
+      this.gpuStale = false;
+      this.clearTouched();
+    } else if (this.touchedCells.length > 0) {
+      gpu.refreshSoil(this.hydrology, this.touchedCells);
+      this.clearTouched();
+    }
+    gpu.erosion = this.erosionEnabled;
+    const substeps = Math.max(1, Math.min(MAX_GPU_BATCH, Math.round(seconds / this.gpuDt)));
+    gpu.run(substeps);
+    const r = await gpu.download(this.hydrology, this.epoch, (i) => this.touchSoil(i));
+    if (r.substeps > 0) this.gpuDt = r.seconds / r.substeps;
+    this.tallyGpuBudgets(r.seconds, r.outWater, r.outSediment);
+
+    if (this.erosionEnabled) {
+      this.slumpClock += r.seconds;
+      if (this.slumpClock >= this.world.params.slumpInterval) {
+        this.slumpClock = 0;
+        this.slumpPasses++;
+        this.region.update();
+        this.slump.step(this.epoch, this.slumpPasses % FULL_SLUMP_EVERY === 0 ? null : this.region);
+      }
+    }
+    this.slowClock += r.seconds;
+    if (this.slowClock >= this.world.params.slowInterval) {
+      this.stepSlow();
+      this.gpuStale = true; // plants, moisture, seepage all changed
+    }
+    this.time += r.seconds;
+    return r.seconds;
+  }
+
+  private clearTouched(): void {
+    for (const i of this.touchedCells) this.soilTouched[i] = 0;
+    this.touchedCells = [];
+  }
+
+  /** Budgets the CPU solvers keep themselves, for a GPU batch: inflow, rain, outflow. */
+  private tallyGpuBudgets(seconds: number, outWater: number, outSediment: number[]): void {
+    const w = this.world;
+    const p = w.params;
+    const area = p.dx * p.dx;
+    const b = this.hydrology.budget;
+    for (const s of w.sources) {
+      const surge = s.inlet ? w.surge * (s.share ?? 1) * seconds : 0;
+      b.sources += s.rate * seconds + surge;
+      for (let k = 0; k < GRAIN_CLASSES; k++) b.sedimentIn += surge * p.surgeSediment[k];
+    }
+    b.rain += w.rainRate * seconds * w.cells * area;
+    this.flow.outflow.water += outWater;
+    for (let k = 0; k < GRAIN_CLASSES; k++) this.flow.outflow.sediment[k] += outSediment[k];
   }
 
   /** Strata epoch for newly deposited material (initial terrain is epoch 0). */

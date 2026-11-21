@@ -1,13 +1,9 @@
 // GPU-vs-CPU parity checks and benchmark for the WebGPU solver, in headless Chromium on the real
 // GPU. Needs `npm run dev` running. Exits non-zero if any parity check fails.
-import { chromium } from "playwright";
+import { launchBrowser } from "./browser.mjs";
 
 const url = process.env.URL ?? "http://localhost:5173/gpu-test.html";
-const browser = await chromium.launch({
-  channel: "chromium",
-  headless: true,
-  args: ["--enable-unsafe-webgpu", "--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=d3d11"],
-});
+const browser = await launchBrowser();
 const page = await browser.newPage();
 page.on("console", (m) => { if (m.type() === "error" || m.type() === "warning") console.log(`[${m.type()}] ${m.text()}`); });
 page.on("pageerror", (e) => console.log(`[pageerror] ${e.message}`));
