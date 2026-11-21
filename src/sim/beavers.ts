@@ -34,6 +34,8 @@ const BUILD_PER_BEAVER = 0.25;
 /** Beavers keep their dam crest this far above the pond (m) and stop at this height above the bed below. */
 const FREEBOARD = 0.15;
 const MAX_DAM = 1.5;
+/** Water surface this far below the pond's (m) is water running out of it. */
+const OUTFLOW_DROP = 0.03;
 /** Longest dam a family builds (cells). */
 const MAX_DAM_LENGTH = 80;
 /** Days of hunger or a dry pond before a family gives up and moves on. */
@@ -256,7 +258,8 @@ export class Beavers {
         const cy = y + dy;
         if (cx < 1 || cy < 1 || cx >= W - 1 || cy >= w.height - 1) continue;
         const c = cy * W + cx;
-        if (this.inPond[c] || w.surfaceDepth(c) > 0.05 || this.pondNext(c) < 0) continue;
+        // A bank: ground above the water (not the channel running out of the pond).
+        if (this.inPond[c] || w.ground(c) <= level || this.pondNext(c) < 0) continue;
         if (dx * dx + dy * dy < nearest) {
           nearest = dx * dx + dy * dy;
           centre = c;
@@ -453,23 +456,27 @@ export class Beavers {
   }
 
   /**
-   * Choose where the dam goes: the pond's outlet (its lowest rim cell), across the direction the
+   * Choose where the dam goes: the pond's outlet (where its water runs out), across the direction the
    * water leaves in. Marks on the pond must be set.
    */
   private siteDam(c: Colony, pond: number[], level: number): void {
     const w = this.world;
     const W = w.width;
-    let outlet = -1;
+    // Where the water runs out (its surface drops away below the pond's); failing that, the
+    // lowest point of the rim, where it would spill as the pond rises.
+    let outflow = -1;
+    let low = -1;
     for (const i of pond) {
       const x = i % W;
       for (const j of [i - 1, i + 1, i - W, i + W]) {
         if (j < 0 || j >= w.cells || this.inPond[j]) continue;
         if ((j === i - 1 && x === 0) || (j === i + 1 && x === W - 1)) continue;
-        if (outlet < 0 || w.ground(j) < w.ground(outlet)) outlet = j;
+        if (w.waterLevel(j) < level - OUTFLOW_DROP && (outflow < 0 || w.waterLevel(j) < w.waterLevel(outflow))) outflow = j;
+        if (low < 0 || w.ground(j) < w.ground(low)) low = j;
       }
     }
-    c.dam = [];
-    c.damBase = [];
+    const outlet = outflow >= 0 ? outflow : low;
+    // No way out to dam: keep building the dam they have.
     if (outlet < 0 || w.ground(outlet) >= level + FREEBOARD) return;
     const from = this.pondNext(outlet);
     // The water leaves along (from → outlet); the dam runs across that.
@@ -477,6 +484,18 @@ export class Beavers {
     c.damAxis = along === 0 ? [0, 1] : [1, 0];
     c.dam = [outlet];
     c.damBase = [w.ground(outlet)];
+  }
+
+  /** Whether ground below `crest` lies within a few cells past (x, y) in direction (dx, dy). */
+  private lowBeyond(x: number, y: number, dx: number, dy: number, crest: number): boolean {
+    const w = this.world;
+    for (let k = 1; k <= 3; k++) {
+      const nx = x + dx * k;
+      const ny = y + dy * k;
+      if (nx < 0 || ny < 0 || nx >= w.width || ny >= w.height) return false;
+      if (w.ground(ny * w.width + nx) < crest) return true;
+    }
+    return false;
   }
 
   /** Carry the dam on at both ends while the ground there is below the crest. */
@@ -491,7 +510,8 @@ export class Beavers {
         const y = Math.floor(end / W) + side * ay;
         if (x < 0 || y < 0 || x >= W || y >= w.height) break;
         const j = y * W + x;
-        if (w.ground(j) >= crest) break;
+        // Stop at the bank, unless it's only a hump (a lodge, a log) with low ground behind.
+        if (w.ground(j) >= crest && !this.lowBeyond(x, y, side * ax, side * ay, crest)) break;
         if (side < 0) {
           c.dam.unshift(j);
           c.damBase.unshift(w.ground(j));

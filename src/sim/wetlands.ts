@@ -274,3 +274,81 @@ export function generateMarsh(world: World, seed: number): WetlandLayout {
   world.sources = inletAcross(world, axis(1), halfWidth, 1.2);
   return L;
 }
+
+// --- Mountain beaver valley -----------------------------------------------------------------
+
+/** Rows (as fractions of the map) where spurs pinch the valley floor: natural dam sites. */
+const NARROWS = [0.2, 0.42, 0.64, 0.86];
+
+/**
+ * A mountain valley made for beavers: a creek winding down a chain of broad, nearly flat
+ * meadow basins, each closed at its foot by a narrows where spurs of the valley walls pinch the
+ * floor and the creek drops over a riffle. Dam a narrows and the basin above floods into a
+ * pond; deep pools on the bends give a family somewhere to start. Willow lines the creek, aspen
+ * the lower slopes, spruce above, and springs at the foot of the walls feed side runs.
+ */
+export function generateBeaverValley(world: World, seed: number): WetlandLayout {
+  const W = world.width;
+  const H = world.height;
+  const noise = makeNoise2D(seed);
+  const noise2 = makeNoise2D(seed + 53);
+  const pinch = (y: number) => NARROWS.reduce((a, f) => a + Math.exp(-(((y - f * H) / 9) ** 2)), 0);
+  // The floor: flat basins, stepping down at each narrows over a riffle.
+  const floor = (y: number) =>
+    0.6 * (1 - y / (H - 1)) + NARROWS.reduce((a, f) => a + 0.8 * (1 - smooth((y - f * H) / 16 + 0.5)), 0);
+  const halfFloor = (y: number) => W * (0.22 - 0.15 * Math.min(1, pinch(y)));
+  const phase = seed * 1.7;
+  // The creek meanders across the basins and threads the middle of each narrows.
+  const axis = (y: number) => W / 2 + (halfFloor(y) - 6) * 0.6 * Math.sin(y / 19 + phase) + 3 * fbm(noise, y / 30, 2.2, 2);
+  const pond = new Float32Array(world.cells).fill(-Infinity);
+  const L = layout(world, (_x, y) => floor(y) - 0.5, pond);
+  const halfWidth = 1.8;
+
+  for (let y = 0; y < H; y++) {
+    const cx = axis(y);
+    const hf = halfFloor(y);
+    const z0 = floor(y);
+    // Pools scoured into the outsides of the bends.
+    const bend = Math.abs(Math.sin(y / 19 + phase)) > 0.9 && pinch(y) < 0.2 ? 0.6 : 0;
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      const fromMid = Math.abs(x - W / 2) - hf;
+      const wall = smooth(fromMid / 40);
+      let ground = z0 + 9 * wall * (0.85 + 0.3 * fbm(noise2, x / 40, y / 40, 3)) + 0.08 * fbm(noise, x / 5, y / 5, 2);
+      let zone: WetZone = wall > 0.12 ? "upland" : "meadow";
+      let surface: Texture = wall > 0.12 ? FOREST_SOIL : MEADOW_SOIL;
+      const d = Math.abs(x - cx);
+      if (d < halfWidth + 1.2) {
+        const bank = smooth((halfWidth + 1.2 - d) / 1.2);
+        ground = Math.min(ground, z0 - (0.6 + bend) * bank);
+        if (d < halfWidth) {
+          surface = CHANNEL_GRAVEL;
+          zone = "stream";
+        }
+      }
+      const bed = ground - 6 - fbm(noise2, x / 35 + 7, y / 35, 2);
+      const soilTop = ground - 0.3;
+      const layers: Array<[number, Texture]> =
+        zone === "upland"
+          ? [[soilTop, TILL]]
+          : [
+              [Math.min(soilTop, z0 - 2), TILL],
+              [soilTop, ALLUVIAL_SILT],
+            ];
+      layers.push([ground, surface]);
+      stack(world, i, bed, layers);
+      L.zone[i] = Z(zone);
+    }
+  }
+  world.openEdges = { north: false, south: true, west: false, east: false };
+  world.sources = inletAcross(world, axis(1), halfWidth, 0.15);
+  // Springs at the foot of the walls, in the two middle basins.
+  for (const [f, side] of [
+    [0.53, -1],
+    [0.75, 1],
+  ] as const) {
+    const y = Math.round(f * H);
+    world.sources.push({ x: Math.round(W / 2 + side * (halfFloor(y) + 4)), y, rate: 0.01 });
+  }
+  return L;
+}

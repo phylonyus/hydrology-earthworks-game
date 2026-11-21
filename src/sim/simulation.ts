@@ -209,17 +209,21 @@ export class Simulation {
   dryStep(dt: number, drizzle = 0): void {
     const w = this.world;
     const before = this.waterBefore;
+    const loose = this.loose;
+    // Drizzle that can't soak in stands on the surface: it will run off.
     before.set(w.water);
     if (drizzle > 0) this.soakIn(drizzle);
+    for (let i = 0; i < w.cells; i++) loose[i] = Math.max(0, w.water[i] - before[i]);
     this.hydrology.step(dt, null, false);
     this.hydrology.soilStep();
+    // Springs and base flow keep their ponds and channels full while the slow processes look on.
+    this.steady.route(dt);
+    before.set(w.water);
     this.slowClock += dt;
     this.stepSlow();
-    // Water that came up out of the ground or the sky today runs off to where it would go.
-    const loose = this.loose;
-    for (let i = 0; i < w.cells; i++) loose[i] = Math.max(0, w.water[i] - before[i]);
+    // Water that came up out of the ground today runs off with the drizzle to where it would go.
+    for (let i = 0; i < w.cells; i++) loose[i] = Math.min(w.water[i], loose[i] + Math.max(0, w.water[i] - before[i]));
     this.steady.drain(loose, dt);
-    this.steady.route(dt);
     this.time += dt;
   }
 

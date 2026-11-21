@@ -43,11 +43,14 @@ export class SteadyRouter {
   private readonly mark: Uint8Array;
   private readonly heap = new LevelHeap();
   private readonly drainHeap = new LevelHeap();
+  /** Cells waiting in the drain's queue (separate from `mark`: pours inside the drain use that). */
+  private readonly queued: Uint8Array;
   private readonly section: number[] = [];
   private readonly sectionLeft: number[] = [];
 
   constructor(private readonly world: World) {
     this.mark = new Uint8Array(world.cells);
+    this.queued = new Uint8Array(world.cells);
   }
 
   /** Pour `dt` seconds' worth of every steady source. */
@@ -72,7 +75,7 @@ export class SteadyRouter {
     const w = this.world;
     const area = w.params.dx * w.params.dx;
     const heap = this.drainHeap;
-    const queued = this.mark;
+    const queued = this.queued;
     heap.clear();
     for (let i = 0; i < w.cells; i++) {
       if (loose[i] <= 0) continue;
@@ -140,7 +143,7 @@ export class SteadyRouter {
       const ny = y + dy;
       if (nx < 0 || ny < 0 || nx >= W || ny >= w.height) continue;
       const j = ny * W + nx;
-      const s = (here - w.waterLevel(j)) / (dist * w.params.dx);
+      const s = (here - this.barrier(j)) / (dist * w.params.dx);
       if (s > EPS && s > best) {
         best = s;
         next = j;
@@ -264,7 +267,7 @@ export class SteadyRouter {
         const j = ny * W + nx;
         if (mark[j]) continue;
         mark[j] = 2;
-        heap.push(j, w.waterLevel(j));
+        heap.push(j, this.barrier(j));
       }
     };
     queue(start);
@@ -326,6 +329,16 @@ export class SteadyRouter {
       else lo = mid;
     }
     return this.fill(pond, lo, left);
+  }
+
+  /**
+   * The level water must reach to flow into cell i: its water surface, or for a pile of rock or
+   * a beaver dam, its crest. Day to day, what seeps through a dam is small next to what it holds
+   * back (the hydraulics model the seepage when they run).
+   */
+  private barrier(i: number): number {
+    const w = this.world;
+    return w.rock[i] > 0 ? Math.max(w.waterLevel(i), w.ground(i)) : w.waterLevel(i);
   }
 
   /** Whether water at cell i runs off the map through an open edge. */

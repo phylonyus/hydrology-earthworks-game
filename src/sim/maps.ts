@@ -4,19 +4,20 @@ import { defaultParams } from "./params";
 import { Simulation } from "./simulation";
 import { defaultDesert, generateDesertWash, generateValley, valleyForSeed } from "./terrain";
 import { Timeline } from "./timeline";
-import { BOREAL_FLORA, DESERT_FLORA, MARSH_FLORA } from "./flora";
+import { BOREAL_FLORA, DESERT_FLORA, MARSH_FLORA, MOUNTAIN_FLORA } from "./flora";
 import { BOG_SHRUB, CATTAIL, CONIFER, GRASS, LATE_TREE, MOSS, SEDGE, SHRUB, TREE, WILLOW } from "./vegetation";
-import { generateMarsh, generatePeatland, type WetlandLayout } from "./wetlands";
+import { generateBeaverValley, generateMarsh, generatePeatland, type WetlandLayout, type WetZone } from "./wetlands";
 import { Weather } from "./weather";
 import { World } from "./world";
 
-export type MapKind = "desert" | "creek" | "peatland" | "marsh";
+export type MapKind = "desert" | "creek" | "peatland" | "marsh" | "beaver";
 
 export const MAP_TITLES: Record<MapKind, string> = {
   desert: "Desert wash",
   creek: "Creek valley",
   peatland: "Boreal peatland",
   marsh: "River marsh",
+  beaver: "Beaver valley",
 };
 
 /** Everything that makes up one playable scenario. */
@@ -92,6 +93,35 @@ export function buildScenario(kind: MapKind, seed: number): Scenario {
     return { kind, world, sim, weather, timeline };
   }
 
+  if (kind === "beaver") {
+    const L = generateBeaverValley(world, seed);
+    settleWetland(sim, L);
+    sim.vegetation.flora = MOUNTAIN_FLORA;
+    const near = zoneDistance(L, world.width, "stream");
+    sim.vegetation.initialise((type, i) => {
+      const zone = L.zoneOf(i);
+      const p = patch(i, 8);
+      if (zone === "stream") return 0;
+      if (zone === "meadow") {
+        // A willow carr along the creek, thinning out across the meadow.
+        const carr = Math.max(0, 1 - near[i] / 10);
+        if (type === WILLOW) return carr * 3 * (0.5 + 0.5 * p) + Math.max(0, p - 0.75) * 8;
+        if (type === SEDGE) return 0.5 * carr + 0.2 * p;
+        if (type === GRASS) return 0.3;
+        if (type === TREE) return Math.max(0, p - 0.7) * 10;
+        return 0;
+      }
+      // Slopes: aspen groves low down, spruce higher up.
+      const rise = Math.min(1, near[i] / 60);
+      if (type === TREE) return Math.max(0, p - 0.35) * 18 * (1 - rise);
+      if (type === LATE_TREE) return Math.max(0, 0.65 - p) * 25 * rise;
+      if (type === GRASS) return 0.15;
+      return 0;
+    });
+    const timeline = new Timeline(sim, weather, new Climate(TEMPERATE, seed, 140));
+    return { kind, world, sim, weather, timeline };
+  }
+
   if (kind === "marsh") {
     const L = generateMarsh(world, seed);
     settleWetland(sim, L);
@@ -156,12 +186,16 @@ function settleWetland(sim: Simulation, L: WetlandLayout): void {
   }
 }
 
-/** Distance (cells) from each cell to the nearest ditch cell, along rows and columns (city-block). */
 function ditchDistance(L: WetlandLayout, W: number): Float32Array {
+  return zoneDistance(L, W, "ditch");
+}
+
+/** Distance (cells) from each cell to the nearest cell of a zone, along rows and columns (city-block). */
+function zoneDistance(L: WetlandLayout, W: number, zone: WetZone): Float32Array {
   const n = L.zone.length;
   const H = n / W;
   const d = new Float32Array(n).fill(1e9);
-  for (let i = 0; i < n; i++) if (L.zoneOf(i) === "ditch") d[i] = 0;
+  for (let i = 0; i < n; i++) if (L.zoneOf(i) === zone) d[i] = 0;
   // Two-pass chamfer distance.
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const i = y * W + x;
