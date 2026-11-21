@@ -1,4 +1,4 @@
-import { GRAIN_CLASSES } from "./params";
+import { GRAIN_CLASSES, ORGANIC } from "./params";
 
 const G = GRAIN_CLASSES;
 
@@ -101,6 +101,21 @@ export class SoilLayers {
     }
     const inside = TOPSOIL_DEPTH - left;
     return inside > 0 ? amount / inside : k === 0 ? 1 : 0;
+  }
+
+  /**
+   * Thickness of the layers near the top that are at least `minFrac` organic (peat), in m.
+   * Thin mineral veneers (a flood's silt) don't hide the peat beneath; a thick one ends it.
+   */
+  organicDepth(i: number, minFrac: number, veneer = 0.1): number {
+    let depth = 0;
+    let cover = 0;
+    for (let c = this.count[i] - 1, s = i * this.maxLayers + c; c >= 0; c--, s--) {
+      if (this.thick[s] < 0.01) continue; // a skin of fresh litter or silt
+      if (this.frac[s * G + ORGANIC] >= minFrac) depth += this.thick[s];
+      else if ((cover += this.thick[s]) > veneer || depth > 0) break;
+    }
+    return depth;
   }
 
   /** Thickness of class k within the topsoil (m). */

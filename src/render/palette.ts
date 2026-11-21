@@ -37,8 +37,17 @@ export const PLANT_COLORS: readonly RGB[] = [
   [0.72, 0.82, 0.3], // willow thicket: lime
   [0.22, 0.52, 0.18], // pioneer tree: green
   [0.12, 0.28, 0.12], // shade-tolerant tree: dark green
+  [0.78, 0.42, 0.36], // peat moss: sphagnum red
+  [0.6, 0.45, 0.25], // bog shrub: leatherleaf bronze
+  [0.1, 0.26, 0.24], // bog conifer: blue-black spruce
 ];
 
+/** Black spruce: blue-black needles. */
+export const SPRUCE: RGB = [0.13, 0.27, 0.22];
+/** Leatherleaf and Labrador tea: bronze-green evergreen leaves. */
+export const BOG_SHRUB_LEAF: RGB = [0.5, 0.45, 0.26];
+/** A sphagnum lawn: yellow-green to red. */
+export const SPHAGNUM: RGB = [0.66, 0.66, 0.24];
 /** Weathered grey wood of standing dead trees. */
 export const SNAG: RGB = [0.52, 0.49, 0.45];
 

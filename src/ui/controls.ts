@@ -31,7 +31,7 @@ export interface ControlState {
   contours: boolean;
   trees: boolean;
   /** The map's plants: species, what they are, and their swatch (CSS colour). */
-  flora: Array<{ species: string; kind: string; color: string }>;
+  flora: Array<{ species: string | null; kind: string; color: string }>;
   tool: Tool;
   brush: number;
   map: MapKind;
@@ -67,9 +67,12 @@ export interface Stats {
   beavers: number;
   /** Living biomass per plant type (kg), indexed like ControlState.flora. */
   plants: number[];
+  /** Peat on the map now and at the start (m³). */
+  peat: number;
+  peatStart: number;
 }
 
-const OVERLAYS: Overlay[] = ["none", "erosion", "depth", "speed", "sediment", "moisture", "recharge", "watertable", "cover", "plants", "humus"];
+const OVERLAYS: Overlay[] = ["none", "erosion", "depth", "speed", "sediment", "moisture", "recharge", "watertable", "cover", "plants", "peat", "humus"];
 const TOOLS: Tool[] = ["dig", "fill", "smooth", "rock", "wood", "plant", "spring", "section"];
 
 const LEGENDS: Partial<Record<Overlay, { ramp: string; lo: string; hi: string }>> = {
@@ -80,6 +83,7 @@ const LEGENDS: Partial<Record<Overlay, { ramp: string; lo: string; hi: string }>
   moisture: { ramp: "linear-gradient(90deg,#eef2f7,#1559a0)", lo: "dry", hi: "saturated" },
   cover: { ramp: "linear-gradient(90deg,#d9e6bf,#40731f)", lo: "sparse", hi: "full cover" },
   humus: { ramp: "linear-gradient(90deg,#e8dcc0,#3d2a1a)", lo: "bare mineral", hi: "5%+ humus" },
+  peat: { ramp: "linear-gradient(90deg,#d9b373,#401d14)", lo: "a few cm of peat", hi: "2 m+" },
   recharge: { ramp: "linear-gradient(90deg,#eef2f7,#1559a0)", lo: "0.1 mm/day soaking down", hi: "100 mm/day" },
   watertable: {
     ramp: "linear-gradient(90deg,#59f2ff 0%,#73ff8c 8%,#33cc99 40%,#4089ff 45%,#26408f 100%)",
@@ -218,6 +222,7 @@ export class Controls {
     const legend = LEGENDS[s.overlay];
     if (s.overlay === "plants") {
       $("legend").innerHTML = s.flora
+        .filter((f) => f.species !== null)
         .map((f) => `<div class="swatch-row" title="${f.kind}"><span class="swatch" style="background:${f.color}"></span>${f.species}</div>`)
         .join("");
     } else {
@@ -252,12 +257,16 @@ export class Controls {
     $("stat-humus").textContent = `${(st.humus * 100).toFixed(2)}% (${signed(humusChange, 2, "")})`;
     $("stat-humus").classList.toggle("up", humusChange > 0.005);
     $("stat-humus").classList.toggle("down", humusChange < -0.005);
+    const peatChange = st.peat - st.peatStart;
+    $("stat-peat").textContent = st.peat < 1 ? "none" : `${formatVolume(st.peat)} (${peatChange >= 0 ? "+" : "−"}${formatVolume(Math.abs(peatChange))})`;
+    $("stat-peat").classList.toggle("up", peatChange > 1);
+    $("stat-peat").classList.toggle("down", peatChange < -1);
     $("stat-beavers").textContent =
       st.beaverFamilies === 0 ? "none yet" : `${st.beaverFamilies} ${st.beaverFamilies === 1 ? "family" : "families"} · ${st.beavers}`;
     // Plants on the map: species and what they are, biggest first.
     const rows = st.plants
       .map((kg, k) => ({ kg, f: this.flora[k] }))
-      .filter((r) => r.f && r.kg >= 1)
+      .filter((r) => r.f && r.f.species !== null && r.kg >= 1)
       .sort((a, b) => b.kg - a.kg)
       .map(
         (r) =>

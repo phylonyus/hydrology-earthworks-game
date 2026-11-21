@@ -209,7 +209,7 @@ export function defaultParams(): SimParams {
     bareSoilEvaporation: 0.35,
     openWaterEvaporation: 1.1,
 
-    conductivity: [5e-5, 5e-7, 1e-9, 1e-5, 1e-3],
+    conductivity: [5e-5, 5e-7, 1e-9, 1e-6, 1e-3], // humified peat drains slowly: bogs hold up their own water
     perchingConductivity: 2e-6,
     perchedConductivity: 2e-5,
     specificYield: 0.2,

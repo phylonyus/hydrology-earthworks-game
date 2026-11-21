@@ -104,7 +104,7 @@ export class Timeline {
       if (this.dryOwed < dt) return;
       this.dryOwed -= dt;
       this.weather.update(dt);
-      this.sim.dryStep(dt);
+      this.sim.dryStep(dt, this.climate.drizzle(this.day) * (dt / DAY));
       this.passTime(dt, out);
     }
   }

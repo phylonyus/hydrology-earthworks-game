@@ -5,14 +5,16 @@ import { GRAIN_CLASSES, ORGANIC } from "../sim/params";
 import type { World } from "../sim/world";
 import { bsplineGlsl, displaceByHeightfield, HeightTexture, makeGridGeometry } from "./heightfieldGeometry";
 import type { Simulation } from "../sim/simulation";
-import { CATTAIL, GRASS, LATE_TREE, PLANT_TYPES, SEDGE, SHRUB, TREE, WILLOW } from "../sim/vegetation";
+import { BOG_SHRUB, CATTAIL, CONIFER, GRASS, LATE_TREE, MOSS, PLANT_TYPES, SEDGE, SHRUB, TREE, WILLOW } from "../sim/vegetation";
 import {
   divergingColor,
   GRASS_GREEN,
   CURED_GRASS,
   GRASS_STRAW,
+  BOG_SHRUB_LEAF,
   LITTER,
   PLANT_COLORS,
+  SPHAGNUM,
   SEDGE_GREEN,
   ROCK_COLOR,
   WOOD_DEBRIS_COLOR,
@@ -94,6 +96,7 @@ export type Overlay =
   | "watertable"
   | "cover"
   | "plants"
+  | "peat"
   | "humus";
 
 /** Strength of the overlay tint over the natural colours. */
@@ -187,9 +190,14 @@ export class TerrainView {
       // Sedge meadow and marsh: dark, dense green on wet ground.
       const sedge = Math.min(1, Math.sqrt(occ(SEDGE, i)) * 1.1) + 0.6 * occ(CATTAIL, i);
       if (sedge > 0.02) mix(base, SEDGE_GREEN[0], SEDGE_GREEN[1], SEDGE_GREEN[2], Math.min(0.9, sedge));
+      // A sphagnum lawn: the bog's yellow-green and red carpet.
+      const moss = Math.min(1, Math.sqrt(occ(MOSS, i)) * 1.1);
+      if (moss > 0.02) mix(base, SPHAGNUM[0], SPHAGNUM[1], SPHAGNUM[2], Math.min(0.9, moss));
+      const heath = occ(BOG_SHRUB, i);
+      if (heath > 0.02) mix(base, BOG_SHRUB_LEAF[0], BOG_SHRUB_LEAF[1], BOG_SHRUB_LEAF[2], Math.min(0.5, heath * 0.6));
       const shrub = occ(SHRUB, i);
       if (shrub > 0.01) mix(base, VEG_DRY[0], VEG_DRY[1], VEG_DRY[2], Math.min(0.5, shrub * 0.6));
-      const canopy = occ(TREE, i) + occ(LATE_TREE, i) + 0.6 * occ(WILLOW, i);
+      const canopy = occ(TREE, i) + occ(LATE_TREE, i) + 0.6 * occ(CONIFER, i) + 0.6 * occ(WILLOW, i);
       if (canopy > 0.01) mix(base, LITTER[0], LITTER[1], LITTER[2], Math.min(0.85, canopy * 1.5));
       const cov = w.cover[i];
 
@@ -285,6 +293,16 @@ export class TerrainView {
         out[1] = c[1];
         out[2] = c[2];
         return Math.min(1, 0.5 + bestOcc);
+      }
+      case "peat": {
+        // Peat depth: tan where thin, dark brown 2 m and deeper.
+        const d = this.sim.vegetation.peat[i];
+        if (d < 0.02) return 0;
+        const t = Math.min(1, d / 2);
+        out[0] = 0.85 - 0.6 * t;
+        out[1] = 0.7 - 0.55 * t;
+        out[2] = 0.45 - 0.37 * t;
+        return 1;
       }
       case "humus": {
         if (w.soil.count[i] === 0) return 0;

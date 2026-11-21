@@ -22,6 +22,7 @@
         <div title="Sediment trapped on the map (+) or carried off it by floods (−) since you started"><span class="label">Soil balance</span><span id="stat-soil">0</span></div>
         <div title="Mean plant cover"><span class="label">Plant cover</span><span id="stat-cover">0</span></div>
         <div title="Beavers move in where water lasts all year and willows or cottonwoods grow nearby"><span class="label">Beavers</span><span id="stat-beavers">none yet</span></div>
+        <div title="Peat: waterlogged plant remains that barely rot, storing carbon and water. Drained peat rots and the ground sinks; rewetted, it grows again"><span class="label">Peat</span><span id="stat-peat">none</span></div>
         <div title="Organic matter in the topsoil: litter from plants and silt from floods build it; it holds water and feeds growth"><span class="label">Topsoil humus</span><span id="stat-humus">0</span></div>
       </div>
       <details class="plants-panel">
@@ -59,6 +60,7 @@
           <option value="watertable">Water table (under ground)</option>
           <option value="cover">Plant cover</option>
           <option value="plants">Plant communities</option>
+          <option value="peat">Peat depth</option>
           <option value="humus">Topsoil humus</option>
         </select>
         <button id="btn-contours" title="Contour lines every 25 cm, heavier every metre (C)">Contours</button>
@@ -69,6 +71,8 @@
         <select id="map">
           <option value="desert">Desert wash</option>
           <option value="creek">Creek valley</option>
+          <option value="peatland">Boreal peatland</option>
+          <option value="marsh">River marsh</option>
         </select>
         <button id="btn-new-map" title="Generate a new map of this kind">New</button>
       </div>

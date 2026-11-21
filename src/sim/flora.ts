@@ -1,8 +1,9 @@
 /**
  * What each plant functional type is called on a map: the same simulated roles, filled by the
- * species of the region. Indexed like PLANT_TYPES.
+ * species of the region. Indexed like PLANT_TYPES; null where the region has no such plant (it
+ * never seeds in, and the simulation skips it).
  */
-export type Flora = readonly string[];
+export type Flora = readonly (string | null)[];
 
 /** Sonoran / Chihuahuan desert washes. */
 export const DESERT_FLORA: Flora = [
@@ -13,6 +14,9 @@ export const DESERT_FLORA: Flora = [
   "coyote willow",
   "Fremont cottonwood",
   "velvet ash",
+  null,
+  null,
+  null,
 ];
 
 /** Semi-arid foothill valleys of the interior West. */
@@ -24,4 +28,35 @@ export const VALLEY_FLORA: Flora = [
   "sandbar willow",
   "plains cottonwood",
   "box elder",
+  null,
+  null,
+  null,
+];
+
+/** Boreal peatland: fens along the streams, raised bogs between, spruce on the uplands. */
+export const BOREAL_FLORA: Flora = [
+  "bluejoint grass",
+  "sedges",
+  "cattail",
+  null,
+  "Bebb willow",
+  "trembling aspen",
+  "white spruce",
+  "sphagnum moss",
+  "leatherleaf",
+  "black spruce",
+];
+
+/** Temperate river floodplain: marsh, wet meadow and bottomland forest. */
+export const MARSH_FLORA: Flora = [
+  "meadow grasses",
+  "tussock sedge",
+  "broadleaf cattail",
+  null,
+  "sandbar willow",
+  "eastern cottonwood",
+  "silver maple",
+  null,
+  null,
+  null,
 ];

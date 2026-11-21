@@ -21,7 +21,7 @@ const STRATA: readonly Texture[] = [
  * the base flow `rate` and any storm surge with a parabolic profile, deepest mid-channel. A
  * single-cell inlet would jet straight down the grid and carve its own channel.
  */
-function inletAcross(world: World, cx: number, halfWidth: number, rate: number): WaterSource[] {
+export function inletAcross(world: World, cx: number, halfWidth: number, rate: number): WaterSource[] {
   const cells: Array<{ x: number; w: number }> = [];
   for (let x = Math.ceil(cx - halfWidth); x <= Math.floor(cx + halfWidth); x++) {
     if (x < 0 || x >= world.width) continue;

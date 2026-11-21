@@ -3,7 +3,8 @@ import type { Beavers } from "../sim/beavers";
 import type { World } from "../sim/world";
 import { sceneX, sceneZ } from "./heightfieldGeometry";
 import { WOOD_DEBRIS_COLOR } from "./palette";
-import { addCutaway, placeTree, treeGeometry, trunkRadius } from "./plantView";
+import { CONIFER } from "../sim/vegetation";
+import { addCutaway, coniferGeometry, placeTree, treeGeometry, trunkRadius } from "./plantView";
 import { treeHeight } from "../sim/stands";
 
 /** Seconds a felled tree takes to topple, and how long it lies before the log takes over. */
@@ -18,6 +19,8 @@ const LOG_LEFT = 0.01;
 interface Falling {
   /** The tree as it stood. */
   matrix: THREE.Matrix4;
+  /** A spruce rather than a broadleaf tree. */
+  conifer: boolean;
   color: THREE.Color;
   /** Its base, and the horizontal axis it topples about. */
   base: THREE.Vector3;
@@ -34,6 +37,7 @@ export class FellingView {
   readonly meshes: THREE.InstancedMesh[];
   private readonly falling: Falling[] = [];
   private readonly trees: THREE.InstancedMesh;
+  private readonly conifers: THREE.InstancedMesh;
   private readonly stumps: THREE.InstancedMesh;
   private readonly logs: THREE.InstancedMesh;
   private readonly d = new THREE.Object3D();
@@ -50,6 +54,7 @@ export class FellingView {
     const treeMat = new THREE.MeshStandardMaterial({ roughness: 1, vertexColors: true });
     addCutaway(treeMat, cutaway);
     this.trees = new THREE.InstancedMesh(treeGeometry(), treeMat, MAX_FALLING);
+    this.conifers = new THREE.InstancedMesh(coniferGeometry(), treeMat, MAX_FALLING);
     const stumpMat = new THREE.MeshStandardMaterial({ roughness: 1 });
     stumpMat.color.setRGB(WOOD_DEBRIS_COLOR[0] * 1.6, WOOD_DEBRIS_COLOR[1] * 1.6, WOOD_DEBRIS_COLOR[2] * 1.5, THREE.SRGBColorSpace);
     // A gnawed stump: a short cylinder, pointed on top.
@@ -58,14 +63,14 @@ export class FellingView {
     // A unit log along +x from the origin, resting on the ground.
     const logGeo = new THREE.CylinderGeometry(0.8, 1, 1, 7).rotateZ(-Math.PI / 2).translate(0.5, 0.8, 0);
     this.logs = new THREE.InstancedMesh(logGeo, stumpMat, MAX_STUMPS);
-    for (const mesh of [this.trees, this.stumps, this.logs]) {
+    for (const mesh of [this.trees, this.conifers, this.stumps, this.logs]) {
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       mesh.frustumCulled = false;
       mesh.count = 0;
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     }
-    this.meshes = [this.trees, this.stumps, this.logs];
+    this.meshes = [this.trees, this.conifers, this.stumps, this.logs];
   }
 
   /** Advance the animations by `dt` real seconds and pick up new fellings (true if there were any). */
@@ -80,6 +85,7 @@ export class FellingView {
       const dir = new THREE.Vector3(Math.cos(f.angle), 0, Math.sin(f.angle));
       this.falling.push({
         matrix: this.d.matrix.clone(),
+        conifer: f.type === CONIFER,
         color,
         base: this.d.position.clone(),
         // Rotating "up" about up × dir tips the tree toward dir.
@@ -89,6 +95,7 @@ export class FellingView {
     }
 
     let n = 0;
+    let nc = 0;
     for (let k = this.falling.length - 1; k >= 0; k--) {
       const f = this.falling[k];
       f.t += dt;
@@ -104,13 +111,16 @@ export class FellingView {
       this.pivot.multiply(this.m);
       this.m.makeTranslation(-f.base.x, -f.base.y, -f.base.z);
       this.pivot.multiply(this.m).multiply(f.matrix);
-      this.trees.setMatrixAt(n, this.pivot);
-      this.trees.setColorAt(n, f.color);
-      n++;
+      const mesh = f.conifer ? this.conifers : this.trees;
+      const at = f.conifer ? nc++ : n++;
+      mesh.setMatrixAt(at, this.pivot);
+      mesh.setColorAt(at, f.color);
     }
-    this.trees.count = n;
-    this.trees.instanceMatrix.needsUpdate = true;
-    if (this.trees.instanceColor) this.trees.instanceColor.needsUpdate = true;
+    for (const [mesh, count] of [[this.trees, n], [this.conifers, nc]] as const) {
+      mesh.count = count;
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
 
     const dx = w.params.dx;
     let m = 0;

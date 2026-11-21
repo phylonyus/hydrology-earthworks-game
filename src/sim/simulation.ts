@@ -18,6 +18,8 @@ const MAX_GPU_BATCH = 400;
 const EROSION_STRIDE = 2;
 /** Every this many slump passes, one covers the whole map instead of just around the water. */
 const FULL_SLUMP_EVERY = 10;
+/** Plants are updated this often (s): they change over days, and a full update is costly. */
+const VEG_INTERVAL = 2 * 86400;
 
 /**
  * Advances a World through time on several clocks. While water flows, surface processes
@@ -55,6 +57,8 @@ export class Simulation {
   private erosionClock = 0;
   private erosionSteps = 0;
   private slowClock = 0;
+  /** Time since vegetation was last updated (s). */
+  private vegClock = 0;
 
   constructor(readonly world: World) {
     this.region = new ActiveRegion(world);
@@ -197,7 +201,8 @@ export class Simulation {
    * and evaporates, the slow processes run, and steady inflow (springs, base flow) is routed
    * downhill to top up the ponds and channels it feeds.
    */
-  dryStep(dt: number): void {
+  dryStep(dt: number, drizzle = 0): void {
+    if (drizzle > 0) this.soakIn(drizzle);
     this.hydrology.step(dt, null, false);
     this.hydrology.soilStep();
     this.slowClock += dt;
@@ -206,13 +211,30 @@ export class Simulation {
     this.time += dt;
   }
 
+  /** Light rain (m) soaks into the soil up to its capacity; the rest stands on the surface. */
+  private soakIn(rain: number): void {
+    const w = this.world;
+    for (let i = 0; i < w.cells; i++) {
+      const room = Math.max(0, w.moistureCapacityAt(i) - w.moisture[i]);
+      const into = w.water[i] > w.params.dryDepth ? 0 : Math.min(room, rain);
+      w.moisture[i] += into;
+      w.water[i] += rain - into;
+    }
+    this.hydrology.budget.rain += rain * w.cells * w.params.dx * w.params.dx;
+  }
+
   private stepSlow(): void {
     this.hydrology.soilStep();
     this.groundwater.step(this.slowClock);
     this.groundwater.capillaryRise(this.slowClock);
     // Before vegetation, which clears the flood's peak-shear record.
     ageWoodyDebris(this.world, this.slowClock, this.epoch);
-    this.vegetation.step(this.slowClock);
+    // Plants change over days: update them every VEG_INTERVAL (floods' scour waits in peakShear).
+    this.vegClock += this.slowClock;
+    if (this.vegClock >= VEG_INTERVAL) {
+      this.vegetation.step(this.vegClock);
+      this.vegClock = 0;
+    }
     this.beavers.step(this.slowClock, this.epoch);
     this.slowClock = 0;
   }

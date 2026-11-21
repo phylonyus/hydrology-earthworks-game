@@ -21,7 +21,7 @@ function cellsWith(v: Vegetation, k: number, occupancy: number): number {
 }
 
 /** Capitalised species name of type k on this map. */
-const species = (s: Simulation, k: number) => s.vegetation.flora[k].replace(/^./, (c) => c.toUpperCase());
+const species = (s: Simulation, k: number) => (s.vegetation.flora[k] ?? PLANT_TYPES[k].name).replace(/^./, (c) => c.toUpperCase());
 
 const MILESTONES: Milestone[] = [
   {

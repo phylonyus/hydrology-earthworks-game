@@ -89,6 +89,13 @@ export interface PlantType {
    * and herbs already change by the season, so they keep the calendar.
    */
   ecological: boolean;
+  /**
+   * Nutrients needed to grow at full speed (0..1, on the scale of NUTRIENT: 1 on mineral soil or
+   * where groundwater wells up, near 0 on deep rain-fed peat). Bog plants need almost none.
+   */
+  nutrientNeed: number;
+  /** Fraction of the standing biomass shed as litter each year and regrown (leaves, stems, moss). */
+  turnover: number;
 }
 
 /** Plant functional types. Order matters only within the loop: taller layers grow first. */
@@ -123,6 +130,8 @@ export const PLANT_TYPES: readonly PlantType[] = [
     floodKill: 0.05,
     beaverFood: 0,
     ecological: false,
+    nutrientNeed: 0.3,
+    turnover: 0,
   },
   {
     // Sedges and rushes: tussocks and dense rhizome mats on saturated ground. Their roots knit
@@ -156,6 +165,8 @@ export const PLANT_TYPES: readonly PlantType[] = [
     floodKill: 0.03,
     beaverFood: 0,
     ecological: false,
+    nutrientNeed: 0.35,
+    turnover: 0.8,
   },
   {
     // Cattails and bulrushes: emergents rooted under standing water, spreading by rhizome.
@@ -188,6 +199,8 @@ export const PLANT_TYPES: readonly PlantType[] = [
     floodKill: 0.03,
     beaverFood: 0,
     ecological: false,
+    nutrientNeed: 0.6,
+    turnover: 1.0,
   },
   {
     name: "desert shrub",
@@ -219,6 +232,8 @@ export const PLANT_TYPES: readonly PlantType[] = [
     floodKill: 0.05,
     beaverFood: 0.3,
     ecological: false,
+    nutrientNeed: 0.1,
+    turnover: 0,
   },
   {
     // Willows: thickets of whippy stems on wet banks. Flooding, burial and cutting only make
@@ -227,8 +242,8 @@ export const PLANT_TYPES: readonly PlantType[] = [
     layer: SHRUB_LAYER,
     maxBiomass: 6,
     growth: 0.01,
-    establishment: 0.02,
-    clonal: 0.004,
+    establishment: 0.005,
+    clonal: 0.001,
     dieback: 0.004,
     rootDepth: 2.5,
     moistureRange: [0.45, 0.9],
@@ -252,6 +267,8 @@ export const PLANT_TYPES: readonly PlantType[] = [
     floodKill: 0.015,
     beaverFood: 1,
     ecological: true,
+    nutrientNeed: 0.4,
+    turnover: 0,
   },
   {
     // Cottonwoods: the pioneer tree of bare, moist bars. Fast-growing and short-lived, and their
@@ -285,6 +302,8 @@ export const PLANT_TYPES: readonly PlantType[] = [
     floodKill: 0.02,
     beaverFood: 0.7,
     ecological: true,
+    nutrientNeed: 0.5,
+    turnover: 0,
   },
   {
     // Box elder and ash: slower, shade-tolerant trees whose seedlings wait under the pioneers
@@ -318,6 +337,113 @@ export const PLANT_TYPES: readonly PlantType[] = [
     floodKill: 0.025,
     beaverFood: 0.5,
     ecological: true,
+    nutrientNeed: 0.45,
+    turnover: 0,
+  },
+  {
+    // Sphagnum: peat moss. It holds many times its weight in water, acidifies it, and its dead
+    // stems barely rot, so it builds the peat it grows on. It needs a water table at the surface
+    // and almost no nutrients; on richer, mineral-fed ground sedges outgrow it.
+    name: "peat moss",
+    layer: HERB,
+    maxBiomass: 0.5,
+    growth: 0.025,
+    establishment: 0.002,
+    clonal: 0.01,
+    dieback: 0.008, // rides out dry spells, bleached, and greens up again
+    rootDepth: 0.5, // the wet zone of the peat it sits on
+    moistureRange: [0.4, 0.8],
+    establishMoisture: 0.6,
+    groundwaterUse: 0.4, // wicks water up from soaked peat as much as from the table
+    shadeTolerance: 0.4,
+    canopyClosure: 0,
+    coverPerKg: 3,
+    seedRadius: 3,
+    seedRain: 0.005, // spores
+    scourTolerance: 1.5,
+    burialDepth: 0.05,
+    transpiration: 0.6,
+    roughness: 0.05,
+    stemMass: 0,
+    seedlingMass: 0,
+    maturity: 0,
+    lifespan: 0,
+    floodTolerance: Infinity,
+    maxDepth: 0.15,
+    floodKill: 0.03,
+    beaverFood: 0,
+    ecological: false,
+    nutrientNeed: 0,
+    turnover: 0.4, // the moss grows up; what is buried below dies and becomes peat
+  },
+  {
+    // Leatherleaf, Labrador tea, bog laurel: knee-high evergreen shrubs of the bog hummocks.
+    name: "bog shrub",
+    layer: SHRUB_LAYER,
+    maxBiomass: 1.2,
+    growth: 0.004,
+    establishment: 0.003,
+    clonal: 0.003,
+    dieback: 0.003,
+    rootDepth: 0.5,
+    moistureRange: [0.4, 0.9],
+    establishMoisture: 0.6,
+    groundwaterUse: 0.8,
+    shadeTolerance: 0.3,
+    canopyClosure: 0.4,
+    coverPerKg: 1,
+    seedRadius: 4,
+    seedRain: 0.003,
+    scourTolerance: 2,
+    burialDepth: 0.3,
+    transpiration: 0.6,
+    roughness: 0.08,
+    stemMass: 0.6,
+    seedlingMass: 0.005,
+    maturity: 6,
+    lifespan: 0,
+    floodTolerance: 200,
+    maxDepth: Infinity,
+    floodKill: 0.01,
+    beaverFood: 0,
+    ecological: true,
+    nutrientNeed: 0.05,
+    turnover: 0.1,
+  },
+  {
+    // Black spruce and tamarack: slow, spindly conifers that root in saturated peat. Stunted on
+    // the open bog, taller where the peat drains.
+    name: "bog conifer",
+    layer: CANOPY,
+    maxBiomass: 10,
+    growth: 0.004,
+    establishment: 0.004,
+    clonal: 0,
+    dieback: 0.002,
+    rootDepth: 0.8,
+    moistureRange: [0.3, 0.9],
+    establishMoisture: 0.5,
+    groundwaterUse: 0.9,
+    shadeTolerance: 0.5,
+    canopyClosure: 0.6,
+    coverPerKg: 0.2,
+    seedRadius: 6,
+    seedRain: 0.005,
+    scourTolerance: 3,
+    burialDepth: 0.5,
+    transpiration: 0.6,
+    roughness: 0.12,
+    stemMass: 120,
+    seedlingMass: 0.01,
+    maturity: 50,
+    lifespan: 150,
+    floodTolerance: Infinity, // lives in waterlogged peat...
+    maxDepth: 0.15, // ...but not standing water
+    floodKill: 0.01,
+    beaverFood: 0.15,
+    ecological: true,
+    nutrientNeed: 0.05,
+    turnover: 0,
   },
 ];
 
@@ -328,11 +454,14 @@ export const SHRUB = 3;
 export const WILLOW = 4;
 export const TREE = 5;
 export const LATE_TREE = 6;
+export const MOSS = 7;
+export const BOG_SHRUB = 8;
+export const CONIFER = 9;
 /** Types in each layer. */
 const LAYER_TYPES = [HERB, SHRUB_LAYER, CANOPY].map((layer) => PLANT_TYPES.map((_, k) => k).filter((k) => PLANT_TYPES[k].layer === layer));
 
 /** The woody types beavers fell whole (the rest they strip). */
-export const TREES = [TREE, LATE_TREE];
+export const TREES = [TREE, LATE_TREE, CONIFER];
 
 /** Plants can root in a rock pile once sediment fills this much of its voids. */
 const ROOTABLE_FILL = 0.6;
@@ -354,6 +483,20 @@ const STEM_GROWTH = PLANT_TYPES.map((t) =>
 );
 /** No plant grows past this multiple of its type's stemMass. */
 const MAX_STEM = 2;
+/**
+ * Peat thicker than this (m) cuts plants off from the mineral soil beneath, and rain becomes
+ * their only source of nutrients: the difference between a fen and a bog.
+ */
+const PEAT_ISOLATION = 0.4;
+/** Top layers at least this organic count as peat. */
+const PEAT_ORGANIC = 0.4;
+/** Tree and shrub seedlings don't take in ground that has stayed waterlogged longer than this (days). */
+const SEEDBED_SOAK = 20;
+/** Waterlogged this many days, soil runs out of oxygen and litter and humus all but stop rotting. */
+const ANOXIC_DAYS = 20;
+/** How much slower organic matter rots in anoxic soil, and under acid sphagnum moss. */
+const ANOXIC_DECAY = 0.03;
+const MOSS_DECAY = 0.4;
 /** A water table this close under the surface (m) saturates the root zone (its capillary fringe). */
 const WATERLOGGED_TABLE = 0.15;
 /** Seedlings join an understory cohort only while its plants are under this many times seedling size. */
@@ -417,6 +560,13 @@ export class Vegetation {
    * topsoil over months, and floods sweep it up into their organic load.
    */
   readonly litter: Float32Array;
+  /**
+   * Nutrients available to roots (0..1): 1 on mineral soil, where mineral groundwater wells up
+   * or floods bring silt; falling toward 0 on deep peat fed only by rain (a bog).
+   */
+  readonly nutrients: Float32Array;
+  /** Peat depth (m): the organic layers at the top of the soil. */
+  readonly peat: Float32Array;
   /** Per-step caches: topsoil organic fraction and root-zone water capacity (m). */
   private readonly humus: Float32Array;
   private readonly capacity: Float32Array;
@@ -457,6 +607,8 @@ export class Vegetation {
     this.vigor = new Float32Array(n);
     this.litter = new Float32Array(n);
     this.humus = new Float32Array(n);
+    this.nutrients = new Float32Array(n).fill(1);
+    this.peat = new Float32Array(n);
     this.capacity = new Float32Array(n);
     this.lastBed = new Float32Array(n);
     this.seeds = new Float32Array(n);
@@ -481,12 +633,13 @@ export class Vegetation {
       }
     }
     this.rememberBed();
+    this.readSoil();
     this.updateCover();
   }
 
   /** A type's name for the player: the species, and what it is. */
   label(k: number): string {
-    return `${this.flora[k]} (${PLANT_TYPES[k].name})`;
+    return `${this.flora[k] ?? PLANT_TYPES[k].name} (${PLANT_TYPES[k].name})`;
   }
 
   /** Total living biomass (kg). */
@@ -529,6 +682,12 @@ export class Vegetation {
       const humus = w.soil.topsoilFrac(i, ORGANIC);
       this.humus[i] = humus;
       this.capacity[i] = p.moistureCapacity * (1 + p.organicWaterHolding * humus);
+      // Fen or bog: groundwater discharging at the surface brings minerals up from below; on
+      // thick peat where the table stays under the surface (a rain-fed mound) there's only rain.
+      const peat = w.soil.organicDepth(i, PEAT_ORGANIC);
+      this.peat[i] = peat;
+      const welling = peat > 0 ? smoothstep(0.1, -0.1, this.groundwater.regionalDepth(i)) : 1;
+      this.nutrients[i] = Math.max(Math.exp(-peat / PEAT_ISOLATION), welling);
     }
   }
 
@@ -572,6 +731,11 @@ export class Vegetation {
     const b = this.biomass[k];
     const p = w.params;
     const [lo, hi] = t.moistureRange;
+    // Not found in this region: nothing grows or seeds in.
+    if (this.flora[k] === null) {
+      if (this.present[k]) this.clear(k);
+      return;
+    }
     this.computeSeedPressure(k);
     const seeds = this.seeds;
     const clonal = this.clonalPressure;
@@ -580,8 +744,9 @@ export class Vegetation {
     const woody = t.stemMass > 0;
     const tol = t.shadeTolerance;
     const oldAge = t.lifespan > 0 ? 1 / (t.lifespan * 365) : 0;
-    // Days of development: riparian woody plants live on the ecological clock.
-    const dev = t.ecological ? days * p.ecologySpeed : days;
+    // Days of development: riparian woody plants live on the ecological clock, except where their
+    // roots sit in airless, waterlogged soil (fens and swamps change on the calendar's pace).
+    const speedup = t.ecological ? p.ecologySpeed - 1 : 0;
     let present = false;
 
     for (let i = 0; i < w.cells; i++) {
@@ -596,8 +761,10 @@ export class Vegetation {
       const depth = this.depth[i];
       const moist = depth > 0.01 ? 1 : w.moisture[i] / this.capacity[i];
       const lw = this.waterlogged[i];
-      // Seeds need a moist seedbed above water, not one waterlogged past what the type stands.
-      const canEstablish = moist >= t.establishMoisture && depth <= 0.05 && lw <= t.floodTolerance ? 1 : 0;
+      // Seeds need a moist seedbed above water, not one waterlogged past what the type stands
+      // (and tree and shrub seedlings, not one that has stayed waterlogged for weeks).
+      const soakLimit = woody && t.floodTolerance < Infinity ? Math.min(t.floodTolerance, SEEDBED_SOAK) : t.floodTolerance;
+      const canEstablish = moist >= t.establishMoisture && depth <= 0.05 && lw <= soakLimit ? 1 : 0;
       const soilWater = smoothstep(lo, hi, moist);
       // Groundwater counts fully once the table is well inside rooting depth (or the roots
       // stand in water). Phreatophytes lean on it, so dry soil alone only half-sustains them.
@@ -638,6 +805,7 @@ export class Vegetation {
       const light = 1 - sh + sh * tol * 0.4;
       const seedLight = 1 - ssh + ssh * tol;
       const shadeStress = sh * (1 - tol);
+      const dev = days * (1 + speedup * (1 - smoothstep(0, ANOXIC_DAYS, lw)));
 
       // Roots drown after weeks to months waterlogged, or at once in water deeper than they stand.
       // Drowning roots stop growing, then die.
@@ -646,17 +814,19 @@ export class Vegetation {
         depth > t.maxDepth ? smoothstep(t.maxDepth, 1.5 * t.maxDepth, depth) : 0,
       );
       const flooded = t.floodKill * drowning;
-      // Humus feeds growth.
-      const fertility = 1 + p.organicFertility * this.humus[i];
+      // Humus feeds growth (not peat's: it holds its nutrients locked up).
+      const fertility = 1 + p.organicFertility * this.humus[i] * this.nutrients[i];
       // Plants with no stem count yet (planted, restored) are taken as an even-aged stand.
       if (woody && stems[i] <= 0 && b[i] > 0) stems[i] = initialStems(k, b[i]);
-      const vigour = water * (1 - drowning);
+      // Nutrients: plants that need more than the ground offers grow and seed slowly.
+      const feed = t.nutrientNeed > 0 ? Math.min(1, this.nutrients[i] / t.nutrientNeed) : 1;
+      const vigour = water * (1 - drowning) * feed;
       let growth = t.growth * vigour * occ * space * light * fertility * t.maxBiomass * dev;
       // Woody stands can grow no faster than their plants can.
       if (woody && stems[i] > 0) growth = Math.min(growth, stems[i] * STEM_GROWTH[k] * Math.pow(size, 0.75) * vigour * light * fertility * dev);
       // Seedlings need a moist seedbed and light; runners and suckers just need room and water.
       // New plants: herbs join the sward; woody seedlings and suckers start in the understory.
-      const seedlings = t.establishment * canEstablish * water * seeds[i] * seedLight * seedLight * fertility * dev;
+      const seedlings = t.establishment * canEstablish * water * feed * seeds[i] * seedLight * seedLight * fertility * dev;
       const sprouts = t.clonal * clonal[i] * vigour * space * light * fertility * dev;
       const recruits = woody ? 0 : (seedlings * space + sprouts) * t.maxBiomass;
       // Drought and drowning (in real time); deep shade and, for full-grown woody plants, old age.
@@ -665,7 +835,10 @@ export class Vegetation {
       // (Herbs never outgrow a full stand, even over a long step.)
       const grown = woody ? b[i] + growth : Math.min(Math.max(b[i], t.maxBiomass), b[i] + growth + recruits);
       const died = Math.min(grown, loss * t.maxBiomass);
-      b[i] = grown - died;
+      // Leaves, stems and moss shed each year (and regrown): the litter that builds soil and peat.
+      const shed = t.turnover > 0 ? Math.min(grown - died, ((grown - died) * t.turnover * days) / 365) : 0;
+      this.litter[i] += shed;
+      b[i] = grown - died - shed;
       if (woody) {
         const n = stems[i];
         stems[i] = grown > 0 ? n * (b[i] / grown) : 0;
@@ -917,10 +1090,30 @@ export class Vegetation {
       const l = this.litter[i];
       if (l <= 0) continue;
       const wet = Math.min(1, w.moisture[i] / this.capacity[i]);
-      const rotted = l * Math.min(1, (p.litterRotDry + (p.litterRotWet - p.litterRotDry) * wet) * days);
+      const rate = (p.litterRotDry + (p.litterRotWet - p.litterRotDry) * wet) * this.rotting(i);
+      const rotted = l * Math.min(1, rate * days);
       this.litter[i] = l - rotted;
       this.returnToSoil(i, rotted, false);
     }
+  }
+
+  /**
+   * How fast organic matter rots here, relative to moist, airy soil: waterlogged soil runs out of
+   * oxygen and sphagnum acidifies it, so litter piles up as peat. Drain it and the peat rots.
+   */
+  private rotting(i: number): number {
+    const anoxia = smoothstep(0, ANOXIC_DAYS, this.waterlogged[i]);
+    const moss = Math.min(1, this.biomass[MOSS][i] / PLANT_TYPES[MOSS].maxBiomass);
+    return (1 - (1 - ANOXIC_DECAY) * anoxia) * (1 - MOSS_DECAY * moss);
+  }
+
+  /** Remove every plant of type k (its species doesn't grow in this region). */
+  private clear(k: number): void {
+    this.biomass[k].fill(0);
+    this.stems[k].fill(0);
+    this.regenBiomass[k].fill(0);
+    this.regenStems[k].fill(0);
+    this.present[k] = false;
   }
 
   /** Topsoil humus decomposes, faster in moist soil. */
@@ -932,7 +1125,8 @@ export class Vegetation {
       const have = w.soil.topsoilAmount(i, ORGANIC);
       if (have <= 0) continue;
       const wet = Math.min(1, w.moisture[i] / this.capacity[i]);
-      total += w.soil.removeFromTopsoil(i, ORGANIC, have * Math.min(1, p.organicDecay * dt * (0.2 + 0.8 * wet)));
+      const rate = p.organicDecay * (0.2 + 0.8 * wet) * this.rotting(i);
+      total += w.soil.removeFromTopsoil(i, ORGANIC, have * Math.min(1, rate * dt));
     }
     this.organicBudget.decomposed += total * p.dx * p.dx;
   }

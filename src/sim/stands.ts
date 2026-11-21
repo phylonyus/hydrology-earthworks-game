@@ -91,3 +91,19 @@ export function willowHeight(kg: number): number {
 export function willowWidth(kg: number): number {
   return Math.min(5, 3.2 * Math.pow(kg / 40, 0.4));
 }
+
+/** Bog shrub height (m) and width (m) for a plant's biomass (kg). */
+export function bogShrubHeight(kg: number): number {
+  return Math.min(1.2, 0.7 * Math.cbrt(kg / 0.6));
+}
+export function bogShrubWidth(kg: number): number {
+  return Math.min(1.5, 0.9 * Math.pow(kg / 0.6, 0.4));
+}
+
+/** Spruce height (m) and width (m) for a stem's biomass (kg): spindly spires. */
+export function coniferHeight(kg: number): number {
+  return Math.min(16, 9 * Math.cbrt(kg / 120));
+}
+export function coniferWidth(kg: number): number {
+  return Math.min(4, 2.4 * Math.pow(kg / 120, 0.4));
+}

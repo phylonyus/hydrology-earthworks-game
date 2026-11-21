@@ -1,19 +1,22 @@
-import { Climate, DESERT, SEMI_ARID } from "./climate";
+import { BOREAL, Climate, DESERT, SEMI_ARID, TEMPERATE } from "./climate";
 import { fbm, makeNoise2D } from "./noise";
 import { defaultParams } from "./params";
 import { Simulation } from "./simulation";
 import { defaultDesert, generateDesertWash, generateValley, valleyForSeed } from "./terrain";
 import { Timeline } from "./timeline";
-import { DESERT_FLORA } from "./flora";
-import { GRASS, SHRUB } from "./vegetation";
+import { BOREAL_FLORA, DESERT_FLORA, MARSH_FLORA } from "./flora";
+import { BOG_SHRUB, CATTAIL, CONIFER, GRASS, LATE_TREE, MOSS, SEDGE, SHRUB, TREE, WILLOW } from "./vegetation";
+import { generateMarsh, generatePeatland, type WetlandLayout } from "./wetlands";
 import { Weather } from "./weather";
 import { World } from "./world";
 
-export type MapKind = "desert" | "creek";
+export type MapKind = "desert" | "creek" | "peatland" | "marsh";
 
 export const MAP_TITLES: Record<MapKind, string> = {
   desert: "Desert wash",
   creek: "Creek valley",
+  peatland: "Boreal peatland",
+  marsh: "River marsh",
 };
 
 /** Everything that makes up one playable scenario. */
@@ -55,6 +58,79 @@ export function buildScenario(kind: MapKind, seed: number): Scenario {
     return { kind, world, sim, weather, timeline };
   }
 
+  if (kind === "peatland") {
+    const L = generatePeatland(world, seed);
+    settleWetland(sim, L);
+    sim.vegetation.flora = BOREAL_FLORA;
+    const near = ditchDistance(L, world.width);
+    sim.vegetation.initialise((type, i) => {
+      const zone = L.zoneOf(i);
+      const p = patch(i, 9);
+      if (zone === "bog") {
+        // Drained beside the ditch: the moss dies back and spruce and shrubs move in.
+        const dry = Math.max(0, 1 - near[i] / 25);
+        if (type === MOSS) return 0.45 * (0.6 + 0.4 * p) * (1 - 0.8 * dry);
+        if (type === BOG_SHRUB) return 0.5 * (0.5 + 0.5 * p) + 0.4 * dry;
+        if (type === CONIFER) return Math.max(0, p - 0.55) * 4 + 5 * dry;
+        return 0;
+      }
+      if (zone === "fen") {
+        if (type === SEDGE) return 0.65 * (0.7 + 0.3 * p);
+        if (type === WILLOW) return Math.max(0, p - 0.6) * 8;
+        if (type === GRASS) return 0.08;
+        return 0;
+      }
+      if (zone === "stream" || zone === "ditch") return type === WILLOW && zone === "stream" ? 1.5 * p : 0;
+      if (zone === "pond") return type === CATTAIL ? 1.2 * p : 0;
+      // Uplands: aspen and white spruce over a grassy floor.
+      if (type === TREE) return Math.max(0, p - 0.45) * 18;
+      if (type === LATE_TREE) return Math.max(0, 0.6 - p) * 25;
+      if (type === GRASS) return 0.15;
+      return 0;
+    });
+    const timeline = new Timeline(sim, weather, new Climate(BOREAL, seed, 150));
+    return { kind, world, sim, weather, timeline };
+  }
+
+  if (kind === "marsh") {
+    const L = generateMarsh(world, seed);
+    settleWetland(sim, L);
+    sim.vegetation.flora = MARSH_FLORA;
+    sim.vegetation.initialise((type, i) => {
+      const zone = L.zoneOf(i);
+      const p = patch(i, 11);
+      switch (zone) {
+        case "oxbow":
+        case "backswamp": {
+          const wet = L.pondLevel(i) > -Infinity;
+          if (type === CATTAIL) return wet ? 1.6 * (0.6 + 0.4 * p) : 0.3 * p;
+          if (type === SEDGE) return wet ? 0 : 0.6;
+          if (type === WILLOW) return wet ? 0 : Math.max(0, p - 0.6) * 10;
+          return 0;
+        }
+        case "levee":
+          if (type === TREE) return Math.max(0, p - 0.3) * 15;
+          if (type === GRASS) return 0.25;
+          return 0;
+        case "terrace":
+          if (type === LATE_TREE) return Math.max(0, p - 0.35) * 25;
+          if (type === TREE) return Math.max(0, 0.45 - p) * 12;
+          if (type === GRASS) return 0.2;
+          return 0;
+        case "stream":
+          return 0;
+        default:
+          // The drying meadow: grasses, a few sedges in the old scars, scattered willows.
+          if (type === GRASS) return 0.3 * (0.6 + 0.4 * p);
+          if (type === SEDGE) return Math.max(0, p - 0.65) * 1.5;
+          if (type === WILLOW) return Math.max(0, p - 0.8) * 10;
+          return 0;
+      }
+    });
+    const timeline = new Timeline(sim, weather, new Climate(TEMPERATE, seed, 120));
+    return { kind, world, sim, weather, timeline };
+  }
+
   generateValley(world, valleyForSeed(seed));
   // Shallow water table near the creek, following the land.
   sim.groundwater.initialise((_bx, _by, lowGround) => lowGround - 1.2);
@@ -65,4 +141,37 @@ export function buildScenario(kind: MapKind, seed: number): Scenario {
   });
   const timeline = new Timeline(sim, weather, new Climate(SEMI_ARID, seed, 120));
   return { kind, world, sim, weather, timeline };
+}
+
+/** Groundwater, ponds and wet peat for a wetland map, before plants go in. */
+function settleWetland(sim: Simulation, L: WetlandLayout): void {
+  const w = sim.world;
+  const F = 4; // groundwater block size (cells)
+  sim.groundwater.initialise((bx, by) => L.table(bx * F + F / 2, by * F + F / 2));
+  for (let i = 0; i < w.cells; i++) {
+    const level = L.pondLevel(i);
+    if (level > w.soilTop(i)) w.water[i] = level - w.soilTop(i);
+    // Peat starts moist (not brim-full: the excess would all drain down and flood the lowlands).
+    if (w.soil.topFrac(i, 3) > 0.4) w.moisture[i] = 0.7 * w.moistureCapacityAt(i);
+  }
+}
+
+/** Distance (cells) from each cell to the nearest ditch cell, along rows and columns (city-block). */
+function ditchDistance(L: WetlandLayout, W: number): Float32Array {
+  const n = L.zone.length;
+  const H = n / W;
+  const d = new Float32Array(n).fill(1e9);
+  for (let i = 0; i < n; i++) if (L.zoneOf(i) === "ditch") d[i] = 0;
+  // Two-pass chamfer distance.
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x;
+    if (x > 0) d[i] = Math.min(d[i], d[i - 1] + 1);
+    if (y > 0) d[i] = Math.min(d[i], d[i - W] + 1);
+  }
+  for (let y = H - 1; y >= 0; y--) for (let x = W - 1; x >= 0; x--) {
+    const i = y * W + x;
+    if (x < W - 1) d[i] = Math.min(d[i], d[i + 1] + 1);
+    if (y < H - 1) d[i] = Math.min(d[i], d[i + W] + 1);
+  }
+  return d;
 }

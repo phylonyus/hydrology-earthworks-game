@@ -23,6 +23,11 @@ export interface ClimateRegime {
   sampleEvent(doy: number, gauss: () => number, uniform: () => number): StormEvent;
   /** Potential evapotranspiration (mm/day) at this day of year. */
   petMmPerDay(doy: number): number;
+  /**
+   * Light rain on dry-clock days (mm/day): drizzle and showers that soak in without running
+   * off, so they need no flow simulation. Humid climates get most of their rain this way.
+   */
+  drizzleMmPerDay?(doy: number): number;
   /** A big storm on demand (the player's storm button). */
   bigStorm: StormEvent;
 }
@@ -69,6 +74,58 @@ export const SEMI_ARID: ClimateRegime = {
   bigStorm: { rainPeak: 110 * MM_PER_HOUR, surgePeak: 1.5, duration: 600 },
 };
 
+const inThaw = (doy: number) => doy >= 110 && doy < 140;
+const inBorealSummer = (doy: number) => doy >= 150 && doy < 260;
+const inSpring = (doy: number) => doy >= 60 && doy < 140;
+
+/**
+ * Boreal peatland: snow all winter (no runoff), a snowmelt freshet in spring that floods the
+ * fens, then steady summer rains; cool, humid air evaporates little. About a dozen events a year.
+ */
+export const BOREAL: ClimateRegime = {
+  name: "Boreal",
+  eventRate: (doy) => (inThaw(doy) ? 0.05 : inBorealSummer(doy) ? 0.06 : 0.004),
+  sampleEvent(doy, gauss, uniform) {
+    if (inThaw(doy)) {
+      // Snowmelt: little rain, a long high flow down the stream.
+      return {
+        rainPeak: 3 * Math.exp(0.3 * gauss()) * MM_PER_HOUR,
+        surgePeak: clamp(2.5 * Math.exp(0.4 * gauss()), 0.8, 8),
+        duration: 4800 + 2400 * uniform(),
+      };
+    }
+    return {
+      rainPeak: 9 * Math.exp(0.5 * gauss()) * MM_PER_HOUR,
+      surgePeak: clamp(0.8 * Math.exp(0.6 * gauss()), 0.2, 4),
+      duration: 2400 + 2400 * uniform(),
+    };
+  },
+  petMmPerDay: (doy) => Math.max(0.3, 1.6 + 1.9 * Math.sin((2 * Math.PI * (doy - 105)) / 365)),
+  // Summer showers; snow in winter (it melts in the spring freshet).
+  drizzleMmPerDay: (doy) => (doy >= 120 && doy < 280 ? 2.5 : doy >= 90 && doy < 320 ? 1 : 0),
+  bigStorm: { rainPeak: 30 * MM_PER_HOUR, surgePeak: 5, duration: 3600 },
+};
+
+/**
+ * Temperate river floodplain: rain through the year, and big spring floods that, on a river
+ * still joined to its floodplain, spill over the banks into the marshes and meadows.
+ */
+export const TEMPERATE: ClimateRegime = {
+  name: "Temperate",
+  eventRate: (doy) => (inSpring(doy) ? 0.07 : 0.035),
+  sampleEvent(doy, gauss, uniform) {
+    const spring = inSpring(doy) ? 2 : 1;
+    return {
+      rainPeak: 10 * Math.exp(0.5 * gauss()) * MM_PER_HOUR,
+      surgePeak: clamp(2.5 * spring * Math.exp(0.6 * gauss()), 0.4, 20),
+      duration: 2400 + 2400 * uniform(),
+    };
+  },
+  petMmPerDay: (doy) => 2.4 + 2 * Math.sin((2 * Math.PI * (doy - 105)) / 365),
+  drizzleMmPerDay: () => 1.5,
+  bigStorm: { rainPeak: 35 * MM_PER_HOUR, surgePeak: 16, duration: 3600 },
+};
+
 function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
 }
@@ -88,6 +145,11 @@ export class Climate {
 
   dayOfYear(day: number): number {
     return (((this.startDoy + day) % 365) + 365) % 365;
+  }
+
+  /** Light rain (m) over one dry-clock day starting at game day `day`. */
+  drizzle(day: number): number {
+    return (this.regime.drizzleMmPerDay?.(this.dayOfYear(day)) ?? 0) * MM;
   }
 
   /** Potential evapotranspiration (m/s) on game day `day`. */

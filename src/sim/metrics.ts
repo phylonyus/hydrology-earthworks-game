@@ -17,6 +17,9 @@ export class Metrics {
   biomassStart = 0;
   /** Grass biomass now (kg). */
   grass = 0;
+  /** Peat on the map (m³), now and at the start. */
+  peat = 0;
+  peatStart = 0;
   /** Living biomass per plant type now (kg). */
   readonly byType: number[] = PLANT_TYPES.map(() => 0);
   /** Mean water-table rise since the start (m). */
@@ -50,6 +53,7 @@ export class Metrics {
     this.rechargeStart = hydrology.budget.recharge;
     this.soilLostStart = this.netExport();
     this.humusStart = this.meanHumus();
+    this.peatStart = this.peatVolume();
     this.update();
   }
 
@@ -66,6 +70,16 @@ export class Metrics {
     for (let i = 0; i < world.cells; i++) cover += world.cover[i];
     this.cover = cover / world.cells;
     this.humus = this.meanHumus();
+    this.peat = this.peatVolume();
+  }
+
+  /** Peat volume (m³): organic layers at the top of the soil, as vegetation last measured them. */
+  private peatVolume(): number {
+    const peat = this.sim.vegetation.peat;
+    let s = 0;
+    for (let i = 0; i < peat.length; i++) s += peat[i];
+    const dx = this.sim.world.params.dx;
+    return s * dx * dx;
   }
 
   /** Mean topsoil organic fraction over cells that have soil. */

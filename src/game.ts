@@ -463,6 +463,8 @@ export class Game implements GameActions {
       beaverFamilies: s.sim.beavers.colonies.length,
       beavers: s.sim.beavers.population,
       plants: m.byType,
+      peat: m.peat,
+      peatStart: m.peatStart,
     });
     if (s.weather.storming !== this.lastStorming) {
       this.lastStorming = s.weather.storming;
