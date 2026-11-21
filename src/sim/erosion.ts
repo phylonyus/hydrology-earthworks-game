@@ -31,6 +31,21 @@ export function buryRock(w: World, i: number, epoch: number): void {
 }
 
 /**
+ * Sediment settling on a rock pile fills its voids (the ground doesn't rise). Once they are
+ * full the pile is buried: rock and fill become a cobbly soil layer of the same height, and
+ * the rest settles on top as ordinary soil.
+ */
+export function fillRock(w: World, i: number, amounts: ArrayLike<number>, total: number, epoch: number): void {
+  const o = i * G;
+  const room = w.rock[i] * w.porosity(i) - w.rockFillTotal(i);
+  const into = Math.min(1, Math.max(0, room) / total);
+  for (let k = 0; k < G; k++) w.rockFill[o + k] += amounts[k] * into;
+  if (into >= 1) return;
+  buryRock(w, i, epoch);
+  w.soil.deposit(i, amounts, epoch, 1 - into);
+}
+
+/**
  * Bed erosion and size-selective deposition.
  *
  * Erosion removes bulk soil when bed shear exceeds the soil's critical shear (Partheniades-style),
@@ -79,7 +94,7 @@ export class ErosionSolver {
           for (let k = 0; k < G; k++) load += sed[o + k];
           if (load > 0) {
             for (let k = 0; k < G; k++) settled[k] = sed[o + k];
-            if (armored) this.fillRock(i, settled, load, epoch);
+            if (armored) fillRock(w, i, settled, load, epoch);
             else soil.deposit(i, settled, epoch);
             w.bedChange[i] += load;
             for (let k = 0; k < G; k++) sed[o + k] = 0;
@@ -139,7 +154,7 @@ export class ErosionSolver {
         }
         if (dep > 0) {
           for (let k = 0; k < G; k++) sed[o + k] -= settled[k];
-          if (armored) this.fillRock(i, settled, dep, epoch);
+          if (armored) fillRock(w, i, settled, dep, epoch);
           else soil.deposit(i, settled, epoch);
         }
         w.bedChange[i] += dep - eroded;
@@ -147,21 +162,7 @@ export class ErosionSolver {
     }
   }
 
-  /**
-   * Sediment settling on a rock pile fills its voids (the ground doesn't rise). Once they are
-   * full the pile is buried: rock and fill become a cobbly soil layer of the same height, and
-   * the rest settles on top as ordinary soil.
-   */
-  private fillRock(i: number, amounts: Float64Array, total: number, epoch: number): void {
-    const w = this.world;
-    const o = i * G;
-    const room = w.rock[i] * w.porosity(i) - w.rockFillTotal(i);
-    const into = Math.min(1, Math.max(0, room) / total);
-    for (let k = 0; k < G; k++) w.rockFill[o + k] += amounts[k] * into;
-    if (into >= 1) return;
-    buryRock(w, i, epoch);
-    w.soil.deposit(i, amounts, epoch, 1 - into);
-  }
+
 
   /**
    * Stream power (W/m²) of water plunging into cell i over a step from any neighbour.

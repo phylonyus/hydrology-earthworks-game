@@ -23,8 +23,19 @@ export const F = {
   SCALE: 13, // outflow limiter scale this substep
   VX: 14,
   VY: 15,
+  // --- Erosion: the top of the soil as the GPU sees it, and tallies for the CPU to apply ---
+  COVER: 16, // plant cover (root cohesion)
+  SOIL: 17, // total soil thickness
+  TOP_THICK: 18, // top layer thickness
+  TOP_FRAC: 19, // ×G: top layer class fractions
+  PLUNGE: 24, // plunge-pool stream power this substep
+  PEAK: 25, // peak bed shear since the last download
+  BED_CHANGE: 26, // net bed change since the last download
+  ERODED: 27, // ×G: material eroded per class since the last download
+  DEPOSITED: 32, // ×G: material deposited on the soil per class
+  FILLED: 37, // ×G: material strained into rock voids per class
 } as const;
-export const CELL_FIELDS = 16;
+export const CELL_FIELDS = 42;
 
 /** Indices into the state buffer (u32 words). */
 export const S = {
@@ -49,6 +60,11 @@ struct Params {
   maxDt: f32, courant: f32, dryDepth: f32, velMinDepth: f32,
   maxSpeed: f32, surge: f32, pad0: f32, pad1: f32,
   surgeSed: array<vec4<f32>, 2>,
+  rho: f32, erodibility: f32, plungeErodibility: f32, plungeMinDrop: f32,
+  depositionShear: f32, vegCohesion: f32, vegTrap: f32, rockStraining: f32,
+  woodStraining: f32, maxChange: f32, armor: f32, erosionOn: f32,
+  criticalShear: array<vec4<f32>, 2>,
+  settling: array<vec4<f32>, 2>,
 };
 
 struct Source { cell: u32, rate: f32, share: f32, inlet: u32 };
@@ -69,6 +85,9 @@ fn cf(field: u32, i: u32) -> f32 { return cells[field * P.N + i]; }
 fn setCf(field: u32, i: u32, v: f32) { cells[field * P.N + i] = v; }
 fn dt() -> f32 { return bitcast<f32>(atomicLoad(&state[${S.DT}])); }
 fn surgeSed(k: u32) -> f32 { return P.surgeSed[k / 4u][k % 4u]; }
+fn tauCrit(k: u32) -> f32 { return P.criticalShear[k / 4u][k % 4u]; }
+fn settling(k: u32) -> f32 { return P.settling[k / 4u][k % 4u]; }
+fn ground(i: u32) -> f32 { return cf(${F.BED}u, i) + cf(${F.ROCK}u, i); }
 
 // Face layout: qx ((W+1)·H), qy (W·(H+1)), qse (N), qsw (N); facesPrev holds the previous step's.
 fn qxBase() -> u32 { return 0u; }
@@ -497,6 +516,142 @@ fn velocities(@builtin(global_invocation_id) id: vec3<u32>) {
   let v = (0.5 * P.axisW * (faces[qyBase() + i] + faces[qyBase() + i + W]) + P.diagW * (se + sw)) / hv;
   setCf(${F.VX}u, i, clamp(u, -P.maxSpeed, P.maxSpeed));
   setCf(${F.VY}u, i, clamp(v, -P.maxSpeed, P.maxSpeed));
+}
+
+// ---------------------------------------------------------------- erosion and deposition
+
+/** q·fall for unit discharge q entering cell i over a step from upstream cell j, 0 if not a step. */
+fn fallPower(i: u32, j: u32, q: f32) -> f32 {
+  if (ground(j) - ground(i) < P.plungeMinDrop) { return 0.0; }
+  let fall = waterLevel(j) - waterLevel(i);
+  if (fall <= 0.0) { return 0.0; }
+  let cushion = 1.0 / (1.0 + surfaceDepth(i) / fall);
+  return q * fall * cushion;
+}
+
+// Plunge-pool power from water falling into each cell, from a consistent snapshot (before any
+// cell's bed changes this substep).
+@compute @workgroup_size(${WORKGROUP})
+fn plunge(@builtin(global_invocation_id) id: vec3<u32>) {
+  let i = id.x;
+  if (i >= P.N) { return; }
+  let W = P.W;
+  let H = P.H;
+  let x = i % W;
+  let y = i / W;
+  let fw = y * (W + 1u) + x;
+  var axis = 0.0;
+  if (x > 0u) { let q = faces[qxBase() + fw]; if (q > 0.0) { axis += fallPower(i, i - 1u, q); } }
+  if (x + 1u < W) { let q = faces[qxBase() + fw + 1u]; if (q < 0.0) { axis += fallPower(i, i + 1u, -q); } }
+  if (y > 0u) { let q = faces[qyBase() + i]; if (q > 0.0) { axis += fallPower(i, i - W, q); } }
+  if (y + 1u < H) { let q = faces[qyBase() + i + W]; if (q < 0.0) { axis += fallPower(i, i + W, -q); } }
+  var diag = 0.0;
+  if (y > 0u && x > 0u) { let q = faces[seBase() + i - W - 1u]; if (q > 0.0) { diag += fallPower(i, i - W - 1u, q); } }
+  if (y > 0u && x + 1u < W) { let q = faces[swBase() + i - W + 1u]; if (q > 0.0) { diag += fallPower(i, i - W + 1u, q); } }
+  if (y + 1u < H && x > 0u) { let q = faces[swBase() + i]; if (q < 0.0) { diag += fallPower(i, i + W - 1u, -q); } }
+  if (y + 1u < H && x + 1u < W) { let q = faces[seBase() + i]; if (q < 0.0) { diag += fallPower(i, i + W + 1u, -q); } }
+  setCf(${F.PLUNGE}u, i, (P.rho * P.g * (P.axisW * axis + P.diagW * diag)) / P.dx);
+}
+
+fn topFrac(i: u32, k: u32) -> f32 { return cf(${F.TOP_FRAC}u + k, i); }
+
+/** Settle per-class amounts on cell i: into rock voids when armored (overflow onto the soil), else onto the soil. */
+fn settle(i: u32, amounts: ptr<function, array<f32, ${G}>>, total: f32, armored: bool) {
+  var toSoil = total;
+  var soilShare = 1.0;
+  if (armored) {
+    let cap = cf(${F.ROCK}u, i) * cf(${F.PHI}u, i);
+    let fill = cf(${F.FILL}u, i);
+    let room = max(0.0, (1.0 - fill) * cap);
+    let into = min(1.0, room / total);
+    for (var k = 0u; k < G; k++) { setCf(${F.FILLED}u + k, i, cf(${F.FILLED}u + k, i) + (*amounts)[k] * into); }
+    setCf(${F.FILL}u, i, min(1.0, fill + total * into / cap));
+    soilShare = 1.0 - into;
+    toSoil = total * soilShare;
+  }
+  if (toSoil <= 0.0) { return; }
+  let t = cf(${F.TOP_THICK}u, i);
+  for (var k = 0u; k < G; k++) {
+    let a = (*amounts)[k] * soilShare;
+    setCf(${F.DEPOSITED}u + k, i, cf(${F.DEPOSITED}u + k, i) + a);
+    setCf(${F.TOP_FRAC}u + k, i, (topFrac(i, k) * t + a) / (t + toSoil));
+  }
+  setCf(${F.TOP_THICK}u, i, t + toSoil);
+  setCf(${F.SOIL}u, i, cf(${F.SOIL}u, i) + toSoil);
+  setCf(${F.BED}u, i, cf(${F.BED}u, i) + toSoil);
+}
+
+@compute @workgroup_size(${WORKGROUP})
+fn erode(@builtin(global_invocation_id) id: vec3<u32>) {
+  let i = id.x;
+  if (i >= P.N || P.erosionOn == 0.0) { return; }
+  let water = cf(${F.WATER}u, i);
+  let armored = cf(${F.ROCK}u, i) > P.armor;
+  var settled: array<f32, ${G}>;
+  var load = 0.0;
+  for (var k = 0u; k < G; k++) { settled[k] = sed[i * G + k]; load += settled[k]; }
+
+  if (water < P.dryDepth) {
+    // Water has gone: everything it carried settles out here.
+    if (load > 0.0) {
+      settle(i, &settled, load, armored);
+      setCf(${F.BED_CHANGE}u, i, cf(${F.BED_CHANGE}u, i) + load);
+      for (var k = 0u; k < G; k++) { sed[i * G + k] = 0.0; }
+    }
+    return;
+  }
+
+  let h = surfaceDepth(i);
+  var tau = 0.0;
+  if (h >= P.dryDepth) {
+    let u2 = cf(${F.VX}u, i) * cf(${F.VX}u, i) + cf(${F.VY}u, i) * cf(${F.VY}u, i);
+    tau = (P.rho * P.g * P.manningSoil * P.manningSoil * u2) / pow(h, 1.0 / 3.0);
+  }
+  let plungeP = cf(${F.PLUNGE}u, i);
+  setCf(${F.PEAK}u, i, max(cf(${F.PEAK}u, i), tau));
+  let stepDt = dt();
+
+  var minTauC = tauCrit(0u);
+  for (var k = 1u; k < G; k++) { minTauC = min(minTauC, tauCrit(k)); }
+  var eroded = 0.0;
+  let soil = cf(${F.SOIL}u, i);
+  if (!armored && soil > 0.0 && (tau > minTauC || plungeP > 0.0)) {
+    var tauC = cf(${F.COVER}u, i) * P.vegCohesion;
+    for (var k = 0u; k < G; k++) { tauC += topFrac(i, k) * tauCrit(k); }
+    let resist = 1.0 - 0.9 * topFrac(i, ${G - 1}u);
+    var e = (P.erodibility * max(0.0, tau - tauC) + P.plungeErodibility * plungeP * resist) * stepDt;
+    e = min(min(e, P.maxChange), soil);
+    if (e > 0.0) {
+      for (var k = 0u; k < G; k++) {
+        let a = e * topFrac(i, k);
+        sed[i * G + k] += a;
+        setCf(${F.ERODED}u + k, i, cf(${F.ERODED}u + k, i) + a);
+      }
+      setCf(${F.SOIL}u, i, soil - e);
+      setCf(${F.TOP_THICK}u, i, max(0.0, cf(${F.TOP_THICK}u, i) - e));
+      setCf(${F.BED}u, i, cf(${F.BED}u, i) - e);
+      eroded = e;
+    }
+  }
+
+  if (plungeP > 0.0 || load == 0.0) {
+    setCf(${F.BED_CHANGE}u, i, cf(${F.BED_CHANGE}u, i) - eroded);
+    return;
+  }
+  var trap = 1.0 + P.vegTrap * cf(${F.PLANT}u, i);
+  if (armored) { trap *= 1.0 + P.rockStraining + (P.woodStraining - P.rockStraining) * cf(${F.WOOD}u, i); }
+  let rate = ((stepDt / water) * trap) / (1.0 + tau / P.depositionShear);
+  var dep = 0.0;
+  for (var k = 0u; k < G; k++) {
+    let d = min(settled[k], settled[k] * settling(k) * rate);
+    settled[k] = d;
+    dep += d;
+  }
+  if (dep > 0.0) {
+    for (var k = 0u; k < G; k++) { sed[i * G + k] -= settled[k]; }
+    settle(i, &settled, dep, armored);
+  }
+  setCf(${F.BED_CHANGE}u, i, cf(${F.BED_CHANGE}u, i) + dep - eroded);
 }
 `;
 }

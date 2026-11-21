@@ -1,5 +1,6 @@
 import { AXIS_WIDTH, DIAG_WIDTH } from "../sim/flow";
 import type { HydrologySolver } from "../sim/hydrology";
+import { ARMOR_THICKNESS, fillRock } from "../sim/erosion";
 import { GRAIN_CLASSES } from "../sim/params";
 import type { World } from "../sim/world";
 import { CELL_FIELDS, F, flowKernels, S, WORKGROUP } from "./flowKernels.wgsl";
@@ -12,6 +13,7 @@ const VELOCITY_MIN_DEPTH = 0.01;
 const MAX_SPEED = 6;
 const MAX_SOURCES = 256;
 const STATE_WORDS = 16;
+const PARAM_BYTES = 256;
 
 /** What a readback reports besides the fields it copies into the world. */
 export interface GpuAdvance {
@@ -49,7 +51,9 @@ export class GpuFlow {
   private readonly bindGroup: GPUBindGroup;
   private readonly pipelines: Record<string, GPUComputePipeline>;
   private readonly faceCount: number;
-  private readonly paramData = new ArrayBuffer(144);
+  private readonly paramData = new ArrayBuffer(PARAM_BYTES);
+  /** Run erosion and deposition (off during warm-up, as on the CPU). */
+  erosion = true;
   private nSources = 0;
 
   private constructor(
@@ -65,7 +69,7 @@ export class GpuFlow {
     this.sed = device.createBuffer({ size: N * G * 4, usage: storage });
     this.sedNext = device.createBuffer({ size: N * G * 4, usage: storage });
     this.state = device.createBuffer({ size: STATE_WORDS * 4, usage: storage });
-    this.params = device.createBuffer({ size: 144, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.params = device.createBuffer({ size: PARAM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.sources = device.createBuffer({ size: MAX_SOURCES * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     const read = GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST;
     this.readCells = device.createBuffer({ size: CELL_FIELDS * N * 4, usage: read });
@@ -102,6 +106,8 @@ export class GpuFlow {
       "advect",
       "depths",
       "velocities",
+      "plunge",
+      "erode",
     ];
     this.pipelines = Object.fromEntries(
       names.map((entryPoint) => [entryPoint, device.createComputePipeline({ layout: pipelineLayout, compute: { module, entryPoint } })]),
@@ -145,6 +151,11 @@ export class GpuFlow {
       c[F.MOIST * N + i] = w.moisture[i];
       c[F.VX * N + i] = w.vx[i];
       c[F.VY * N + i] = w.vy[i];
+      c[F.COVER * N + i] = w.cover[i];
+      c[F.SOIL * N + i] = w.soil.total[i];
+      const top = w.soil.topSlot(i);
+      c[F.TOP_THICK * N + i] = top >= 0 ? w.soil.thick[top] : 0;
+      for (let k = 0; k < G; k++) c[(F.TOP_FRAC + k) * N + i] = w.soil.topFrac(i, k);
     }
     this.device.queue.writeBuffer(this.cells, 0, c);
     const f = new Float32Array(this.faceCount);
@@ -190,6 +201,16 @@ export class GpuFlow {
       8,
     );
     f.set([...p.surgeSediment, 0, 0, 0], 28);
+    f.set(
+      [
+        p.waterDensity, p.erodibility, p.plungeErodibility, p.plungeMinDrop,
+        p.depositionShear, p.vegCohesion, p.vegSedimentTrap, p.rockStraining,
+        p.woodStraining, p.maxBedChangePerStep, ARMOR_THICKNESS, this.erosion ? 1 : 0,
+      ],
+      36,
+    );
+    f.set([...p.criticalShear, 0, 0, 0], 48);
+    f.set([...p.settling, 0, 0, 0], 56);
     this.device.queue.writeBuffer(this.params, 0, this.paramData);
   }
 
@@ -230,6 +251,12 @@ export class GpuFlow {
       pass2.dispatchWorkgroups(groups(N));
       pass2.setPipeline(this.pipelines.velocities);
       pass2.dispatchWorkgroups(groups(N));
+      if (this.erosion) {
+        pass2.setPipeline(this.pipelines.plunge);
+        pass2.dispatchWorkgroups(groups(N));
+        pass2.setPipeline(this.pipelines.erode);
+        pass2.dispatchWorkgroups(groups(N));
+      }
       pass2.end();
     }
     this.device.queue.submit([enc.finish()]);
@@ -238,9 +265,11 @@ export class GpuFlow {
   /**
    * Copy the GPU's state back into the world: water, moisture, velocities, face fluxes and
    * sediment; percolation since the last download goes to the world's recharge and the
-   * hydrology budget. Resets the GPU's per-download tallies.
+   * hydrology budget. Erosion and deposition since then are applied to the real soil layers
+   * (deposits in `epoch`), rock voids filled (burying full piles), peak shear and the erosion
+   * record merged. Resets the GPU's per-download tallies; `upload` again before the next run.
    */
-  async download(hydrology: HydrologySolver): Promise<GpuAdvance> {
+  async download(hydrology: HydrologySolver, epoch = 0): Promise<GpuAdvance> {
     const w = this.world;
     const N = w.cells;
     const enc = this.device.createCommandEncoder();
@@ -265,6 +294,7 @@ export class GpuFlow {
       }
     }
     hydrology.budget.recharge += recharged * area;
+    if (this.erosion) this.applyErosion(c, epoch);
     const f = new Float32Array(this.readFaces.getMappedRange());
     let o = 0;
     for (const q of [w.qx, w.qy, w.qse, w.qsw]) {
@@ -287,6 +317,30 @@ export class GpuFlow {
       outWater: sf[S.OUT_WATER],
       outSediment: Array.from(sf.subarray(S.OUT_SED, S.OUT_SED + G)),
     };
+  }
+
+  /** Apply the GPU's erosion tallies to the soil layers, rock voids and records. */
+  private applyErosion(c: Float32Array, epoch: number): void {
+    const w = this.world;
+    const N = w.cells;
+    const amounts = new Float64Array(G);
+    for (let i = 0; i < N; i++) {
+      let eroded = 0;
+      for (let k = 0; k < G; k++) eroded += c[(F.ERODED + k) * N + i];
+      if (eroded > 0) w.soil.remove(i, eroded, null);
+      let dep = 0;
+      for (let k = 0; k < G; k++) dep += amounts[k] = c[(F.DEPOSITED + k) * N + i];
+      if (dep > 0) w.soil.deposit(i, amounts, epoch);
+      let filled = 0;
+      for (let k = 0; k < G; k++) filled += amounts[k] = c[(F.FILLED + k) * N + i];
+      if (filled > 0) {
+        if (w.rock[i] > 0) fillRock(w, i, amounts, filled, epoch);
+        else w.soil.deposit(i, amounts, epoch);
+      }
+      const peak = c[F.PEAK * N + i];
+      if (peak > w.peakShear[i]) w.peakShear[i] = peak;
+      w.bedChange[i] += c[F.BED_CHANGE * N + i];
+    }
   }
 
   destroy(): void {

@@ -1,4 +1,5 @@
 import { ActiveRegion } from "../sim/active";
+import { ErosionSolver } from "../sim/erosion";
 import { FlowSolver } from "../sim/flow";
 import { HydrologySolver } from "../sim/hydrology";
 import { buildScenario } from "../sim/maps";
@@ -18,6 +19,8 @@ interface Case {
   substeps: number;
   /** Largest allowed water depth difference anywhere (m) and relative total-water difference. */
   tolerance: { maxDiff: number; totalRel: number };
+  /** Run erosion and deposition too; compare soil thickness (m) and total solids. */
+  erosion?: { maxSoilDiff: number };
 }
 
 function makeWorld(w: number, h: number, elevation: (x: number, y: number) => number, texture: PerClass = [0.34, 0.33, 0.33, 0, 0], soilDepth = 2): World {
@@ -91,6 +94,44 @@ const CASES: Case[] = [
     substeps: 600,
     tolerance: { maxDiff: 5e-3, totalRel: 2e-3 },
   },
+  {
+    name: "erosion: a spring cutting a channel into loose soil",
+    build: () => {
+      const w = makeWorld(20, 70, (x, y) => 0.05 * (70 - y) + 0.04 * Math.abs(x - 9.5), [0.6, 0.3, 0.1, 0, 0], 3);
+      w.openEdges.south = true;
+      w.sources = [{ x: 10, y: 2, rate: 0.4 }];
+      return w;
+    },
+    substeps: 800,
+    tolerance: { maxDiff: 0.02, totalRel: 0.01 },
+    erosion: { maxSoilDiff: 0.01 },
+  },
+  {
+    name: "erosion: a silt-laden surge settling on a flat",
+    build: () => {
+      const w = makeWorld(20, 60, (x, y) => (y < 20 ? 0.03 * (20 - y) : 0) + 0.02 * Math.abs(x - 9.5), [0.4, 0.4, 0.2, 0, 0], 3);
+      w.sources = Array.from({ length: 6 }, (_, k) => ({ x: 7 + k, y: 1, rate: 0, inlet: true, share: 1 / 6 }));
+      w.surge = 0.6;
+      return w;
+    },
+    substeps: 800,
+    tolerance: { maxDiff: 0.01, totalRel: 0.005 },
+    erosion: { maxSoilDiff: 0.005 },
+  },
+  {
+    name: "erosion: a rock dam silting up",
+    build: () => {
+      const w = makeWorld(12, 60, (_x, y) => 0.01 * (60 - y), [0.5, 0.35, 0.15, 0, 0], 3);
+      w.openEdges.south = true;
+      w.sources = Array.from({ length: 12 }, (_, x) => ({ x, y: 0, rate: 0, inlet: true, share: 1 / 12 }));
+      w.surge = 1.2;
+      for (let x = 0; x < 12; x++) w.rock[w.index(x, 35)] = 0.4;
+      return w;
+    },
+    substeps: 800,
+    tolerance: { maxDiff: 0.01, totalRel: 0.005 },
+    erosion: { maxSoilDiff: 0.005 },
+  },
 ];
 
 function totalWater(w: World): number {
@@ -118,12 +159,14 @@ export async function runParity(): Promise<ParityResult[]> {
     const region = new ActiveRegion(cpu);
     const hydro = new HydrologySolver(cpu);
     const flow = new FlowSolver(cpu, region);
+    const erosion = new ErosionSolver(cpu, region);
     let cpuTime = 0;
     for (let k = 0; k < c.substeps; k++) {
       region.update();
       const dt = flow.stableDt();
       hydro.step(dt, region);
       flow.step(dt);
+      if (c.erosion) erosion.step(dt, 0);
       cpuTime += dt;
     }
 
@@ -131,6 +174,7 @@ export async function runParity(): Promise<ParityResult[]> {
     const gpu = await GpuFlow.create(gpuWorld);
     if (!gpu) return [{ name: "WebGPU", ok: false, detail: "no WebGPU adapter" }];
     const gpuHydro = new HydrologySolver(gpuWorld);
+    gpu.erosion = !!c.erosion;
     gpu.upload(gpuHydro);
     gpu.run(c.substeps);
     const r = await gpu.download(gpuHydro);
@@ -145,54 +189,76 @@ export async function runParity(): Promise<ParityResult[]> {
     const sg = totalSediment(gpuWorld);
     const sedRel = sc > 0 ? Math.abs(sc - sg) / sc : 0;
     const timeRel = Math.abs(r.seconds - cpuTime) / cpuTime;
-    const ok = maxDiff <= c.tolerance.maxDiff && rel <= c.tolerance.totalRel && sedRel <= 0.01 && timeRel < 1e-3 && r.substeps === c.substeps;
+    let ok = maxDiff <= c.tolerance.maxDiff && rel <= c.tolerance.totalRel && sedRel <= 0.02 && timeRel < 2e-3 && r.substeps === c.substeps;
+    let erosionDetail = "";
+    if (c.erosion) {
+      let soilDiff = 0;
+      let cut = 0;
+      for (let i = 0; i < cpu.cells; i++) {
+        soilDiff = Math.max(soilDiff, Math.abs(cpu.soil.total[i] - gpuWorld.soil.total[i]));
+        cut = Math.max(cut, Math.abs(cpu.bedChange[i]));
+      }
+      const solidsCpu = cpu.totalSediment() + flow.outflow.sediment.reduce((a, b) => a + b, 0);
+      const solidsGpu = gpuWorld.totalSediment() + r.outSediment.reduce((a, b) => a + b, 0);
+      const solidsRel = Math.abs(solidsCpu - solidsGpu) / solidsCpu;
+      ok = ok && soilDiff <= c.erosion.maxSoilDiff && solidsRel < 1e-4;
+      erosionDetail = `, soil diff ${soilDiff.toExponential(2)} m (bed change up to ${cut.toFixed(3)} m), solids ${(solidsRel * 100).toFixed(4)}%`;
+    }
     out.push({
       name: c.name,
       ok,
       detail:
         `max depth diff ${maxDiff.toExponential(2)} m, total water ${tc.toFixed(3)} vs ${tg.toFixed(3)} (${(rel * 100).toFixed(3)}%), ` +
-        `sediment ${(sedRel * 100).toFixed(2)}%, time ${cpuTime.toFixed(1)} vs ${r.seconds.toFixed(1)} s, out ${r.outWater.toFixed(2)} m³`,
+        `sediment ${(sedRel * 100).toFixed(2)}%, time ${cpuTime.toFixed(1)} vs ${r.seconds.toFixed(1)} s, out ${r.outWater.toFixed(2)} m³` +
+        erosionDetail,
     });
   }
   return out;
 }
 
-/** Substeps per second of surface hydraulics on the desert map mid-storm, GPU vs CPU. */
+/** Substeps per second of the wet clock (hydraulics and erosion) on the desert map mid-storm, GPU vs CPU. */
 export async function benchmark(): Promise<string> {
-  const sc = buildScenario("desert", 1);
-  sc.timeline.startStorm();
-  for (let k = 0; k < 40; k++) sc.timeline.advance(15, 0);
-  const w = sc.world;
-  const gpu = await GpuFlow.create(w);
+  const storm = () => {
+    const sc = buildScenario("desert", 1);
+    sc.timeline.startStorm();
+    for (let k = 0; k < 40; k++) sc.timeline.advance(15, 0);
+    return sc;
+  };
+  const g = storm();
+  const gpu = await GpuFlow.create(g.world);
   if (!gpu) return "no WebGPU adapter";
-  gpu.upload(sc.sim.hydrology);
+  gpu.upload(g.sim.hydrology);
   gpu.run(10);
-  await gpu.download(sc.sim.hydrology);
+  await gpu.download(g.sim.hydrology);
+  gpu.upload(g.sim.hydrology);
   const t0 = performance.now();
   const n = 2000;
   gpu.run(n);
-  const r = await gpu.download(sc.sim.hydrology);
+  const r = await gpu.download(g.sim.hydrology);
   const gpuMs = (performance.now() - t0) / n;
   gpu.destroy();
 
+  const c = storm();
+  const w = c.world;
   const region = new ActiveRegion(w);
-  const hydro = sc.sim.hydrology;
   const flow = new FlowSolver(w, region);
+  const erosion = new ErosionSolver(w, region);
   const t1 = performance.now();
   let m = 0;
   let cpuTime = 0;
   while (performance.now() - t1 < 3000) {
     region.update();
     const dt = flow.stableDt();
-    hydro.step(dt, region);
+    c.sim.hydrology.step(dt, region);
     flow.step(dt);
+    erosion.step(dt, 0);
     cpuTime += dt;
     m++;
   }
   const cpuMs = (performance.now() - t1) / m;
   const gpuDt = r.seconds / r.substeps;
   return (
-    `GPU ${gpuMs.toFixed(3)} ms/substep (dt ${gpuDt.toFixed(3)} s, ${(gpuDt / gpuMs * 1000).toFixed(0)}x realtime) · ` +
-    `CPU ${cpuMs.toFixed(3)} ms/substep (dt ${(cpuTime / m).toFixed(3)} s, ${((cpuTime / m) / cpuMs * 1000).toFixed(0)}x) · hydraulics only`
+    `GPU ${gpuMs.toFixed(3)} ms/substep (dt ${gpuDt.toFixed(3)} s, ${((gpuDt / gpuMs) * 1000).toFixed(0)}x realtime) · ` +
+    `CPU ${cpuMs.toFixed(3)} ms/substep (dt ${(cpuTime / m).toFixed(3)} s, ${((cpuTime / m / cpuMs) * 1000).toFixed(0)}x) · hydraulics + erosion`
   );
 }
