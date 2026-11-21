@@ -33,14 +33,17 @@ around the cursor while you work the ground.
 
 ## How time works
 
-Desert plants respond over months, but floods last minutes, so the game runs on two clocks
-(`src/sim/timeline.ts`):
+Plants and water tables respond over months, but floods last minutes, so the game runs on two
+clocks (`src/sim/timeline.ts`):
 
-- **Flood mode.** When a storm arrives (rain plus a surge hydrograph at the inlet), the full
-  hydraulic simulation runs, auto-slowed so you can watch the water hit your work.
-- **Dry mode.** Once inflow stops and the water has settled into ponds, the calendar advances
-  a day per step. Ponds soak in and evaporate, the root zone drains to the water table,
-  groundwater flows, and plants grow or die back. At 10× this is 2.5 days per second, at 50× about 12.
+- **Wet clock.** When a storm arrives (rain plus a surge hydrograph at the inlet), or while you
+  run steady rain, the full hydraulic simulation runs, auto-slowed so you can watch the water
+  hit your work.
+- **Dry clock.** Once the storm is over and the water has settled, the calendar advances a day
+  per step. Ponds soak in and evaporate, the root zone drains to the water table, groundwater
+  flows, and plants grow or die back. Steady inflow (springs, a creek's base flow) is routed
+  downhill each day by fill-and-spill (`steadyFlow.ts`), so it keeps its ponds and channels
+  wet without simulating every second. At 10× this is 2.5 days per second, at 50× about 12.
 
 Storms come from a seeded seasonal climate (`climate.ts`): summer monsoon flash floods, gentle
 winter rains, and long dry spells in between.
@@ -86,7 +89,8 @@ src/sim/       Pure simulation, no DOM. Everything is flat typed arrays.
   simulation.ts  Substepping and process clocks; dryStep for dry days
   climate.ts     Seasonal storm regimes and PET
   weather.ts     Applies steady rain and storm events (rain plus inlet surge)
-  timeline.ts    Calendar and the flood/dry clocks
+  timeline.ts    Calendar and the wet/dry clocks
+  steadyFlow.ts  Fill-and-spill routing of springs and base flow on the dry clock
   terrain.ts     Procedural creek valley and desert wash
   maps.ts        Builds a scenario: terrain, aquifer, plants, climate
   edits.ts       Player edits

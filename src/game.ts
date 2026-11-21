@@ -29,7 +29,7 @@ const SIM_BUDGET_MS = 13;
 /** In dry spells, game days per real second at 1× speed. */
 const DRY_DAYS_PER_SECOND = 0.25;
 /** Floods start no faster than this, so the player sees the water hit their work. */
-const FLOOD_SPEED_CAP = 50;
+const WET_SPEED_CAP = 50;
 const WALL_REFRESH_S = 1;
 const SECTION_REFRESH_S = 0.25;
 const ROCK_REFRESH_S = 0.5;
@@ -130,12 +130,12 @@ class Session implements ToolTarget {
   }
 
   /**
-   * Advance by up to `floodSeconds` of flowing-water time or `dryDays` of dry-spell time,
+   * Advance by up to `wetSeconds` of flowing-water time or `dryDays` of dry-spell time,
    * within `budgetMs` of real time. While warming up, runs the warm-up instead.
    */
-  step(floodSeconds: number, dryDays: number, budgetMs = Infinity): Advance {
-    if (this.warming) floodSeconds = this.warmupLeft;
-    const result = this.timeline.advance(floodSeconds, dryDays, budgetMs);
+  step(wetSeconds: number, dryDays: number, budgetMs = Infinity): Advance {
+    if (this.warming) wetSeconds = this.warmupLeft;
+    const result = this.timeline.advance(wetSeconds, dryDays, budgetMs);
     if (this.warming) {
       this.warmupLeft = Math.max(0, this.warmupLeft - result.seconds);
       if (!this.warming) this.endWarmup();
@@ -253,7 +253,7 @@ export class Game implements GameActions {
   }
   startStorm(): void {
     this.session.timeline.startStorm();
-    this.onFloodStart();
+    this.onWetStart();
   }
   skipToStorm(): void {
     const t = this.session.timeline;
@@ -303,22 +303,22 @@ export class Game implements GameActions {
   }
 
   /** Synchronously advance (finishing any warm-up first): flowing time in seconds, dry time in days. For scripts. */
-  fastForward(floodSeconds: number, dryDays = 0): void {
+  fastForward(wetSeconds: number, dryDays = 0): void {
     const s = this.session;
     if (s.warming) s.step(Infinity, 0);
     let guard = 0;
-    while ((floodSeconds > 0 || dryDays > 0) && guard++ < 1e6) {
-      const r = s.step(floodSeconds, dryDays);
-      if (s.timeline.mode === "flood") floodSeconds -= r.seconds;
+    while ((wetSeconds > 0 || dryDays > 0) && guard++ < 1e6) {
+      const r = s.step(wetSeconds, dryDays);
+      if (s.timeline.mode === "wet") wetSeconds -= r.seconds;
       else dryDays -= r.seconds / 86400;
-      if (r.seconds === 0 && !r.floodStarted && !r.floodEnded) break;
+      if (r.seconds === 0 && !r.wetStarted && !r.wetEnded) break;
     }
     s.rockDirty = s.plantDirty = true;
   }
 
-  private onFloodStart(): void {
+  private onWetStart(): void {
     this.paused = false;
-    if (this.speed > FLOOD_SPEED_CAP) this.speed = FLOOD_SPEED_CAP;
+    if (this.speed > WET_SPEED_CAP) this.speed = WET_SPEED_CAP;
     this.controls.showBanner(this.session.kind === "desert" ? "Flash flood! Here comes the water." : "Storm!", 4);
     this.controls.sync();
   }
@@ -334,13 +334,13 @@ export class Game implements GameActions {
     const running = s.warming || !this.paused;
     const result = running
       ? s.step(dt * this.speed, dt * this.speed * DRY_DAYS_PER_SECOND, SIM_BUDGET_MS)
-      : { seconds: 0, floodStarted: false, floodEnded: false };
-    if (result.floodStarted) this.onFloodStart();
-    if (result.floodEnded) {
+      : { seconds: 0, wetStarted: false, wetEnded: false };
+    if (result.wetStarted) this.onWetStart();
+    if (result.wetEnded) {
       this.controls.showBanner("The water has settled. Time speeds up until the next storm.", 3);
       this.controls.sync();
     }
-    // Smooth the displayed rate, but restart it when the clock changes gear (flood <-> dry).
+    // Smooth the displayed rate, but restart it when the clock changes gear (wet <-> dry).
     const rate = dt > 0 ? result.seconds / dt : 0;
     if (s.timeline.mode !== this.lastMode) this.achievedRate = rate;
     else this.achievedRate += (rate - this.achievedRate) * 0.1;

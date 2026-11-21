@@ -72,7 +72,11 @@ export class HydrologySolver {
    * are visited; rain wets every cell (excess rain joins the region on the next substep). Root-zone drainage and soil evaporation are slower; they accumulate and are
    * applied by `soilStep`.
    */
-  step(dt: number, region: ActiveRegion | null = null): void {
+  /**
+   * `sources` false leaves point sources out: the dry clock routes them downhill instead of
+   * dumping a day's flow into one cell.
+   */
+  step(dt: number, region: ActiveRegion | null = null, sources = true): void {
     if (this.cacheStale) this.refreshCache();
     const w = this.world;
     const p = w.params;
@@ -83,7 +87,7 @@ export class HydrologySolver {
     let evaporated = 0;
     let recharged = 0;
 
-    for (const s of w.sources) {
+    for (const s of sources ? w.sources : []) {
       if (s.x < 0 || s.y < 0 || s.x >= w.width || s.y >= w.height) continue;
       const surge = s.inlet ? w.surge * (s.share ?? 1) * dt : 0;
       const volume = s.rate * dt + surge;

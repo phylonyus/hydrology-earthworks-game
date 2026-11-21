@@ -11,22 +11,23 @@ const SETTLED_FRACTION = 0.005;
 /** Give up waiting for water to settle this long after a storm ends (s). */
 const SETTLE_TIMEOUT = 900;
 
-export type Mode = "flood" | "dry";
+export type Mode = "wet" | "dry";
 
 export interface Advance {
   /** Simulated seconds advanced. */
   seconds: number;
-  /** A flood started during this advance. */
-  floodStarted: boolean;
-  /** The land dried out during this advance. */
-  floodEnded: boolean;
+  /** A wet spell (storm, steady rain) started during this advance. */
+  wetStarted: boolean;
+  /** The water settled and the dry clock took over during this advance. */
+  wetEnded: boolean;
 }
 
 /**
- * The game calendar and its two clocks. In flood mode (storms, flowing creeks) the full
- * hydraulic simulation runs in seconds. Once there's no inflow or rain and the water has
- * settled into ponds, it switches to dry mode, where days pass in single steps of the slow
- * processes (ponds soaking in, groundwater, plants) until the next storm arrives.
+ * The game calendar and its two clocks. On the wet clock (storms, steady rain) the full
+ * hydraulic simulation runs in seconds. Once the storm is over and the water has settled, the
+ * dry clock takes over: days pass in single steps of the slow processes (ponds soaking in,
+ * groundwater, plants), with springs and base flow routed downhill to keep their ponds and
+ * channels wet, until the next storm arrives. Each map's climate decides how often that is.
  */
 export class Timeline {
   mode: Mode = "dry";
@@ -46,7 +47,7 @@ export class Timeline {
   ) {
     this.next = climate.nextEventAfter(0);
     this.updatePet();
-    if (this.wantsFlow()) this.mode = "flood";
+    if (this.wantsFlow()) this.mode = "wet";
   }
 
   get dayOfYear(): number {
@@ -65,21 +66,21 @@ export class Timeline {
   /** Start a storm now (the player's storm button), or the given event. */
   startStorm(event: StormEvent = this.climate.regime.bigStorm): void {
     this.weather.startStorm(event);
-    this.mode = "flood";
+    this.mode = "wet";
     this.sinceStorm = 0;
     this.skipping = false;
   }
 
   /**
-   * Advance by up to `floodSeconds` of simulated time in flood mode, or `dryDays` days in dry
+   * Advance by up to `wetSeconds` of simulated time in wet mode, or `dryDays` days in dry
    * mode, stopping when `budgetMs` of real time is used or the mode changes.
    */
-  advance(floodSeconds: number, dryDays: number, budgetMs = Infinity): Advance {
+  advance(wetSeconds: number, dryDays: number, budgetMs = Infinity): Advance {
     const start = performance.now();
-    const out: Advance = { seconds: 0, floodStarted: false, floodEnded: false };
-    if (this.mode === "dry" && this.wantsFlow()) this.mode = "flood";
+    const out: Advance = { seconds: 0, wetStarted: false, wetEnded: false };
+    if (this.mode === "dry" && this.wantsFlow()) this.mode = "wet";
     if (this.mode === "dry") this.advanceDry(this.skipping ? Infinity : dryDays * DAY, start, budgetMs, out);
-    else this.advanceFlood(floodSeconds, start, budgetMs, out);
+    else this.advanceWet(wetSeconds, start, budgetMs, out);
     return out;
   }
 
@@ -96,7 +97,7 @@ export class Timeline {
         this.dryOwed = 0;
         this.startStorm(this.next.event);
         this.next = this.climate.nextEventAfter(this.day);
-        out.floodStarted = true;
+        out.wetStarted = true;
         return;
       }
       const dt = Math.min(DAY, toStorm);
@@ -108,14 +109,14 @@ export class Timeline {
     }
   }
 
-  private advanceFlood(seconds: number, start: number, budgetMs: number, out: Advance): void {
+  private advanceWet(seconds: number, start: number, budgetMs: number, out: Advance): void {
     while (out.seconds < seconds && performance.now() - start < budgetMs) {
       if (this.next.day <= this.day) {
         // A storm comes due even while water is still flowing (e.g. a perennial creek).
         this.weather.startStorm(this.next.event);
         this.next = this.climate.nextEventAfter(this.day);
         this.sinceStorm = 0;
-        out.floodStarted = true;
+        out.wetStarted = true;
       }
       const dt = this.sim.advance(seconds - out.seconds, 1);
       this.weather.update(dt);
@@ -125,7 +126,7 @@ export class Timeline {
     if (this.settled()) {
       this.mode = "dry";
       this.sim.flow.halt();
-      out.floodEnded = true;
+      out.wetEnded = true;
     }
   }
 
@@ -139,9 +140,12 @@ export class Timeline {
     this.sim.world.pet = this.climate.pet(this.day);
   }
 
-  /** Something is supplying water continuously (a spring, a perennial inlet, steady rain). */
+  /**
+   * Steady rain keeps the wet clock running. Steady inflow (springs, a creek's base flow) does
+   * not: the dry clock routes it downhill.
+   */
   private wantsFlow(): boolean {
-    return this.weather.rainLevel > 0 || this.sim.world.sources.some((s) => s.rate > 0);
+    return this.weather.rainLevel > 0;
   }
 
   /** No storm, no rain, no inflow, and the water has stopped moving (or we've waited long enough). */
@@ -149,7 +153,7 @@ export class Timeline {
     const w = this.sim.world;
     if (this.weather.storming || w.rainRate > 0 || this.wantsFlow()) return false;
     if (this.sinceStorm > SETTLE_TIMEOUT) return true;
-    // A trickle through a leaky dam or off a bank shouldn't hold the whole map in flood mode.
+    // A trickle through a leaky dam or off a bank shouldn't hold the whole map in wet mode.
     let wet = 0;
     let moving = 0;
     for (let i = 0; i < w.cells; i++) {

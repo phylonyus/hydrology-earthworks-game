@@ -32,7 +32,7 @@ it.runIf(process.env.PACING)("storm cycle pacing at 50x", { timeout: 1200000 }, 
   while (t.day < 200 && log.length < 10) {
     const c0 = performance.now();
     const r = t.advance(frame * SPEED, frame * SPEED * 0.25, 13);
-    simTime += t.mode === "flood" ? r.seconds : 0;
+    simTime += t.mode === "wet" ? r.seconds : 0;
     cpu += performance.now() - c0;
     frames++;
     const now = t.mode === "dry" ? "dry" : sc.weather.storming ? "storm" : "settle";

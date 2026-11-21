@@ -33,8 +33,8 @@ describe("Timeline", () => {
     let dries = 0;
     while (timeline.day < 60) {
       const r = timeline.advance(60, 2);
-      if (r.floodStarted) floods++;
-      if (r.floodEnded) dries++;
+      if (r.wetStarted) floods++;
+      if (r.wetEnded) dries++;
     }
     expect(floods).toBeGreaterThanOrEqual(2);
     expect(dries).toBeGreaterThanOrEqual(floods - 1);
@@ -44,11 +44,20 @@ describe("Timeline", () => {
     if (timeline.mode === "dry") expect(w.qx.every((q) => q === 0)).toBe(true);
   });
 
-  it("stays in flood mode while something feeds water continuously", () => {
-    const { w, timeline } = setup();
-    w.sources.push({ x: 8, y: 2, rate: 0.05 });
-    timeline.advance(60, 2);
-    expect(timeline.mode).toBe("flood");
+  it("steady rain keeps the wet clock; a spring runs on the dry clock", () => {
+    const rain = setup();
+    rain.timeline.advance(0, 2);
+    expect(rain.timeline.mode).toBe("dry");
+    (rain.timeline as unknown as { weather: Weather }).weather.rainLevel = 1;
+    rain.timeline.advance(60, 2);
+    expect(rain.timeline.mode).toBe("wet");
+
+    const spring = setup();
+    spring.w.sources.push({ x: 8, y: 2, rate: 0.05 });
+    spring.timeline.advance(0, 2);
+    expect(spring.timeline.mode).toBe("dry");
+    // Its water ran down the valley floor on the dry clock.
+    expect(spring.w.surfaceDepth(spring.w.index(8, 20))).toBeGreaterThan(0);
   });
 
   it("skipping runs straight to the next storm", () => {
@@ -56,7 +65,7 @@ describe("Timeline", () => {
     const before = timeline.daysToStorm;
     timeline.skipping = true;
     const r = timeline.advance(0, 0);
-    expect(r.floodStarted).toBe(true);
+    expect(r.wetStarted).toBe(true);
     expect(timeline.daysToStorm).toBeGreaterThan(0);
     expect(timeline.day).toBeGreaterThanOrEqual(before - 1e-6);
   });

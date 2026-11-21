@@ -36,7 +36,7 @@ export interface ControlState {
 export interface Stats {
   year: number;
   dayOfYear: number;
-  mode: "flood" | "dry" | "warming";
+  mode: "wet" | "dry" | "warming";
   daysToStorm: number;
   /** Simulated seconds per real second. */
   rate: number;
@@ -213,7 +213,7 @@ export class Controls {
     let mode: string;
     if (st.mode === "warming") mode = "filling creek…";
     else if (st.rate === 0) mode = "paused";
-    else if (st.mode === "flood") mode = `water flowing · ${st.rate.toFixed(0)}×`;
+    else if (st.mode === "wet") mode = `wet · water moving · ${st.rate.toFixed(0)}×`;
     else mode = `dry · ${(st.rate / 86400).toFixed(1)} days/s · storm in ~${Math.ceil(st.daysToStorm)} d`;
     $("stat-mode").textContent = mode;
     $("stat-biomass").textContent = `${formatMass(st.biomass)} (${signed(st.biomassChange * 100, 0, "%")})`;

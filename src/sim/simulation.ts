@@ -5,6 +5,7 @@ import { FlowSolver } from "./flow";
 import { Groundwater } from "./groundwater";
 import { HydrologySolver } from "./hydrology";
 import { SlumpSolver } from "./slump";
+import { SteadyRouter } from "./steadyFlow";
 import { ageWoodyDebris } from "./structures";
 import { Vegetation } from "./vegetation";
 import type { World } from "./world";
@@ -30,6 +31,8 @@ export class Simulation {
   readonly groundwater: Groundwater;
   readonly vegetation: Vegetation;
   readonly beavers: Beavers;
+  /** Routes steady inflow (springs, base flow) downhill on the dry clock. */
+  readonly steady: SteadyRouter;
 
   /** Simulated seconds elapsed. */
   time = 0;
@@ -51,6 +54,7 @@ export class Simulation {
     this.groundwater.initialise(() => -Infinity);
     this.vegetation = new Vegetation(world, this.groundwater);
     this.beavers = new Beavers(world, this.vegetation);
+    this.steady = new SteadyRouter(world);
   }
 
   /** Strata epoch for newly deposited material (initial terrain is epoch 0). */
@@ -99,12 +103,17 @@ export class Simulation {
     this.time += dt;
   }
 
-  /** Advance only the slow processes (no surface flow): for dry spells, typically a day at a time. */
+  /**
+   * Advance on the dry clock, typically a day at a time: no hydraulics. Standing water soaks in
+   * and evaporates, the slow processes run, and steady inflow (springs, base flow) is routed
+   * downhill to top up the ponds and channels it feeds.
+   */
   dryStep(dt: number): void {
-    this.hydrology.step(dt);
+    this.hydrology.step(dt, null, false);
     this.hydrology.soilStep();
     this.slowClock += dt;
     this.stepSlow();
+    this.steady.route(dt);
     this.time += dt;
   }
 
