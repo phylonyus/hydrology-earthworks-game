@@ -7,6 +7,8 @@ import { SlumpSolver } from "./slump";
 import { Vegetation } from "./vegetation";
 import type { World } from "./world";
 
+/** Erosion and deposition run once per this many flow substeps, over their combined time. */
+const EROSION_STRIDE = 2;
 /** Every this many slump passes, one covers the whole map instead of just around the water. */
 const FULL_SLUMP_EVERY = 10;
 
@@ -31,6 +33,8 @@ export class Simulation {
   erosionEnabled = true;
   private slumpClock = 0;
   private slumpPasses = 0;
+  private erosionClock = 0;
+  private erosionSteps = 0;
   private slowClock = 0;
 
   constructor(readonly world: World) {
@@ -71,7 +75,13 @@ export class Simulation {
     this.hydrology.step(dt, this.region);
     this.flow.step(dt);
     if (this.erosionEnabled) {
-      this.erosion.step(dt, this.epoch);
+      // The bed changes far more slowly than the water moves: erode over every few flow steps.
+      this.erosionClock += dt;
+      if (++this.erosionSteps >= EROSION_STRIDE) {
+        this.erosion.step(this.erosionClock, this.epoch, this.erosionSteps);
+        this.erosionClock = 0;
+        this.erosionSteps = 0;
+      }
       this.slumpClock += dt;
       if (this.slumpClock >= this.world.params.slumpInterval) {
         this.slumpClock = 0;

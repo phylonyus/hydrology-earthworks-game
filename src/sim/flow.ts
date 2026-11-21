@@ -158,7 +158,9 @@ export class FlowSolver {
 
   /** Inertial update of the interior face between cells a (west/north) and b (east/south). */
   private faceFlux(q: number, qBar: number, a: number, b: number, dt: number): number {
-    const p = this.world.params;
+    const w = this.world;
+    if (qBar === 0 && w.water[a] === 0 && w.water[b] === 0) return 0; // dry and still: nothing to do
+    const p = w.params;
     const ea = this.level[a];
     const eb = this.level[b];
     const etaMax = ea > eb ? ea : eb;
@@ -175,7 +177,9 @@ export class FlowSolver {
    * so a dam laid as a diagonal line of rocks doesn't leak between them.
    */
   private diagFlux(q: number, qBar: number, a: number, b: number, c1: number, c2: number, dt: number): number {
-    const p = this.world.params;
+    const w = this.world;
+    if (qBar === 0 && w.water[a] === 0 && w.water[b] === 0) return 0; // dry and still: nothing to do
+    const p = w.params;
     const ea = this.level[a];
     const eb = this.level[b];
     const etaMax = ea > eb ? ea : eb;

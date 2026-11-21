@@ -23,11 +23,11 @@ import { type Tool, ToolController, type ToolTarget } from "./ui/tools";
 
 const MAP_SIZE = 256;
 /** Real milliseconds per frame the simulation may use before rendering. */
-const SIM_BUDGET_MS = 11;
+const SIM_BUDGET_MS = 13;
 /** In dry spells, game days per real second at 1× speed. */
 const DRY_DAYS_PER_SECOND = 0.25;
 /** Floods start no faster than this, so the player sees the water hit their work. */
-const FLOOD_SPEED_CAP = 30;
+const FLOOD_SPEED_CAP = 50;
 const WALL_REFRESH_S = 1;
 const SECTION_REFRESH_S = 0.25;
 const ROCK_REFRESH_S = 0.5;
@@ -176,7 +176,7 @@ export class Game implements GameActions {
   private seed = 1;
 
   private paused = false;
-  private speed = 8;
+  private speed = 10;
   private overlay: Overlay = "none";
   private contours = false;
 

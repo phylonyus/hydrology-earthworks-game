@@ -43,7 +43,8 @@ export class ErosionSolver {
     private readonly region: ActiveRegion,
   ) {}
 
-  step(dt: number, epoch: number): void {
+  /** Advance by `dt` seconds, standing for `substeps` flow substeps (scales the per-step change cap). */
+  step(dt: number, epoch: number, substeps = 1): void {
     const w = this.world;
     const p = w.params;
     const W = w.width;
@@ -54,8 +55,9 @@ export class ErosionSolver {
     const rhoG = p.waterDensity * p.gravity;
     const n2 = p.manningSoil * p.manningSoil;
     const tc = p.criticalShear;
+    const minTauC = Math.min(...tc);
     const ws = p.settling;
-    const maxChange = p.maxBedChangePerStep;
+    const maxChange = p.maxBedChangePerStep * substeps;
     const removed = this.removed;
     const settled = this.settled;
 
@@ -81,7 +83,11 @@ export class ErosionSolver {
           continue;
         }
         // Deposition below works from what was suspended before this step's erosion.
-        for (let k = 0; k < G; k++) settled[k] = sed[o + k];
+        let load = 0;
+        for (let k = 0; k < G; k++) {
+          settled[k] = sed[o + k];
+          load += settled[k];
+        }
 
         // --- Bed shear and plunge-pool turbulence ---
         const h = w.surfaceDepth(i);
@@ -95,7 +101,9 @@ export class ErosionSolver {
 
         // --- Erosion ---
         let eroded = 0;
-        if (!armored && soil.count[i] > 0) {
+        // Below the weakest material's threshold, with no plunge, nothing can erode: skip the
+        // per-class work (most of a rain sheet or a still pond).
+        if (!armored && soil.count[i] > 0 && (tau > minTauC || plunge > 0)) {
           let tauC = w.cover[i] * p.vegCohesion;
           for (let k = 0; k < G; k++) tauC += soil.topFrac(i, k) * tc[k];
           // Cobbles (a buried rock pile laid bare again) shrug off plunge scour too.
@@ -111,7 +119,7 @@ export class ErosionSolver {
 
         // --- Deposition ---
         // Turbulence keeps grains suspended: deposition falls off with shear, and stops in active plunge pools.
-        if (plunge > 0) {
+        if (plunge > 0 || load === 0) {
           w.bedChange[i] -= eroded;
           continue;
         }

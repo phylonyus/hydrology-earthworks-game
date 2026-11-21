@@ -137,7 +137,7 @@ export function defaultParams(): SimParams {
     gravity: 9.81,
     waterDensity: 1000,
 
-    courant: 0.5,
+    courant: 0.6,
     maxDt: 0.5,
     manningSoil: 0.035,
     manningRockPores: 5,

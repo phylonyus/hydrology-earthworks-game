@@ -40,7 +40,7 @@ Desert plants respond over months, but floods last minutes, so the game runs on 
   hydraulic simulation runs, auto-slowed so you can watch the water hit your work.
 - **Dry mode.** Once inflow stops and the water has settled into ponds, the calendar advances
   a day per step. Ponds soak in and evaporate, the root zone drains to the water table,
-  groundwater flows, and plants grow or die back. At 8× this is about 2 days per second.
+  groundwater flows, and plants grow or die back. At 10× this is 2.5 days per second, at 50× about 12.
 
 Storms come from a seeded seasonal climate (`climate.ts`): summer monsoon flash floods, gentle
 winter rains, and long dry spells in between.
@@ -103,7 +103,7 @@ tools/         Playwright screenshot and input smoke-test scripts (need `npm run
 node tools/interact.mjs            # drives every tool with real pointer input and asserts the world changed
 SCENARIO=1 npx vitest run test/scenario.test.ts   # ~25 min: a year of desert with vs without check dams
 CHANNELING=1 ROCKS=tall ANGLE=30 DUMP=1 npx vitest run test/channeling.test.ts --silent=false  # grid-alignment probe
-PACING=1 LOG=pacing.log npx vitest run test/pacing.test.ts   # real-time length of storm/settle/dry phases at 30x
+PACING=1 LOG=pacing.log npx vitest run test/pacing.test.ts   # real-time length of storm/settle/dry phases at 50x
 node tools/screenshot.mjs out.png 4 script.js
 ```
 

@@ -2,13 +2,15 @@ import { appendFileSync } from "node:fs";
 import { it } from "vitest";
 import { buildScenario } from "../src/sim/maps";
 
+const SPEED = Number(process.env.SPEED ?? 50);
+
 /**
  * Pacing diagnostic (opt-in): PACING=1 LOG=pacing.log npx vitest run test/pacing.test.ts
- * Plays the desert (with check dams) through the game loop at 30x, 60 frames a second with the
- * game's 11 ms sim budget, and logs each phase's real-time length: dry spell, storm, settling.
- * Last run: dry 3-8 s, storm 134 s at 18x (a 40-minute storm), settling 34 s at 26x.
+ * Plays the desert (with check dams) through the game loop at 50x, 60 frames a second with the
+ * game's 13 ms sim budget, and logs each phase's real-time length: dry spell, storm, settling.
+ * At 30x before the speed retune: dry 3-8 s, storm 134 s at 18x (a 40-minute storm), settling 34 s at 26x.
  */
-it.runIf(process.env.PACING)("storm cycle pacing at 30x", { timeout: 1200000 }, () => {
+it.runIf(process.env.PACING)("storm cycle pacing at 50x", { timeout: 1200000 }, () => {
   const sc = buildScenario("desert", 1);
   const { timeline: t } = sc;
   // Some check dams, as a player would have.
@@ -29,7 +31,7 @@ it.runIf(process.env.PACING)("storm cycle pacing at 30x", { timeout: 1200000 }, 
   let cpu = 0;
   while (t.day < 200 && log.length < 10) {
     const c0 = performance.now();
-    const r = t.advance(frame * 30, frame * 30 * 0.25, 11);
+    const r = t.advance(frame * SPEED, frame * SPEED * 0.25, 13);
     simTime += t.mode === "flood" ? r.seconds : 0;
     cpu += performance.now() - c0;
     frames++;
