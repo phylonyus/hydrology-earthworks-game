@@ -78,6 +78,11 @@ const treesHidden = await page.evaluate(() => !game.session.plants.showTrees && 
 await page.keyboard.press("v");
 const treesShown = await page.evaluate(() => game.session.plants.showTrees);
 check("trees toggle", treesHidden && treesShown, "");
+await page.keyboard.press("f");
+const fastOff = await page.evaluate(() => !game.session.timeline.fastDry && !document.getElementById("btn-fast-dry").classList.contains("active"));
+await page.keyboard.press("f");
+const fastOn = await page.evaluate(() => game.session.timeline.fastDry);
+check("fast dry toggle", fastOff && fastOn, "");
 await page.waitForTimeout(500);
 if (out) await page.screenshot({ path: out });
 console.log(results.join("\n"));

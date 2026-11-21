@@ -33,6 +33,11 @@ export class Timeline {
   mode: Mode = "dry";
   /** Game days elapsed since the start. */
   day = 0;
+  /**
+   * Fast-forward dry spells on the dry clock, a day per step. Off, the hydraulics run through
+   * them too: every second simulated, so the calendar crawls (minutes of real time per day).
+   */
+  fastDry = true;
   /** Run through dry spells as fast as the frame budget allows, until the next storm. */
   skipping = false;
   private next: { day: number; event: StormEvent };
@@ -78,7 +83,10 @@ export class Timeline {
   advance(wetSeconds: number, dryDays: number, budgetMs = Infinity): Advance {
     const start = performance.now();
     const out: Advance = { seconds: 0, wetStarted: false, wetEnded: false };
-    if (this.mode === "dry" && this.wantsFlow()) this.mode = "wet";
+    if (this.mode === "dry" && (this.wantsFlow() || !this.fastDry)) {
+      this.mode = "wet";
+      this.skipping = false;
+    }
     if (this.mode === "dry") this.advanceDry(this.skipping ? Infinity : dryDays * DAY, start, budgetMs, out);
     else this.advanceWet(wetSeconds, start, budgetMs, out);
     return out;
@@ -123,7 +131,7 @@ export class Timeline {
       this.passTime(dt, out);
       if (!this.weather.storming) this.sinceStorm += dt;
     }
-    if (this.settled()) {
+    if (this.fastDry && this.settled()) {
       this.mode = "dry";
       this.sim.flow.halt();
       out.wetEnded = true;
@@ -146,7 +154,7 @@ export class Timeline {
     this.weather.update(dt);
     this.passTime(dt, out);
     if (!this.weather.storming) this.sinceStorm += dt;
-    if (this.settled()) {
+    if (this.fastDry && this.settled()) {
       this.mode = "dry";
       this.sim.flow.halt();
       this.sim.invalidateGpu();

@@ -248,6 +248,7 @@ export class Game implements GameActions {
   private overlay: Overlay = "none";
   private contours = false;
   private showTrees = true;
+  private fastDry = true;
 
   private lastFrame = performance.now();
   private clock = 0;
@@ -291,6 +292,7 @@ export class Game implements GameActions {
     s.waterTable.visible = this.overlay === "watertable";
     s.terrain.contours = this.contours;
     s.plants.showTrees = this.showTrees;
+    s.timeline.fastDry = this.fastDry;
     this.stage.scene.add(s.group);
     return s;
   }
@@ -303,6 +305,7 @@ export class Game implements GameActions {
       rain: s.weather.rainLevel,
       storming: s.weather.storming,
       skipping: s.timeline.skipping,
+      fastDry: s.timeline.fastDry,
       overlay: this.overlay,
       contours: this.contours,
       trees: this.showTrees,
@@ -351,6 +354,13 @@ export class Game implements GameActions {
   toggleContours(): void {
     this.contours = !this.contours;
     this.session.terrain.contours = this.contours;
+    this.controls.sync();
+  }
+  toggleFastDry(): void {
+    const t = this.session.timeline;
+    this.fastDry = !this.fastDry;
+    t.fastDry = this.fastDry;
+    t.skipping = false;
     this.controls.sync();
   }
   toggleTrees(): void {

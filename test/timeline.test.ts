@@ -26,6 +26,17 @@ function setup() {
 }
 
 describe("Timeline", () => {
+  it("with fast dry spells off, the hydraulics run straight through dry spells", () => {
+    const { timeline } = setup();
+    timeline.fastDry = false;
+    let dries = 0;
+    while (timeline.day < 0.05) {
+      if (timeline.advance(600, 2).wetEnded) dries++;
+      expect(timeline.mode).toBe("wet");
+    }
+    expect(dries).toBe(0);
+  });
+
   it("cycles dry spells and floods, and floods recharge the aquifer", () => {
     const { w, sim, timeline } = setup();
     expect(timeline.mode).toBe("dry");

@@ -46,6 +46,7 @@
         <button data-rain="2">Heavy</button>
         <button id="btn-storm" title="Bring a big storm now (T)">⛈ Storm</button>
         <button id="btn-skip" title="Fast-forward through the dry spell to the next storm (N)">⏭ Next storm</button>
+        <button id="btn-fast-dry" class="active" title="Fast dry spells: between storms, skip the water's every second and run a day per step (F). Off, the full hydraulics run all the time: you can watch every trickle, but days take minutes.">Fast dry</button>
       </div>
       <div class="row">
         <label class="label" for="overlay">Overlay</label>
@@ -128,7 +129,7 @@
     <aside id="help" class="panel">
       <b>Controls</b>
       Left drag: use tool · Right drag: orbit · Middle drag: pan · Wheel: zoom<br />
-      Space: pause · Ctrl+Z: undo · N: next storm · T: storm · O: overlay · C: contours · V: trees · H: hide help
+      Space: pause · Ctrl+Z: undo · N: next storm · F: fast dry spells · T: storm · O: overlay · C: contours · V: trees · H: hide help
     </aside>
 
     <script type="module" src="/src/main.ts"></script>

@@ -13,6 +13,7 @@ export interface GameActions {
   setOverlay(overlay: Overlay): void;
   toggleContours(): void;
   toggleTrees(): void;
+  toggleFastDry(): void;
   resetRecord(): void;
   newMap(kind?: MapKind): void;
   setTool(tool: Tool): void;
@@ -27,6 +28,7 @@ export interface ControlState {
   rain: RainLevel;
   storming: boolean;
   skipping: boolean;
+  fastDry: boolean;
   overlay: Overlay;
   contours: boolean;
   trees: boolean;
@@ -136,6 +138,7 @@ export class Controls {
     );
     $("btn-storm").addEventListener("click", () => actions.startStorm());
     $("btn-skip").addEventListener("click", () => actions.skipToStorm());
+    $("btn-fast-dry").addEventListener("click", () => actions.toggleFastDry());
     this.overlaySelect.addEventListener("change", () => actions.setOverlay(this.overlaySelect.value as Overlay));
     $("btn-reset-overlay").addEventListener("click", () => actions.resetRecord());
     $("btn-contours").addEventListener("click", () => actions.toggleContours());
@@ -192,6 +195,7 @@ export class Controls {
     else if (e.key === "r" || e.key === "R") a.setRain(((s.rain + 1) % 3) as RainLevel);
     else if (e.key === "t" || e.key === "T") a.startStorm();
     else if (e.key === "n" || e.key === "N") a.skipToStorm();
+    else if (e.key === "f" || e.key === "F") a.toggleFastDry();
     else if (e.key === "o" || e.key === "O") a.setOverlay(OVERLAYS[(OVERLAYS.indexOf(s.overlay) + 1) % OVERLAYS.length]);
     else if (e.key === "h" || e.key === "H") $("help").classList.toggle("hidden");
     else if (e.key === "c" || e.key === "C") a.toggleContours();
@@ -213,6 +217,8 @@ export class Controls {
     );
     $("btn-storm").classList.toggle("active", s.storming);
     $("btn-skip").classList.toggle("active", s.skipping);
+    ($("btn-skip") as HTMLButtonElement).disabled = !s.fastDry;
+    $("btn-fast-dry").classList.toggle("active", s.fastDry);
     this.mapSelect.value = s.map;
     document.querySelectorAll<HTMLButtonElement>("[data-tool]").forEach((b) =>
       b.classList.toggle("active", b.dataset.tool === s.tool),
