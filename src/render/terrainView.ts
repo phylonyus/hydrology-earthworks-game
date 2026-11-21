@@ -13,6 +13,7 @@ import {
   GRASS_STRAW,
   LITTER,
   ROCK_COLOR,
+  WOOD_DEBRIS_COLOR,
   type RGB,
   sequentialColor,
   soilColor,
@@ -200,9 +201,10 @@ export class TerrainView {
           mix(base, over[0], over[1], over[2], fill);
         }
         const t = Math.min(1, r / (ARMOR_THICKNESS * 4)) * (1 - 0.85 * fill);
-        base[0] += (ROCK_COLOR[0] - base[0]) * t;
-        base[1] += (ROCK_COLOR[1] - base[1]) * t;
-        base[2] += (ROCK_COLOR[2] - base[2]) * t;
+        const s = w.woodShare[i];
+        base[0] += (ROCK_COLOR[0] + (WOOD_DEBRIS_COLOR[0] - ROCK_COLOR[0]) * s - base[0]) * t;
+        base[1] += (ROCK_COLOR[1] + (WOOD_DEBRIS_COLOR[1] - ROCK_COLOR[1]) * s - base[1]) * t;
+        base[2] += (ROCK_COLOR[2] + (WOOD_DEBRIS_COLOR[2] - ROCK_COLOR[2]) * s - base[2]) * t;
       }
 
       // Damp soil darkens (plants hide it).

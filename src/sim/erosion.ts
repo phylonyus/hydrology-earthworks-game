@@ -1,6 +1,6 @@
 import type { ActiveRegion } from "./active";
 import { AXIS_WIDTH, DIAG_WIDTH } from "./flow";
-import { COBBLE, GRAIN_CLASSES } from "./params";
+import { COBBLE, GRAIN_CLASSES, ORGANIC } from "./params";
 import type { World } from "./world";
 
 const G = GRAIN_CLASSES;
@@ -17,12 +17,16 @@ export function buryRock(w: World, i: number, epoch: number): void {
   const o = i * G;
   const layer = new Float64Array(G);
   for (let k = 0; k < G; k++) layer[k] = w.rockFill[o + k];
-  layer[COBBLE] += r * (1 - w.params.rockPorosity);
+  // Stones become cobbles; buried wood becomes organic matter.
+  const share = w.woodShare[i];
+  layer[COBBLE] += r * (1 - share) * (1 - w.params.rockPorosity);
+  layer[ORGANIC] += r * share * (1 - w.params.woodPorosity);
   let solid = 0;
   for (let k = 0; k < G; k++) solid += layer[k];
   // Any voids still open close up as the pile settles under its cover.
   w.soil.pushLayer(i, solid, layer, epoch);
   w.rock[i] = 0;
+  w.woodShare[i] = 0;
   for (let k = 0; k < G; k++) w.rockFill[o + k] = 0;
 }
 
@@ -125,7 +129,7 @@ export class ErosionSolver {
         }
         // Plant stems calm the water near the bed and catch particles; rock voids strain them out.
         let trap = 1 + p.vegSedimentTrap * w.plantRoughness[i];
-        if (armored) trap *= 1 + p.rockStraining;
+        if (armored) trap *= 1 + p.rockStraining + (p.woodStraining - p.rockStraining) * w.woodShare[i];
         const rate = ((dt / water) * trap) / (1 + tau / p.depositionShear);
         let dep = 0;
         for (let k = 0; k < G; k++) {
@@ -151,7 +155,7 @@ export class ErosionSolver {
   private fillRock(i: number, amounts: Float64Array, total: number, epoch: number): void {
     const w = this.world;
     const o = i * G;
-    const room = w.rock[i] * w.params.rockPorosity - w.rockFillTotal(i);
+    const room = w.rock[i] * w.porosity(i) - w.rockFillTotal(i);
     const into = Math.min(1, Math.max(0, room) / total);
     for (let k = 0; k < G; k++) w.rockFill[o + k] += amounts[k] * into;
     if (into >= 1) return;

@@ -62,6 +62,20 @@ export interface SimParams {
   rockRepose: number;
   /** Settling speed-up for sediment carried into a rock pile: the voids strain it out. */
   rockStraining: number;
+
+  // --- Woody debris (logs, branches, beaver dams) ---
+  /** Void fraction of a pile of logs and branches. */
+  woodPorosity: number;
+  /** Manning's n for flow through a woody debris jam: branches catch and slow it. */
+  manningWoodPores: number;
+  /** Steepest slope woody debris stands at (posts and weaving hold it). */
+  woodRepose: number;
+  /** Settling speed-up inside woody debris: the branch mesh strains out even silt. */
+  woodStraining: number;
+  /** Fraction of exposed wood rotting away per year (wet-dry cycling roughly doubles it). */
+  woodDecay: number;
+  /** Bed shear (Pa) above which floods start breaking up and carrying off woody debris. */
+  woodScourShear: number;
   /** Fraction of excess moved per slump pass (0..0.5). */
   slumpRate: number;
   /** Sim seconds between slump passes. */
@@ -166,6 +180,12 @@ export function defaultParams(): SimParams {
     soilReposeWet: 0.85,
     rockRepose: 1.1,
     rockStraining: 4,
+    woodPorosity: 0.6,
+    manningWoodPores: 15,
+    woodRepose: 2.5,
+    woodStraining: 12,
+    woodDecay: 0.08,
+    woodScourShear: 30,
     slumpRate: 0.3,
     slumpInterval: 0.5,
 

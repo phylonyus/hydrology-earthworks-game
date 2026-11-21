@@ -8,6 +8,8 @@ export interface FlyingRock {
   age: number;
   /** Per-rock variety in size and spin. */
   seed: number;
+  /** A branch rather than a stone. */
+  wood: boolean;
 }
 
 const MAX_FLYING = 512;
@@ -26,6 +28,8 @@ export function flightTime(rock: FlyingRock): number {
 /** Draws poured rocks falling from the cursor and tumbling down to where they settle. */
 export class FallingRocksView {
   readonly mesh: THREE.InstancedMesh;
+  readonly branches: THREE.InstancedMesh;
+  readonly meshes: THREE.InstancedMesh[];
   private readonly dummy = new THREE.Object3D();
 
   constructor(
@@ -40,6 +44,14 @@ export class FallingRocksView {
     this.mesh.castShadow = true;
     this.mesh.frustumCulled = false;
     this.mesh.count = 0;
+    const branchGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 6).rotateZ(Math.PI / 2);
+    const branchMat = new THREE.MeshStandardMaterial({ color: 0x6b4f33, roughness: 1, flatShading: true });
+    this.branches = new THREE.InstancedMesh(branchGeo, branchMat, MAX_FLYING);
+    this.branches.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.branches.castShadow = true;
+    this.branches.frustumCulled = false;
+    this.branches.count = 0;
+    this.meshes = [this.mesh, this.branches];
   }
 
   update(rocks: readonly FlyingRock[]): void {
@@ -47,8 +59,9 @@ export class FallingRocksView {
     const dx = w.params.dx;
     const d = this.dummy;
     let n = 0;
+    let nb = 0;
     for (const r of rocks) {
-      if (n >= MAX_FLYING) break;
+      if (n >= MAX_FLYING || nb >= MAX_FLYING) break;
       const size = dx * (0.6 + 0.3 * r.seed);
       // Position along the path: falling onto the first cell, then rolling cell to cell.
       const s = Math.max(0, (r.age - FALL_TIME) * ROLL_SPEED);
@@ -64,11 +77,19 @@ export class FallingRocksView {
       const fall = Math.max(0, 1 - r.age / FALL_TIME);
       d.position.set(sceneX(x, w.width, dx), ground + size * 0.3 + DROP_HEIGHT * fall * fall, sceneZ(y, w.height, dx));
       d.rotation.set(r.age * 9 * (0.5 + r.seed), r.seed * 6, r.age * 5);
-      d.scale.setScalar(size);
-      d.updateMatrix();
-      this.mesh.setMatrixAt(n++, d.matrix);
+      if (r.wood) {
+        d.scale.set(size * 1.6, size * 0.2, size * 0.2);
+        d.updateMatrix();
+        this.branches.setMatrixAt(nb++, d.matrix);
+      } else {
+        d.scale.setScalar(size);
+        d.updateMatrix();
+        this.mesh.setMatrixAt(n++, d.matrix);
+      }
     }
     this.mesh.count = n;
     this.mesh.instanceMatrix.needsUpdate = true;
+    this.branches.count = nb;
+    this.branches.instanceMatrix.needsUpdate = true;
   }
 }

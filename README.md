@@ -25,7 +25,7 @@ around the cursor while you work the ground.
 
 | Key | Action | Key | Action |
 | --- | --- | --- | --- |
-| 1–7 | dig, fill, smooth, rocks, plant, spring, cross-section | Space | pause |
+| 1–8 | dig, fill, smooth, rocks, wood, plant, spring, cross-section | Space | pause |
 | Ctrl+Z | undo last stroke | N | fast-forward to the next storm |
 | `[` `]` | brush size | R | cycle steady rain |
 | T | big storm now | O | cycle overlay |
@@ -55,6 +55,7 @@ winter rains, and long dry spells in between.
 | Erosion | Bulk erosion over a texture-weighted critical shear. Per-class settling, suppressed by turbulence. | Sorting emerges: sand drops at structures, fines settle in slack water. |
 | Headcuts | Plunge-pool power from the fall height, cushioned by pool depth, plus wet/dry repose slumping | Steps migrate upstream. Armoring them (a Zuni bowl) stops them. |
 | Structures | Loose rock is a porous layer: pore storage plus high pore roughness. Placed by pouring: each rock rolls to rest at the repose angle. | Dams pond water and leak, get undercut, and get flanked. |
+| Woody debris | The loose layer carries a wood share per cell: logs and branches are more porous, much rougher to flow through and strain silt better than stone, stand steeper, rot over years (fastest damp) and break out in big floods. Buried wood becomes organic soil. | Analog beaver dams: pond more and catch more sediment than rock, but need tending. |
 | Flood sediment | Inlet surges carry 4% sediment by volume. The soil score is a net balance: trapped minus exported. | Check dams fill in from upstream, not only by eroding your own map. |
 | Soil organic matter | A fourth sediment class next to sand, silt and clay. Dead plants stand as surface litter (cured grass shows straw-gold) that rots into the topsoil over months; floods sweep litter up at low shear, and tear out living plants at higher shear, as suspended organic load that settles in slack water. Humus decomposes (faster when moist), holds water, infiltrates fast and feeds growth. | Vegetation builds healthy soil, which grows more vegetation; ponds collect dark, rich muck. |
 | Infiltration | Root-zone bucket, with percolation straight through once it's full. Field-capacity drainage. Seasonal PET drives evaporation. | Ponded water recharges the aquifer, which is the core restoration loop. |

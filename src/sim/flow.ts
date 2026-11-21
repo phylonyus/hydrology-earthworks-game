@@ -93,14 +93,13 @@ export class FlowSolver {
   stableDt(): number {
     const w = this.world;
     const p = w.params;
-    const poreFactor = 1 / p.rockPorosity;
     const { lo, hi } = this.region;
     let hMax = 0;
     for (let y = 0; y < w.height; y++) {
       for (let i = y * w.width + lo[y], end = y * w.width + hi[y]; i <= end; i++) {
         let h = w.waterLevel(i) - w.soilTop(i);
         // Only the part of the column inside the rock voids responds 1/porosity faster.
-        if (w.rock[i] > 0) h += Math.min(h, w.rock[i]) * (poreFactor - 1);
+        if (w.rock[i] > 0) h += Math.min(h, w.rock[i]) * (1 / w.porosity(i) - 1);
         if (h > hMax) hMax = h;
       }
     }
@@ -152,7 +151,10 @@ export class FlowSolver {
     const over = Math.min(1, Math.max(0, (etaMax - rt) / hf));
     // Silt in the voids chokes pore flow (Kozeny–Carman: permeability falls like open porosity cubed).
     const fill = Math.max(w.rockFillFraction(a), w.rockFillFraction(b));
-    const pores = p.manningRockPores / (1 - 0.95 * fill) ** 1.5;
+    // Branches catch and slow pore flow far more than stones do.
+    const wood = Math.max(w.woodShare[a], w.woodShare[b]);
+    const open = p.manningRockPores + (p.manningWoodPores - p.manningRockPores) * wood;
+    const pores = open / (1 - 0.95 * fill) ** 1.5;
     return pores + (surface - pores) * over;
   }
 
@@ -200,7 +202,11 @@ export class FlowSolver {
     const p = this.world.params;
     const hf = this.level[i] - this.bed[i];
     if (hf <= MIN_FACE_DEPTH) return 0;
-    const n = this.rockTop[i] === -Infinity ? p.manningSoil : p.manningRockPores;
+    const w = this.world;
+    const n =
+      this.rockTop[i] === -Infinity
+        ? p.manningSoil
+        : p.manningRockPores + (p.manningWoodPores - p.manningRockPores) * w.woodShare[i];
     const slope = (-hf / p.dx) * sign; // water surface drops toward the outside
     const qn = inertialFlux(q, q, hf, slope, n, dt, p.gravity);
     return qn * sign > 0 ? qn : 0;

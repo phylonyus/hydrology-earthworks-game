@@ -9,7 +9,7 @@ import type { Vegetation } from "../sim/vegetation";
 import type { World } from "../sim/world";
 import type { CellPoint } from "./crossSection";
 
-export type Tool = "dig" | "fill" | "smooth" | "rock" | "plant" | "spring" | "section";
+export type Tool = "dig" | "fill" | "smooth" | "rock" | "wood" | "plant" | "spring" | "section";
 
 /** Peak edit rate at the brush centre (m per real second). */
 const DIG_RATE = 0.7;
@@ -29,6 +29,7 @@ const RING_COLORS: Record<Tool, number> = {
   fill: 0xffe082,
   smooth: 0xb0bec5,
   rock: 0xe0e0e0,
+  wood: 0xc49a6c,
   plant: 0x9ccc65,
   spring: 0x4fc3f7,
   section: 0xffd34d,
@@ -75,6 +76,11 @@ export class ToolController {
     window.addEventListener("pointerup", (e) => this.onUp(e));
     canvas.addEventListener("pointerleave", () => (this.hovering = false));
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+  }
+
+  /** Tools that pour material from the cursor. */
+  private get pours(): boolean {
+    return this.tool === "rock" || this.tool === "wood";
   }
 
   /** Rocks scatter within this radius of the cursor (cells). */
@@ -138,15 +144,15 @@ export class ToolController {
       return;
     }
     const ringRadius =
-      this.tool === "spring" ? 2.5 : this.tool === "section" ? 0.8 : this.tool === "rock" ? this.pourRadius : this.brush;
+      this.tool === "spring" ? 2.5 : this.tool === "section" ? 0.8 : this.pours ? this.pourRadius : this.brush;
     t.markers.showRing(h.x, h.y, ringRadius, RING_COLORS[this.tool]);
     // Earthworks need to see the ground; planting wants to see the plants.
     t.plants.setCutaway(this.tool === "plant" ? null : { x: h.x, y: h.y, radius: ringRadius + CUTAWAY_MARGIN });
     if (this.tool === "section" && this.sectionStart) t.markers.showSection(this.sectionStart, h);
     if (!this.pressed) return;
 
-    const radius = this.tool === "rock" ? this.pourRadius : this.brush;
-    if (this.tool !== "spring" && this.tool !== "section" && this.tool !== "rock") {
+    const radius = this.pours ? this.pourRadius : this.brush;
+    if (this.tool !== "spring" && this.tool !== "section" && !this.pours) {
       forEachInBrush(t.world, h.x, h.y, radius, (i) => t.history.touch(i));
     }
     switch (this.tool) {
@@ -163,7 +169,8 @@ export class ToolController {
         t.onEdit("terrain");
         break;
       case "rock":
-        this.pour(t, h, radius, dt);
+      case "wood":
+        this.pour(t, h, radius, dt, this.tool === "wood");
         break;
       case "plant":
         plant(t.world, t.vegetation, h.x, h.y, radius, PLANT_RATE * dt);
@@ -181,7 +188,7 @@ export class ToolController {
   }
 
   /** Release rocks from the cursor at the pour rate, scattered within `radius`. */
-  private pour(t: ToolTarget, h: Pick, radius: number, dt: number): void {
+  private pour(t: ToolTarget, h: Pick, radius: number, dt: number, wood: boolean): void {
     const w = t.world;
     this.pourDebt += ROCKS_PER_SECOND * dt;
     for (; this.pourDebt >= 1; this.pourDebt--) {
@@ -189,7 +196,7 @@ export class ToolController {
       const r = radius * Math.sqrt(Math.random());
       const x = Math.min(w.width - 1, Math.max(0, Math.round(h.x + Math.cos(a) * r)));
       const y = Math.min(w.height - 1, Math.max(0, Math.round(h.y + Math.sin(a) * r)));
-      this.flying.push({ path: rockPath(w, y * w.width + x), age: 0, seed: Math.random() });
+      this.flying.push({ path: rockPath(w, y * w.width + x, Math.random, wood), age: 0, seed: Math.random(), wood });
     }
   }
 
@@ -200,7 +207,7 @@ export class ToolController {
       const r = this.flying[k];
       r.age += dt;
       if (r.age < flightTime(r)) continue;
-      dropRock(t.world, r.path[r.path.length - 1], Math.random, (i) => t.history.touch(i));
+      dropRock(t.world, r.path[r.path.length - 1], Math.random, (i) => t.history.touch(i), r.wood);
       this.flying.splice(k, 1);
       landed = true;
     }

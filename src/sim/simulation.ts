@@ -4,6 +4,7 @@ import { FlowSolver } from "./flow";
 import { Groundwater } from "./groundwater";
 import { HydrologySolver } from "./hydrology";
 import { SlumpSolver } from "./slump";
+import { ageWoodyDebris } from "./structures";
 import { Vegetation } from "./vegetation";
 import type { World } from "./world";
 
@@ -108,6 +109,8 @@ export class Simulation {
     this.hydrology.soilStep();
     this.groundwater.step(this.slowClock);
     this.groundwater.capillaryRise(this.slowClock);
+    // Before vegetation, which clears the flood's peak-shear record.
+    ageWoodyDebris(this.world, this.slowClock, this.epoch);
     this.vegetation.step(this.slowClock);
     this.slowClock = 0;
   }

@@ -128,13 +128,14 @@ export class SlumpSolver {
 
   private slumpRock(): void {
     const w = this.world;
-    const talus = w.params.rockRepose * w.params.dx;
+    const p = w.params;
     const W = w.width;
     let any = false;
     for (let y = 0; y < w.height; y++) {
       for (let i = y * W + this.prepLo[y], end = y * W + this.prepHi[y]; i <= end; i++) {
         this.heights[i] = w.ground(i);
-        this.talus[i] = talus;
+        // Woody debris stands steeper than loose stone.
+        this.talus[i] = (p.rockRepose + (p.woodRepose - p.rockRepose) * w.woodShare[i]) * p.dx;
         this.available[i] = w.rock[i];
         if (w.rock[i] > 0) any = true;
       }
@@ -144,14 +145,17 @@ export class SlumpSolver {
       for (let i = y * W + this.rowLo[y], end = y * W + this.rowHi[y]; i <= end; i++) {
         const m = this.moveOut[i];
         if (m <= 0) continue;
-        // Sediment in the voids travels with the stones.
+        // Sediment in the voids and the wood/stone mix travel with the material.
         const part = m / w.rock[i];
+        const share = w.woodShare[i];
         w.rock[i] -= m;
         for (let d = 0; d < N8; d++) {
           const s = this.shares[i * N8 + d];
           if (s <= 0) continue;
           const j = i + DX[d] + DY[d] * W;
-          w.rock[j] += m * s;
+          const moved = m * s;
+          w.woodShare[j] = (w.woodShare[j] * w.rock[j] + share * moved) / (w.rock[j] + moved);
+          w.rock[j] += moved;
           for (let k = 0; k < G; k++) w.rockFill[j * G + k] += w.rockFill[i * G + k] * part * s;
         }
         for (let k = 0; k < G; k++) w.rockFill[i * G + k] *= 1 - part;

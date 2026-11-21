@@ -90,8 +90,8 @@ class Session implements ToolTarget {
     this.group.add(
       this.terrain.mesh,
       this.water.mesh,
-      this.rocks.mesh,
-      this.fallingRocks.mesh,
+      ...this.rocks.meshes,
+      ...this.fallingRocks.meshes,
       ...this.plants.meshes,
       this.walls.group,
       this.waterTable.group,

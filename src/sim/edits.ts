@@ -69,9 +69,10 @@ const NEIGHBOURS: ReadonlyArray<readonly [number, number, number]> = [
  * headcut lip runs down the face into the pool, and piles build at their angle of repose.
  * Doesn't change the world.
  */
-export function rockPath(world: World, start: number, rand: () => number = Math.random): number[] {
+export function rockPath(world: World, start: number, rand: () => number = Math.random, wood = false): number[] {
   const W = world.width;
-  const maxSlope = ROLL_FRACTION * world.params.rockRepose;
+  const p = world.params;
+  const maxSlope = ROLL_FRACTION * (wood ? p.woodRepose : p.rockRepose);
   const path = [start];
   let i = start;
   const steep: number[] = [];
@@ -112,12 +113,20 @@ export function dropRock(
   start: number,
   rand: () => number = Math.random,
   beforeRest?: (i: number) => void,
+  wood = false,
 ): number[] {
-  const path = rockPath(world, start, rand);
+  const path = rockPath(world, start, rand, wood);
   const rest = path[path.length - 1];
   beforeRest?.(rest);
-  world.rock[rest] += ROCK_PARCEL;
+  addLoose(world, rest, ROCK_PARCEL, wood);
   return path;
+}
+
+/** Add `amount` (m) of stone or woody debris to cell i's loose layer, keeping the mix by volume. */
+export function addLoose(world: World, i: number, amount: number, wood: boolean): void {
+  const r = world.rock[i];
+  world.woodShare[i] = (world.woodShare[i] * r + (wood ? amount : 0)) / (r + amount);
+  world.rock[i] = r + amount;
 }
 
 /**

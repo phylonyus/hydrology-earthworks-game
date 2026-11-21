@@ -8,6 +8,10 @@ const MAX_ROCKS = 60000;
 /** Stones drawn per cell at most, and the rock thickness each one stands for (m). */
 const MAX_STONES = 4;
 const STONE_THICKNESS = 0.25;
+const MAX_LOGS = 40000;
+/** Branches drawn per cell at most, and the woody debris thickness each one stands for (m). */
+const MAX_STICKS = 9;
+const STICK_THICKNESS = 0.06;
 /** Rock thicker than this gets a boulder drawn on it. */
 const MIN_VISIBLE = 0.04;
 
@@ -17,8 +21,12 @@ const hash = (i: number, salt: number) => hash2(i, 0, salt);
 /** Instanced boulders on every cell carrying loose rock: one for a thin layer, a heap for a pile. */
 export class RockView {
   readonly mesh: THREE.InstancedMesh;
+  /** Logs and branches of woody debris piles. */
+  readonly logs: THREE.InstancedMesh;
+  readonly meshes: THREE.InstancedMesh[];
   private readonly dummy = new THREE.Object3D();
   private readonly color = new THREE.Color();
+  private logCount = 0;
 
   constructor(
     private readonly world: World,
@@ -43,6 +51,16 @@ export class RockView {
     this.mesh.receiveShadow = true;
     this.mesh.count = 0;
     this.mesh.frustumCulled = false;
+
+    const logGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 6).rotateZ(Math.PI / 2);
+    const logMat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, flatShading: true });
+    this.logs = new THREE.InstancedMesh(logGeo, logMat, MAX_LOGS);
+    this.logs.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.logs.castShadow = true;
+    this.logs.receiveShadow = true;
+    this.logs.count = 0;
+    this.logs.frustumCulled = false;
+    this.meshes = [this.mesh, this.logs];
   }
 
   update(): void {
@@ -51,6 +69,7 @@ export class RockView {
     const dx = w.params.dx;
     const d = this.dummy;
     let n = 0;
+    this.logCount = 0;
     for (let i = 0; i < w.cells && n < MAX_ROCKS; i++) {
       const r = w.rock[i];
       if (r < MIN_VISIBLE) {
@@ -61,8 +80,11 @@ export class RockView {
       const sink = w.rockFillFraction(i) * 0.45;
       const x = i % W;
       const y = (i - x) / W;
+      const share = w.woodShare[i];
+      if (share > 0.05) this.drawLogs(i, x, y, r * share, sink);
+      if (share > 0.95) continue;
       // Thin rock is one boulder sized by thickness; thicker piles show a heap of stones.
-      const stones = Math.min(MAX_STONES, Math.max(1, Math.round(r / STONE_THICKNESS)));
+      const stones = Math.min(MAX_STONES, Math.max(1, Math.round((r * (1 - share)) / STONE_THICKNESS)));
       for (let k = 0; k < stones && n < MAX_ROCKS; k++) {
         const salt = k * 16;
         const size =
@@ -88,6 +110,37 @@ export class RockView {
     this.mesh.count = n;
     this.mesh.instanceMatrix.needsUpdate = true;
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+    this.logs.count = this.logCount;
+    this.logs.instanceMatrix.needsUpdate = true;
+    if (this.logs.instanceColor) this.logs.instanceColor.needsUpdate = true;
+  }
+
+  /** A tangle of branches and a log or two, more of them the thicker the woody debris. */
+  private drawLogs(i: number, x: number, y: number, wood: number, sink: number): void {
+    const w = this.world;
+    const { width: W, height: H } = w;
+    const dx = w.params.dx;
+    const d = this.dummy;
+    const count = Math.min(MAX_STICKS, Math.max(1, Math.round(wood / STICK_THICKNESS)));
+    for (let k = 0; k < count && this.logCount < MAX_LOGS; k++) {
+      const salt = 100 + k * 13;
+      const length = dx * (0.9 + 0.7 * hash(i, salt));
+      // Mostly branches, the odd log.
+      const girth = 0.05 + 0.16 * hash(i, salt + 1) ** 3;
+      d.position.set(
+        sceneX(x + (hash(i, salt + 2) - 0.5) * 0.7, W, dx),
+        this.surfaceAt(i) - girth * 0.5 - sink * 0.3 - (k > 1 ? 0.15 * hash(i, salt + 3) : 0),
+        sceneZ(y + (hash(i, salt + 4) - 0.5) * 0.7, H, dx),
+      );
+      d.rotation.set((hash(i, salt + 5) - 0.5) * 0.5, hash(i, salt + 6) * Math.PI * 2, (hash(i, salt + 7) - 0.5) * 0.35);
+      d.scale.set(length, girth, girth);
+      d.updateMatrix();
+      this.logs.setMatrixAt(this.logCount, d.matrix);
+      const v = 0.8 + 0.35 * hash(i, salt + 8);
+      this.color.setRGB(0.36 * v, 0.27 * v, 0.17 * v);
+      this.logs.setColorAt(this.logCount, this.color);
+      this.logCount++;
+    }
   }
 
   /** Stones of a buried rock pile showing where erosion has laid its cobble layer bare again. */

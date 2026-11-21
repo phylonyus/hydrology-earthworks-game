@@ -20,6 +20,8 @@ export const LITTER: RGB = [0.35, 0.36, 0.22];
 /** Tree canopy foliage. */
 export const CANOPY: RGB = [0.27, 0.45, 0.17];
 
+/** Bark and broken branches matting the ground under woody debris. */
+export const WOOD_DEBRIS_COLOR: RGB = [0.33, 0.25, 0.17];
 /** Cobbles of a buried rock pile, as they show in a cut bank or once re-exposed. */
 export const COBBLE_COLOR: RGB = [0.5, 0.49, 0.46];
 /** Humus: dark brown. A few percent organic matter visibly darkens a soil. */

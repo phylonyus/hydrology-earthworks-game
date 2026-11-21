@@ -39,6 +39,12 @@ export class World {
    * i * GRAIN_CLASSES + k. At most rock × porosity; when the voids are full the pile is buried.
    */
   readonly rockFill: Float32Array;
+  /**
+   * Fraction of the loose layer (`rock`) that is woody debris rather than stone, by volume.
+   * Logs and branches mix freely with rock (a beaver dam analog with a rock toe); the layer's
+   * porosity, roughness, straining and repose blend between the two materials.
+   */
+  readonly woodShare: Float32Array;
 
   /** Water volume per unit area (m). Inside rock this is pore water, not free depth. */
   readonly water: Float32Array;
@@ -91,6 +97,7 @@ export class World {
     this.soil = new SoilLayers(n, params.maxLayers);
     this.rock = new Float32Array(n);
     this.rockFill = new Float32Array(n * GRAIN_CLASSES);
+    this.woodShare = new Float32Array(n);
     this.water = new Float32Array(n);
     this.qx = new Float32Array((width + 1) * height);
     this.qy = new Float32Array(width * (height + 1));
@@ -131,16 +138,23 @@ export class World {
     const r = this.rock[i];
     const d = this.water[i];
     if (r <= 0) return base + d;
-    const poreCap = r * this.params.rockPorosity;
-    if (d <= poreCap) return base + d / this.params.rockPorosity;
+    const phi = this.porosity(i);
+    const poreCap = r * phi;
+    if (d <= poreCap) return base + d / phi;
     return base + r + (d - poreCap);
+  }
+
+  /** Void fraction of cell i's loose layer: stone and woody debris blended by share. */
+  porosity(i: number): number {
+    const p = this.params;
+    return p.rockPorosity + (p.woodPorosity - p.rockPorosity) * this.woodShare[i];
   }
 
   /** Free water depth above ground (0 when water is only in rock voids). */
   surfaceDepth(i: number): number {
     const r = this.rock[i];
     if (r <= 0) return this.water[i];
-    return Math.max(0, this.water[i] - r * this.params.rockPorosity);
+    return Math.max(0, this.water[i] - r * this.porosity(i));
   }
 
   totalWater(): number {
@@ -171,7 +185,7 @@ export class World {
 
   /** How full cell i's rock voids are with sediment (0..1; 0 without rock). */
   rockFillFraction(i: number): number {
-    const cap = this.rock[i] * this.params.rockPorosity;
+    const cap = this.rock[i] * this.porosity(i);
     return cap > 0 ? Math.min(1, this.rockFillTotal(i) / cap) : 0;
   }
 
