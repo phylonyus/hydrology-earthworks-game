@@ -45,6 +45,9 @@ export class Simulation {
   private gpuStale = true;
   /** Cells whose soil changed on the CPU since the last batch (sent to the GPU then). */
   private readonly soilTouched: Uint8Array;
+  /** Dry-step scratch: surface water at the start of the step, and what emerged since (m). */
+  private readonly waterBefore: Float32Array;
+  private readonly loose: Float32Array;
   private touchedCells: number[] = [];
   /** Recent GPU substep length, for sizing batches (s). */
   private gpuDt = 0.1;
@@ -73,6 +76,8 @@ export class Simulation {
     this.beavers = new Beavers(world, this.vegetation);
     this.steady = new SteadyRouter(world);
     this.soilTouched = new Uint8Array(world.cells);
+    this.waterBefore = new Float32Array(world.cells);
+    this.loose = new Float32Array(world.cells);
     this.slump.touched = (i) => this.touchSoil(i);
   }
 
@@ -202,11 +207,18 @@ export class Simulation {
    * downhill to top up the ponds and channels it feeds.
    */
   dryStep(dt: number, drizzle = 0): void {
+    const w = this.world;
+    const before = this.waterBefore;
+    before.set(w.water);
     if (drizzle > 0) this.soakIn(drizzle);
     this.hydrology.step(dt, null, false);
     this.hydrology.soilStep();
     this.slowClock += dt;
     this.stepSlow();
+    // Water that came up out of the ground or the sky today runs off to where it would go.
+    const loose = this.loose;
+    for (let i = 0; i < w.cells; i++) loose[i] = Math.max(0, w.water[i] - before[i]);
+    this.steady.drain(loose, dt);
     this.steady.route(dt);
     this.time += dt;
   }

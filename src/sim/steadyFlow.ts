@@ -6,6 +6,11 @@ const EPS = 1e-4;
 const MAX_STEPS = 20000;
 /** Largest pond one fill grows (cells). */
 const MAX_POND = 20000;
+/** Widest a reach's cross-section is searched on each side (cells), and its deepest flow (m). */
+const MAX_HALF_WIDTH = 40;
+const MAX_NORMAL_DEPTH = 2;
+/** Flattest slope a reach is given credit for (a flat bed still drains its own head). */
+const MIN_SLOPE = 1e-3;
 const NEIGHBOURS: ReadonlyArray<readonly [number, number, number]> = [
   [1, 0, 1],
   [-1, 0, 1],
@@ -37,6 +42,9 @@ export class SteadyRouter {
   readonly budget: SteadyBudget = { routed: 0, outflow: 0 };
   private readonly mark: Uint8Array;
   private readonly heap = new LevelHeap();
+  private readonly drainHeap = new LevelHeap();
+  private readonly section: number[] = [];
+  private readonly sectionLeft: number[] = [];
 
   constructor(private readonly world: World) {
     this.mark = new Uint8Array(world.cells);
@@ -54,6 +62,47 @@ export class SteadyRouter {
     }
   }
 
+  /**
+   * Drain water that emerged in place over `dt` seconds (seepage, drizzle on soaked ground,
+   * `loose`: m per cell, taken back off the surface) down to where it would run: cell by cell
+   * from the highest water level down, each passing its share to its lowest neighbour, until it
+   * reaches a hollow, where it fills and spills as a pour, or runs off the map.
+   */
+  drain(loose: Float32Array, dt: number): void {
+    const w = this.world;
+    const area = w.params.dx * w.params.dx;
+    const heap = this.drainHeap;
+    const queued = this.mark;
+    heap.clear();
+    for (let i = 0; i < w.cells; i++) {
+      if (loose[i] <= 0) continue;
+      w.water[i] -= loose[i];
+      queued[i] = 1;
+      heap.push(i, -w.waterLevel(i));
+    }
+    while (heap.size > 0) {
+      const i = heap.pop();
+      queued[i] = 0;
+      const f = loose[i];
+      loose[i] = 0;
+      if (this.offEdge(i)) {
+        this.budget.outflow += f * area;
+        continue;
+      }
+      const { next } = this.downhill(i);
+      if (next < 0) {
+        // A hollow: fill it and carry on as a small steady stream.
+        this.pour(i, f, (f * area) / dt);
+        continue;
+      }
+      loose[next] += f;
+      if (!queued[next]) {
+        queued[next] = 1;
+        heap.push(next, -w.waterLevel(next));
+      }
+    }
+  }
+
   /** Follow `depth` (m of water over one cell) downhill from `start`, carrying discharge `q` (m³/s). */
   private pour(start: number, depth: number, q: number): void {
     const w = this.world;
@@ -66,7 +115,7 @@ export class SteadyRouter {
       }
       const { next, slope } = this.downhill(cur);
       if (next >= 0) {
-        left = this.wetReach(cur, left, q, slope);
+        left = this.wetReach(cur, next, left, q, slope);
         cur = next;
         continue;
       }
@@ -101,26 +150,71 @@ export class SteadyRouter {
   }
 
   /**
-   * Water a reach at cell i to the normal depth of discharge q on this slope (Manning, a 1 m
-   * strip), flooding the channel's cross-section on either side up to that level.
+   * Water a reach at cell i to the normal depth of discharge q on this slope: the level at which
+   * the channel's cross-section (across the direction of flow, toward `next`) carries q by
+   * Manning's law, 1 m strip by strip. A wide channel runs shallow; a narrow one deep.
    */
-  private wetReach(i: number, left: number, q: number, slope: number): number {
+  private wetReach(i: number, next: number, left: number, q: number, slope: number): number {
     const w = this.world;
-    const n = w.params.manningSoil + w.plantRoughness[i];
-    const depth = ((q * n) / Math.sqrt(Math.max(slope, 1e-4))) ** 0.6;
-    const level = w.ground(i) + depth;
-    left = this.raiseTo(i, level, left);
     const W = w.width;
     const x = i % W;
-    for (const [dx, dy] of NEIGHBOURS) {
-      if (left <= 0) break;
-      const nx = x + dx;
-      const ny = (i - x) / W + dy;
-      if (nx < 0 || ny < 0 || nx >= W || ny >= w.height) continue;
-      const j = ny * W + nx;
-      // Banks at or above this bed, not lower ground downstream (the flow will get there).
-      const g = w.ground(j);
-      if (g < level && g >= w.ground(i) - EPS) left = this.raiseTo(j, level, left);
+    const y = (i - x) / W;
+    const nx = next % W;
+    // Across the flow: perpendicular to the step toward `next`.
+    const ax = -((next - nx) / W - y);
+    const ay = nx - x;
+    // The cross-section, outward from the thalweg on each side: [i, right..., left...].
+    const right = this.section;
+    const leftSide = this.sectionLeft;
+    right.length = 0;
+    leftSide.length = 0;
+    const bed = w.ground(i);
+    for (const [side, list] of [[1, right], [-1, leftSide]] as const) {
+      for (let k = 1; k <= MAX_HALF_WIDTH; k++) {
+        const sx = x + side * ax * k;
+        const sy = y + side * ay * k;
+        if (sx < 0 || sy < 0 || sx >= W || sy >= w.height) break;
+        const j = sy * W + sx;
+        // A bank rises from the bed; ground below it belongs to another reach (the flow gets there).
+        const g = w.ground(j);
+        if (g > bed + MAX_NORMAL_DEPTH || g < bed - EPS) break;
+        list.push(j);
+      }
+    }
+    // The bed's slope, not the water's: the water surface flattens where earlier pours pooled,
+    // and a flat surface would call for ever deeper water.
+    const run = Math.hypot(nx - x, (next - nx) / W - y) * w.params.dx;
+    const bedSlope = (bed - w.ground(next)) / run;
+    const root = Math.sqrt(Math.max(bedSlope, slope, MIN_SLOPE));
+    const strip = (j: number, level: number) => {
+      const d = level - w.ground(j);
+      return (d ** (5 / 3) * root) / (w.params.manningSoil + w.plantRoughness[j]);
+    };
+    // Flow carried at `level`, out to the first bank on each side that stands above it.
+    const carried = (level: number) => {
+      let flow = level > bed ? strip(i, level) : 0;
+      for (const list of [right, leftSide]) {
+        for (const j of list) {
+          if (w.ground(j) >= level) break;
+          flow += strip(j, level);
+        }
+      }
+      return flow;
+    };
+    let lo = bed;
+    let hi = bed + MAX_NORMAL_DEPTH;
+    for (let k = 0; k < 24; k++) {
+      const mid = (lo + hi) / 2;
+      if (carried(mid) > q) hi = mid;
+      else lo = mid;
+    }
+    const level = hi;
+    left = this.raiseTo(i, level, left);
+    for (const list of [right, leftSide]) {
+      for (const j of list) {
+        if (left <= 0 || w.ground(j) >= level) break;
+        left = this.raiseTo(j, level, left);
+      }
     }
     return left;
   }
