@@ -34,6 +34,8 @@ const BUILD_PER_BEAVER = 0.25;
 /** Beavers keep their dam crest this far above the pond (m) and stop at this height above the bed below. */
 const FREEBOARD = 0.15;
 const MAX_DAM = 1.5;
+/** Longest dam a family builds (cells). */
+const MAX_DAM_LENGTH = 80;
 /** Days of hunger or a dry pond before a family gives up and moves on. */
 const HARDSHIP_LIMIT = 60;
 /** Height of the lodge's dome of branches above the water (m). */
@@ -93,6 +95,14 @@ export interface Colony {
   wood: number;
   /** Branches and bark from felled trees not yet eaten or built with (kg). */
   stock: number;
+  /**
+   * The dam: a line of cells across the pond's outlet, bank to bank, in order along `damAxis`
+   * (a unit step). Empty until the family starts building.
+   */
+  dam: number[];
+  /** Ground at each dam cell before building began (m): the dam rises at most MAX_DAM above it. */
+  damBase: number[];
+  damAxis: [number, number];
 }
 
 /**
@@ -219,36 +229,41 @@ export class Beavers {
       }
     }
     if (best < 0) return;
-    const lodge = this.buildLodge(best);
-    this.colonies.push({ pond: best, lodge, size: 2 + Math.floor(this.rand() * 3), hardship: 0, age: 0, wood: 0, stock: 0 });
+    const { lodge, pond } = this.buildLodge(best);
+    this.colonies.push({ pond, lodge, size: 2 + Math.floor(this.rand() * 3), hardship: 0, age: 0, wood: 0, stock: 0, dam: [], damBase: [], damAxis: [1, 0] });
     this.events.push("🦫 A family of beavers has moved into your pond! They'll cut willows and build their own dam.");
   }
 
   /**
    * The lodge: a dome of branches a few metres across, standing well clear of the water, beside
-   * the open water at `pond` (on whichever side has the most water). Returns its centre cell.
+   * the open water at `pond`. Returns its centre cell, and the deepest open water left beside it.
    */
-  private buildLodge(pond: number): number {
+  private buildLodge(pond: number): { lodge: number; pond: number } {
     const w = this.world;
     const W = w.width;
     const x = pond % W;
     const y = (pond - x) / W;
     const level = w.waterLevel(pond);
     const water = this.pondAround(pond, level);
-    for (const i of water) this.inPond[i] = 0;
     let displaced = 0;
+    // On the bank, its near side in the water: the nearest dry cell beside the pond (a lodge in
+    // mid-channel would dam a creek by itself).
     let centre = pond;
-    let bestDepth = -1;
-    for (const [dx, dy] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) {
-      const cx = x + dx;
-      const cy = y + dy;
-      if (cx < 1 || cy < 1 || cx >= W - 1 || cy >= w.height - 1) continue;
-      const depth = w.surfaceDepth(cy * W + cx);
-      if (depth > bestDepth) {
-        bestDepth = depth;
-        centre = cy * W + cx;
+    let nearest = Infinity;
+    for (let dy = -6; dy <= 6; dy++) {
+      for (let dx = -6; dx <= 6; dx++) {
+        const cx = x + dx;
+        const cy = y + dy;
+        if (cx < 1 || cy < 1 || cx >= W - 1 || cy >= w.height - 1) continue;
+        const c = cy * W + cx;
+        if (this.inPond[c] || w.surfaceDepth(c) > 0.05 || this.pondNext(c) < 0) continue;
+        if (dx * dx + dy * dy < nearest) {
+          nearest = dx * dx + dy * dy;
+          centre = c;
+        }
       }
     }
+    for (const i of water) this.inPond[i] = 0;
     for (let dy = -1; dy <= 1; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
         const i = centre + dy * W + dx;
@@ -266,18 +281,24 @@ export class Beavers {
     }
     const open = water.filter((i) => w.rock[i] === 0);
     for (const i of open) w.water[i] += displaced / open.length;
-    return centre;
+    let deepest = pond;
+    for (const i of open) if (w.surfaceDepth(i) > w.surfaceDepth(deepest) || w.rock[deepest] > 0) deepest = i;
+    return { lodge: centre, pond: deepest };
   }
 
   private live(c: Colony, days: number, epoch: number): void {
     const w = this.world;
     c.age += days;
     if (c.age > 365 && c.size < 8 && c.hardship === 0 && this.rand() < days / 365) c.size++; // kits
-    const cut = this.forage(c, c.size * CUT_PER_BEAVER * days);
-    const hungry = cut < c.size * CUT_PER_BEAVER * days * 0.5;
+    const food = c.size * CUT_PER_BEAVER * days;
+    const cut = this.forage(c, food);
+    const hungry = cut < food * 0.5;
     const dry = w.surfaceDepth(c.pond) < 0.15;
     c.hardship = hungry || dry ? c.hardship + days : Math.max(0, c.hardship - days);
     c.wood += (cut * BUILT) / BRANCH_BULK;
+    // While the dam is unfinished, they cut extra branches to build with: half of each day's work.
+    const shortfall = (c.size * BUILD_PER_BEAVER * days) / 2 - c.wood;
+    if (shortfall > 0 && this.damUnfinished(c)) c.wood += this.forage(c, shortfall * BRANCH_BULK) / BRANCH_BULK;
     if (!dry) this.build(c, Math.min(c.wood * 2, c.size * BUILD_PER_BEAVER * days), epoch);
   }
 
@@ -360,49 +381,126 @@ export class Beavers {
   }
 
   /**
-   * Raise the pond's lowest spill points, a little above the water, with branches and mud.
-   * Mud comes from the pond floor (deepening it); branches from the family's cut wood.
+   * Build the dam: across the pond's outlet, bank to bank, a little above the water. Each day's
+   * work goes on its lowest stretch first, so the crest rises evenly across the channel; as the
+   * pond rises the dam is carried on along the banks so the water can't get round its ends.
+   * Branches come from the family's cut wood, mud from the pond floor just upstream.
    */
   private build(c: Colony, volume: number, epoch: number): void {
     const w = this.world;
     if (volume <= 0) return;
     const level = w.waterLevel(c.pond);
     const pond = this.pondAround(c.pond, level);
-    // Spill points: the rim around the pond, lowest first.
+    if (!c.dam.some((j) => this.touchesPond(j))) this.siteDam(c, pond, level);
+    if (c.dam.length > 0) {
+      const crest = level + FREEBOARD;
+      this.extendDam(c, crest);
+      // Highest each cell may go: the crest, or as high as beavers build above the ground.
+      const base = new Map(c.dam.map((j, k) => [j, c.damBase[k]]));
+      const cap = (j: number) => Math.min(crest, base.get(j)! + MAX_DAM);
+      const work = c.dam.filter((j) => w.ground(j) < cap(j));
+      if (work.length === 0) return this.unmark(pond);
+      // Raise the lowest stretch: find the height `top` that this much work brings it up to.
+      const need = (top: number) => work.reduce((a, j) => a + Math.max(0, Math.min(top, cap(j)) - w.ground(j)), 0);
+      let lo = Math.min(...work.map((j) => w.ground(j)));
+      let hi = crest;
+      if (need(hi) <= volume) lo = hi;
+      for (let k = 0; k < 30 && hi - lo > 1e-4; k++) {
+        const mid = (lo + hi) / 2;
+        if (need(mid) > volume) hi = mid;
+        else lo = mid;
+      }
+      for (const j of work) {
+        const add = Math.max(0, Math.min(lo, cap(j)) - w.ground(j));
+        if (add <= 0) continue;
+        // Half branches (woven into the dam), half mud packed into them.
+        const branches = Math.min(add / 2, c.wood);
+        c.wood -= branches;
+        if (branches > 0) addLoose(w, j, branches, true);
+        this.mud(pond, this.pondNext(j), j, add - branches, epoch);
+      }
+    }
+    this.unmark(pond);
+  }
+
+  private unmark(pond: number[]): void {
+    for (const i of pond) this.inPond[i] = 0;
+  }
+
+  /** Whether the dam is still lower than the family wants it (or not started). */
+  private damUnfinished(c: Colony): boolean {
+    const w = this.world;
+    if (c.dam.length === 0) return true;
+    const crest = w.waterLevel(c.pond) + FREEBOARD;
+    return c.dam.some((j, k) => w.ground(j) < Math.min(crest, c.damBase[k] + MAX_DAM) - 0.01);
+  }
+
+  /** Whether cell j borders the marked pond (or is in it). */
+  private touchesPond(j: number): boolean {
+    return this.inPond[j] === 1 || this.pondNext(j) >= 0;
+  }
+
+  /** A marked pond cell beside cell j, or -1. */
+  private pondNext(j: number): number {
+    const w = this.world;
     const W = w.width;
-    const rim: number[] = [];
+    const x = j % W;
+    if (x > 0 && this.inPond[j - 1]) return j - 1;
+    if (x < W - 1 && this.inPond[j + 1]) return j + 1;
+    if (j >= W && this.inPond[j - W]) return j - W;
+    if (j + W < w.cells && this.inPond[j + W]) return j + W;
+    return -1;
+  }
+
+  /**
+   * Choose where the dam goes: the pond's outlet (its lowest rim cell), across the direction the
+   * water leaves in. Marks on the pond must be set.
+   */
+  private siteDam(c: Colony, pond: number[], level: number): void {
+    const w = this.world;
+    const W = w.width;
+    let outlet = -1;
     for (const i of pond) {
       const x = i % W;
       for (const j of [i - 1, i + 1, i - W, i + W]) {
         if (j < 0 || j >= w.cells || this.inPond[j]) continue;
         if ((j === i - 1 && x === 0) || (j === i + 1 && x === W - 1)) continue;
-        if (w.ground(j) < level + FREEBOARD) rim.push(j);
+        if (outlet < 0 || w.ground(j) < w.ground(outlet)) outlet = j;
       }
     }
-    rim.sort((a, b) => w.ground(a) - w.ground(b));
-    // The pond cell beside a rim cell (marks are still set), or -1.
-    const inPondNext = (j: number) => {
-      const x = j % W;
-      if (x > 0 && this.inPond[j - 1]) return j - 1;
-      if (x < W - 1 && this.inPond[j + 1]) return j + 1;
-      if (j >= W && this.inPond[j - W]) return j - W;
-      if (j + W < w.cells && this.inPond[j + W]) return j + W;
-      return -1;
-    };
-    const crest = level + FREEBOARD;
-    let left = volume;
-    for (const j of rim) {
-      if (left <= 0) break;
-      if (w.ground(j) >= crest || w.ground(j) - w.soilTop(j) > MAX_DAM) continue;
-      const add = Math.min(left, crest - w.ground(j));
-      left -= add;
-      // Half branches (woven into the dam), half mud packed into them.
-      const branches = Math.min(add / 2, c.wood);
-      c.wood -= branches;
-      if (branches > 0) addLoose(w, j, branches, true);
-      this.mud(pond, inPondNext(j), j, add - branches, epoch);
+    c.dam = [];
+    c.damBase = [];
+    if (outlet < 0 || w.ground(outlet) >= level + FREEBOARD) return;
+    const from = this.pondNext(outlet);
+    // The water leaves along (from → outlet); the dam runs across that.
+    const along = from === outlet - 1 || from === outlet + 1 ? 0 : 1;
+    c.damAxis = along === 0 ? [0, 1] : [1, 0];
+    c.dam = [outlet];
+    c.damBase = [w.ground(outlet)];
+  }
+
+  /** Carry the dam on at both ends while the ground there is below the crest. */
+  private extendDam(c: Colony, crest: number): void {
+    const w = this.world;
+    const W = w.width;
+    const [ax, ay] = c.damAxis;
+    for (const side of [-1, 1]) {
+      while (c.dam.length < MAX_DAM_LENGTH) {
+        const end = side < 0 ? c.dam[0] : c.dam[c.dam.length - 1];
+        const x = (end % W) + side * ax;
+        const y = Math.floor(end / W) + side * ay;
+        if (x < 0 || y < 0 || x >= W || y >= w.height) break;
+        const j = y * W + x;
+        if (w.ground(j) >= crest) break;
+        if (side < 0) {
+          c.dam.unshift(j);
+          c.damBase.unshift(w.ground(j));
+        } else {
+          c.dam.push(j);
+          c.damBase.push(w.ground(j));
+        }
+      }
     }
-    for (const i of pond) this.inPond[i] = 0;
   }
 
   /**

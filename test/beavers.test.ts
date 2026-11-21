@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Beavers } from "../src/sim/beavers";
 import { Simulation } from "../src/sim/simulation";
 import { expectedAt, spotAt, TREE_SALT } from "../src/sim/stands";
-import { TREE } from "../src/sim/vegetation";
+import { TREE, WILLOW } from "../src/sim/vegetation";
 import { makeWorld } from "./helpers";
 
 const DAY = 86400;
@@ -79,5 +79,34 @@ describe("Beavers", () => {
     const { beavers, days } = pondWorld(false);
     days(60);
     expect(beavers.colonies).toHaveLength(0);
+  });
+
+  it("dam a creek across its whole channel, bank to bank, and back it up into a pond", { timeout: 120_000 }, () => {
+    // A valley sloping south (1%) with a creek; a pool scoured 0.7 m into its bed at rows 40-46.
+    const inPool = (x: number, y: number) => Math.abs(x - 20) <= 2 && y >= 40 && y < 47;
+    const w = makeWorld(41, 100, (x, y) => 0.01 * (100 - y) + 0.04 * Math.abs(x - 20) - (inPool(x, y) ? 0.7 : 0), {}, [0.5, 0.35, 0.15, 0, 0], 3);
+    w.openEdges.south = true;
+    w.sources = [{ x: 20, y: 1, rate: 0.01 }];
+    w.pet = 0;
+    const sim = new Simulation(w);
+    sim.groundwater.initialise((_bx, _by, low) => low - 0.5);
+    sim.vegetation.initialise((k, i) => (k === WILLOW && Math.abs((i % 41) - 20) > 3 && Math.abs((i % 41) - 20) < 12 ? 3 : 0));
+    const beavers = new Beavers(w, sim.vegetation, () => 0);
+    (sim as unknown as { beavers: Beavers }).beavers = beavers;
+    const pool = w.index(20, 41);
+    const before = w.waterLevel(pool);
+    for (let d = 0; d < 150; d++) sim.dryStep(DAY);
+    expect(beavers.colonies).toHaveLength(1);
+    const dam = beavers.colonies[0].dam;
+    // A line straight across the valley...
+    const rows = new Set(dam.map((j) => Math.floor(j / 41)));
+    expect(rows.size).toBe(1);
+    const built = dam.filter((j) => w.rock[j] > 0.05);
+    expect(built.length).toBeGreaterThanOrEqual(7);
+    // ...with a level crest, not one tall plug,
+    const crest = built.map((j) => w.ground(j));
+    expect(Math.max(...crest) - Math.min(...crest)).toBeLessThan(0.2);
+    // ...that holds the creek back in a deeper pond.
+    expect(w.waterLevel(pool)).toBeGreaterThan(before + 0.3);
   });
 });
