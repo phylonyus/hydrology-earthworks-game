@@ -56,6 +56,7 @@ winter rains, and long dry spells in between.
 | Headcuts | Plunge-pool power from the fall height, cushioned by pool depth, plus wet/dry repose slumping | Steps migrate upstream. Armoring them (a Zuni bowl) stops them. |
 | Structures | Loose rock is a porous layer: pore storage plus high pore roughness. Placed by pouring: each rock rolls to rest at the repose angle. | Dams pond water and leak, get undercut, and get flanked. |
 | Woody debris | The loose layer carries a wood share per cell: logs and branches are more porous, much rougher to flow through and strain silt better than stone, stand steeper, rot over years (fastest damp) and break out in big floods. Buried wood becomes organic soil. | Analog beaver dams: pond more and catch more sediment than rock, but need tending. |
+| Beavers | Families settle where water ≥ 0.5 m deep has lasted 30 days with woody food in 40 m; they cut trees and shrubs nearest the pond, build a lodge, and raise the pond's lowest spill points with branches packed with mud dug from the pond floor; they leave after 60 days of hunger or a dry pond. | Real beaver dams take over from your analogs, raising ponds and water tables. |
 | Flood sediment | Inlet surges carry 4% sediment by volume. The soil score is a net balance: trapped minus exported. | Check dams fill in from upstream, not only by eroding your own map. |
 | Soil organic matter | A fourth sediment class next to sand, silt and clay. Dead plants stand as surface litter (cured grass shows straw-gold) that rots into the topsoil over months; floods sweep litter up at low shear, and tear out living plants at higher shear, as suspended organic load that settles in slack water. Humus decomposes (faster when moist), holds water, infiltrates fast and feeds growth. | Vegetation builds healthy soil, which grows more vegetation; ponds collect dark, rich muck. |
 | Infiltration | Root-zone bucket, with percolation straight through once it's full. Field-capacity drainage. Seasonal PET drives evaporation. | Ponded water recharges the aquifer, which is the core restoration loop. |
@@ -80,6 +81,8 @@ src/sim/       Pure simulation, no DOM. Everything is flat typed arrays.
   groundwater.ts Coarse-grid aquifer, capillary rise
   perched.ts     Perched water on slow layers (clay lenses) above the aquifer
   vegetation.ts  Plant functional types and their dynamics
+  structures.ts  Woody debris rotting and breaking up
+  beavers.ts     Beaver families: settling, foraging, lodges and dams
   simulation.ts  Substepping and process clocks; dryStep for dry days
   climate.ts     Seasonal storm regimes and PET
   weather.ts     Applies steady rain and storm events (rain plus inlet surge)

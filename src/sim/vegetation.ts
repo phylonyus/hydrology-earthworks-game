@@ -391,7 +391,7 @@ export class Vegetation {
 }
 
 /** In-place separable box blur of radius r (cells) using running sums; `tmp` is scratch. */
-function boxBlur(a: Float32Array, tmp: Float32Array, W: number, H: number, r: number): void {
+export function boxBlur(a: Float32Array, tmp: Float32Array, W: number, H: number, r: number): void {
   const norm = 1 / (2 * r + 1);
   for (let y = 0; y < H; y++) {
     const row = y * W;

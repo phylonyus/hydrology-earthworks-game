@@ -9,6 +9,7 @@ import { Stage } from "./render/stage";
 import { type Overlay, TerrainView } from "./render/terrainView";
 import { WallView } from "./render/wallView";
 import { WaterTableView } from "./render/waterTableView";
+import { BeaverView } from "./render/beaverView";
 import { WaterView } from "./render/waterView";
 import { EditHistory } from "./sim/history";
 import { buildScenario, type MapKind } from "./sim/maps";
@@ -53,6 +54,7 @@ class Session implements ToolTarget {
   readonly plants: PlantView;
   readonly walls: WallView;
   readonly waterTable: WaterTableView;
+  readonly beaverView: BeaverView;
   readonly markers: Markers;
   readonly section: CrossSectionPanel;
   readonly history: EditHistory;
@@ -82,6 +84,7 @@ class Session implements ToolTarget {
     this.plants = new PlantView(this.world, this.sim.vegetation, this.terrain.heightAt);
     this.walls = new WallView(this.world, this.terrain.heightAt);
     this.waterTable = new WaterTableView(this.world, this.sim.groundwater);
+    this.beaverView = new BeaverView(this.world, this.sim.beavers);
     this.markers = new Markers(this.world);
     this.section = new CrossSectionPanel(this.world, this.sim.groundwater, onSectionClosed);
     this.history = new EditHistory(this.world, this.sim.vegetation);
@@ -95,6 +98,7 @@ class Session implements ToolTarget {
       ...this.plants.meshes,
       this.walls.group,
       this.waterTable.group,
+      this.beaverView.mesh,
       this.markers.group,
     );
     this.markers.updateSprings();
@@ -369,6 +373,8 @@ export class Game implements GameActions {
       cover: m.cover,
       humus: m.humus,
       humusStart: m.humusStart,
+      beaverFamilies: s.sim.beavers.colonies.length,
+      beavers: s.sim.beavers.population,
     });
     if (s.weather.storming !== this.lastStorming) {
       this.lastStorming = s.weather.storming;
@@ -381,6 +387,7 @@ export class Game implements GameActions {
   /** Refresh the slower-changing views on their own clocks. Rocks refresh regularly because slumping moves them. */
   private updatePeriodic(dt: number): void {
     const s = this.session;
+    s.beaverView.update(dt);
     this.rockClock += dt;
     if (s.rockDirty || this.rockClock > ROCK_REFRESH_S) {
       this.rockClock = 0;
@@ -405,6 +412,7 @@ export class Game implements GameActions {
       this.milestoneClock = 0;
       const reached = s.milestones.check();
       for (const message of reached) this.controls.showBanner(message, 5);
+      for (const message of s.sim.beavers.takeEvents()) this.controls.showBanner(message, 6);
     }
     this.sectionClock += dt;
     if (s.section.visible && this.sectionClock > SECTION_REFRESH_S) {

@@ -1,4 +1,5 @@
 import { ActiveRegion } from "./active";
+import { Beavers } from "./beavers";
 import { ErosionSolver } from "./erosion";
 import { FlowSolver } from "./flow";
 import { Groundwater } from "./groundwater";
@@ -28,6 +29,7 @@ export class Simulation {
   readonly hydrology: HydrologySolver;
   readonly groundwater: Groundwater;
   readonly vegetation: Vegetation;
+  readonly beavers: Beavers;
 
   /** Simulated seconds elapsed. */
   time = 0;
@@ -48,6 +50,7 @@ export class Simulation {
     // Until a map sets one, the aquifer starts empty (water table on bedrock).
     this.groundwater.initialise(() => -Infinity);
     this.vegetation = new Vegetation(world, this.groundwater);
+    this.beavers = new Beavers(world, this.vegetation);
   }
 
   /** Strata epoch for newly deposited material (initial terrain is epoch 0). */
@@ -112,6 +115,7 @@ export class Simulation {
     // Before vegetation, which clears the flood's peak-shear record.
     ageWoodyDebris(this.world, this.slowClock, this.epoch);
     this.vegetation.step(this.slowClock);
+    this.beavers.step(this.slowClock, this.epoch);
     this.slowClock = 0;
   }
 }

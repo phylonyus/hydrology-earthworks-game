@@ -57,6 +57,8 @@ export interface Stats {
   /** Topsoil organic fraction now and at the start (0..1). */
   humus: number;
   humusStart: number;
+  beaverFamilies: number;
+  beavers: number;
 }
 
 const OVERLAYS: Overlay[] = ["none", "erosion", "depth", "speed", "sediment", "moisture", "recharge", "watertable", "cover", "humus"];
@@ -230,6 +232,8 @@ export class Controls {
     $("stat-humus").textContent = `${(st.humus * 100).toFixed(2)}% (${signed(humusChange, 2, "")})`;
     $("stat-humus").classList.toggle("up", humusChange > 0.005);
     $("stat-humus").classList.toggle("down", humusChange < -0.005);
+    $("stat-beavers").textContent =
+      st.beaverFamilies === 0 ? "none yet" : `${st.beaverFamilies} ${st.beaverFamilies === 1 ? "family" : "families"} · ${st.beavers}`;
   }
 
   /** Briefly show a message across the top of the screen. */

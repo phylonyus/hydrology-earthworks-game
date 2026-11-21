@@ -1,0 +1,340 @@
+import { addLoose } from "./edits";
+import { GRAIN_CLASSES } from "./params";
+import { boxBlur, SHRUB, TREE, type Vegetation } from "./vegetation";
+import type { World } from "./world";
+
+const DAY = 86400;
+const G = GRAIN_CLASSES;
+
+/** Water at least this deep counts toward a pond being permanent (m). */
+const POND_DEPTH = 0.3;
+/** A lodge needs water this deep... (m) */
+const LODGE_DEPTH = 0.5;
+/** ...that has lasted this long (s): beavers only settle on water that stays. */
+const PERMANENT = 30 * DAY;
+/** How far beavers go from the pond for food and building wood (cells). */
+const FORAGE_RADIUS = 40;
+/** Woody food (kg, trees counting double) within forage range a site needs. */
+const FOOD_TO_SETTLE = 400;
+/** Chance per day that beavers find a suitable site, while one exists. */
+const ARRIVAL_PER_DAY = 0.03;
+/** Colonies keep at least this far apart (cells). */
+const TERRITORY = 50;
+const MAX_COLONIES = 4;
+/** Woody biomass a beaver cuts per day (kg): bark and twigs to eat, branches to build with. */
+const CUT_PER_BEAVER = 6;
+/** Shares of what is cut: eaten, built into the dam, left lying as litter. */
+const EATEN = 0.3;
+const BUILT = 0.45;
+/** Bulk density of a pile of cut branches (kg per m³ of pile, voids included). */
+const BRANCH_BULK = 200;
+/** Dam volume a beaver can place per day (m³), branches and mud together. */
+const BUILD_PER_BEAVER = 0.25;
+/** Beavers keep their dam crest this far above the pond (m) and stop at this height above the bed below. */
+const FREEBOARD = 0.15;
+const MAX_DAM = 1.5;
+/** Days of hunger or a dry pond before a family gives up and moves on. */
+const HARDSHIP_LIMIT = 60;
+/** Height of the lodge's dome of branches above the water (m). */
+const LODGE_HEIGHT = 0.9;
+/** Most cells a pond flood fill visits. */
+const MAX_POND = 4000;
+
+/** A beaver family: its lodge in the pond, its size, and how it is faring. */
+export interface Colony {
+  /** Open water the family lives on (the pond is found from here). */
+  pond: number;
+  /** Cell of the lodge mound, beside it. */
+  lodge: number;
+  size: number;
+  /** Days of hunger or a dried-up pond. */
+  hardship: number;
+  /** Days since arrival. */
+  age: number;
+  /** Building wood cut but not yet placed (m³ of pile). */
+  wood: number;
+}
+
+/**
+ * Beavers. A family moves in where water deep enough for a lodge has lasted a month with
+ * willows, cottonwoods or shrubs within reach. It cuts woody plants nearest the pond first,
+ * eats some, and builds the rest into a dam at the pond's lowest spill points, sealing it with
+ * mud dug from the pond floor, so the pond rises and spreads and the dam extends along the rim.
+ * When food runs out or the water goes, the family leaves and its dam slowly rots.
+ */
+export class Beavers {
+  readonly colonies: Colony[] = [];
+  /** Messages for the player since the last call to `takeEvents`. */
+  private events: string[] = [];
+  /** How long each cell has stayed under POND_DEPTH of water (s). */
+  private readonly wetTime: Float32Array;
+  private readonly food: Float32Array;
+  private readonly scratch: Float32Array;
+  /** Cell offsets within forage range, nearest first. */
+  private readonly ring: Array<[number, number]>;
+  private readonly inPond: Uint8Array;
+  private searchClock = 0;
+
+  constructor(
+    private readonly world: World,
+    private readonly vegetation: Vegetation,
+    private readonly rand: () => number = Math.random,
+  ) {
+    const n = world.cells;
+    this.wetTime = new Float32Array(n);
+    this.food = new Float32Array(n);
+    this.scratch = new Float32Array(n);
+    this.inPond = new Uint8Array(n);
+    const ring: Array<[number, number]> = [];
+    for (let dy = -FORAGE_RADIUS; dy <= FORAGE_RADIUS; dy++) {
+      for (let dx = -FORAGE_RADIUS; dx <= FORAGE_RADIUS; dx++) if (dx * dx + dy * dy <= FORAGE_RADIUS ** 2) ring.push([dx, dy]);
+    }
+    ring.sort((a, b) => a[0] ** 2 + a[1] ** 2 - (b[0] ** 2 + b[1] ** 2));
+    this.ring = ring;
+  }
+
+  /** Messages about arrivals and departures since the last call. */
+  takeEvents(): string[] {
+    const e = this.events;
+    this.events = [];
+    return e;
+  }
+
+  /** Total beavers on the map. */
+  get population(): number {
+    return this.colonies.reduce((a, c) => a + c.size, 0);
+  }
+
+  step(dt: number, epoch: number): void {
+    const w = this.world;
+    for (let i = 0; i < w.cells; i++) this.wetTime[i] = w.surfaceDepth(i) >= POND_DEPTH ? this.wetTime[i] + dt : 0;
+    const days = dt / DAY;
+    for (let k = this.colonies.length - 1; k >= 0; k--) {
+      const c = this.colonies[k];
+      this.live(c, days, epoch);
+      if (c.hardship > HARDSHIP_LIMIT) {
+        this.colonies.splice(k, 1);
+        this.events.push("🦫 The beavers have moved on. Their dam will slowly rot unless you tend it.");
+      }
+    }
+    this.searchClock += dt;
+    if (this.searchClock >= DAY) {
+      const searched = this.searchClock / DAY;
+      this.searchClock = 0;
+      if (this.colonies.length < MAX_COLONIES && this.rand() < 1 - (1 - ARRIVAL_PER_DAY) ** searched) this.settle();
+    }
+  }
+
+  /** Woody food per cell (shrubs, trees counting double), summed over forage range. */
+  private mapFood(): void {
+    const w = this.world;
+    const veg = this.vegetation;
+    const area = w.params.dx * w.params.dx;
+    for (let i = 0; i < w.cells; i++) this.food[i] = (veg.biomass[SHRUB][i] + 2 * veg.biomass[TREE][i]) * area;
+    // A box of side 2r+1 holds roughly 1.27× the disc of radius r; close enough for a threshold.
+    boxBlur(this.food, this.scratch, w.width, w.height, FORAGE_RADIUS);
+    const box = (2 * FORAGE_RADIUS + 1) ** 2;
+    for (let i = 0; i < w.cells; i++) this.food[i] *= box / 1.27;
+  }
+
+  /** Look for permanent water deep enough for a lodge, with food, away from other families. */
+  private settle(): void {
+    const w = this.world;
+    let best = -1;
+    let bestScore = 0;
+    let mapped = false;
+    for (let i = 0; i < w.cells; i++) {
+      if (this.wetTime[i] < PERMANENT || w.surfaceDepth(i) < LODGE_DEPTH) continue;
+      if (!mapped) {
+        this.mapFood();
+        mapped = true;
+      }
+      if (this.food[i] < FOOD_TO_SETTLE) continue;
+      const x = i % w.width;
+      const y = (i - x) / w.width;
+      if (this.colonies.some((c) => Math.hypot((c.pond % w.width) - x, Math.floor(c.pond / w.width) - y) < TERRITORY)) continue;
+      const score = this.food[i] * w.surfaceDepth(i);
+      if (score > bestScore) {
+        bestScore = score;
+        best = i;
+      }
+    }
+    if (best < 0) return;
+    const lodge = this.buildLodge(best);
+    this.colonies.push({ pond: best, lodge, size: 2 + Math.floor(this.rand() * 3), hardship: 0, age: 0, wood: 0 });
+    this.events.push("🦫 A family of beavers has moved into your pond! They'll cut willows and build their own dam.");
+  }
+
+  /**
+   * The lodge: a dome of branches a few metres across, standing well clear of the water, beside
+   * the open water at `pond` (on whichever side has the most water). Returns its centre cell.
+   */
+  private buildLodge(pond: number): number {
+    const w = this.world;
+    const W = w.width;
+    const x = pond % W;
+    const y = (pond - x) / W;
+    const level = w.waterLevel(pond);
+    const water = this.pondAround(pond, level);
+    for (const i of water) this.inPond[i] = 0;
+    let displaced = 0;
+    let centre = pond;
+    let bestDepth = -1;
+    for (const [dx, dy] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) {
+      const cx = x + dx;
+      const cy = y + dy;
+      if (cx < 1 || cy < 1 || cx >= W - 1 || cy >= w.height - 1) continue;
+      const depth = w.surfaceDepth(cy * W + cx);
+      if (depth > bestDepth) {
+        bestDepth = depth;
+        centre = cy * W + cx;
+      }
+    }
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const i = centre + dy * W + dx;
+        const top = level + (dx === 0 && dy === 0 ? LODGE_HEIGHT : LODGE_HEIGHT / 2);
+        const add = top - w.ground(i);
+        if (add <= 0) continue;
+        addLoose(w, i, add, true);
+        // Water the mound displaces (more than its voids hold) spreads over the open pond.
+        const excess = w.water[i] - w.rock[i] * w.porosity(i);
+        if (excess > 0) {
+          w.water[i] -= excess;
+          displaced += excess;
+        }
+      }
+    }
+    const open = water.filter((i) => w.rock[i] === 0);
+    for (const i of open) w.water[i] += displaced / open.length;
+    return centre;
+  }
+
+  private live(c: Colony, days: number, epoch: number): void {
+    const w = this.world;
+    c.age += days;
+    if (c.age > 365 && c.size < 8 && c.hardship === 0 && this.rand() < days / 365) c.size++; // kits
+    const cut = this.forage(c, c.size * CUT_PER_BEAVER * days);
+    const hungry = cut < c.size * CUT_PER_BEAVER * days * 0.5;
+    const dry = w.surfaceDepth(c.pond) < 0.15;
+    c.hardship = hungry || dry ? c.hardship + days : Math.max(0, c.hardship - days);
+    c.wood += (cut * BUILT) / BRANCH_BULK;
+    if (!dry) this.build(c, Math.min(c.wood * 2, c.size * BUILD_PER_BEAVER * days), epoch);
+  }
+
+  /** Cut up to `need` kg of woody plants, nearest the lodge first. Returns what was cut. */
+  private forage(c: Colony, need: number): number {
+    const w = this.world;
+    const veg = this.vegetation;
+    const area = w.params.dx * w.params.dx;
+    const x0 = c.pond % w.width;
+    const y0 = (c.pond - x0) / w.width;
+    let cut = 0;
+    for (const [dx, dy] of this.ring) {
+      if (cut >= need) break;
+      const x = x0 + dx;
+      const y = y0 + dy;
+      if (x < 0 || y < 0 || x >= w.width || y >= w.height) continue;
+      const i = y * w.width + x;
+      for (const k of [TREE, SHRUB]) {
+        const have = veg.biomass[k][i] * area;
+        if (have < 0.5) continue;
+        // Fell or strip about half of what stands, as much as is still wanted.
+        const take = Math.min(have * 0.5, need - cut);
+        veg.biomass[k][i] -= take / area;
+        veg.litter[i] += ((1 - EATEN - BUILT) * take) / area;
+        cut += take;
+        if (cut >= need) break;
+      }
+    }
+    return cut;
+  }
+
+  /**
+   * Raise the pond's lowest spill points, a little above the water, with branches and mud.
+   * Mud comes from the pond floor (deepening it); branches from the family's cut wood.
+   */
+  private build(c: Colony, volume: number, epoch: number): void {
+    const w = this.world;
+    if (volume <= 0) return;
+    const level = w.waterLevel(c.pond);
+    const pond = this.pondAround(c.pond, level);
+    // Spill points: the rim around the pond, lowest first.
+    const W = w.width;
+    const rim: number[] = [];
+    for (const i of pond) {
+      const x = i % W;
+      for (const j of [i - 1, i + 1, i - W, i + W]) {
+        if (j < 0 || j >= w.cells || this.inPond[j]) continue;
+        if ((j === i - 1 && x === 0) || (j === i + 1 && x === W - 1)) continue;
+        if (w.ground(j) < level + FREEBOARD) rim.push(j);
+      }
+    }
+    rim.sort((a, b) => w.ground(a) - w.ground(b));
+    // The pond cell beside a rim cell (marks are still set), or -1.
+    const inPondNext = (j: number) => {
+      const x = j % W;
+      if (x > 0 && this.inPond[j - 1]) return j - 1;
+      if (x < W - 1 && this.inPond[j + 1]) return j + 1;
+      if (j >= W && this.inPond[j - W]) return j - W;
+      if (j + W < w.cells && this.inPond[j + W]) return j + W;
+      return -1;
+    };
+    const crest = level + FREEBOARD;
+    let left = volume;
+    for (const j of rim) {
+      if (left <= 0) break;
+      if (w.ground(j) >= crest || w.ground(j) - w.soilTop(j) > MAX_DAM) continue;
+      const add = Math.min(left, crest - w.ground(j));
+      left -= add;
+      // Half branches (woven into the dam), half mud packed into them.
+      const branches = Math.min(add / 2, c.wood);
+      c.wood -= branches;
+      if (branches > 0) addLoose(w, j, branches, true);
+      this.mud(pond, inPondNext(j), j, add - branches, epoch);
+    }
+    for (const i of pond) this.inPond[i] = 0;
+  }
+
+  /**
+   * Dig `amount` (m) of mud from the pond floor just upstream of dam cell j (`from`, or anywhere
+   * in the pond) and pack it into the dam (voids first). This deepens the pool behind the dam.
+   */
+  private mud(pond: number[], from: number, j: number, amount: number, epoch: number): void {
+    const w = this.world;
+    if (amount <= 0 || pond.length === 0) return;
+    if (from < 0) from = pond[Math.floor(this.rand() * pond.length)];
+    const dug = new Float64Array(G);
+    const got = w.soil.remove(from, amount, dug);
+    if (got <= 0) return;
+    const room = w.rock[j] * w.porosity(j) - w.rockFillTotal(j);
+    const into = Math.min(1, Math.max(0, room) / got);
+    for (let k = 0; k < G; k++) w.rockFill[j * G + k] += dug[k] * into;
+    if (into < 1) w.soil.deposit(j, dug, epoch, 1 - into);
+  }
+
+  /** Cells of the pond holding the lodge: connected water at the same level. */
+  private pondAround(start: number, level: number): number[] {
+    const w = this.world;
+    const W = w.width;
+    const out: number[] = [];
+    const stack = [start];
+    this.inPond[start] = 1;
+    while (stack.length > 0 && out.length < MAX_POND) {
+      const i = stack.pop()!;
+      out.push(i);
+      const x = i % W;
+      for (const j of [i - 1, i + 1, i - W, i + W]) {
+        if (j < 0 || j >= w.cells || this.inPond[j]) continue;
+        if ((j === i - 1 && x === 0) || (j === i + 1 && x === W - 1)) continue;
+        if (w.surfaceDepth(j) < 0.02 || Math.abs(w.waterLevel(j) - level) > 0.05) continue;
+        this.inPond[j] = 1;
+        stack.push(j);
+      }
+    }
+    // Clear marks on anything queued but not visited.
+    for (const i of stack) this.inPond[i] = 0;
+    for (const i of out) this.inPond[i] = 1;
+    return out;
+  }
+}
