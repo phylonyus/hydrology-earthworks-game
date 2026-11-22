@@ -38,6 +38,8 @@ const MAX_DAM = 1.5;
 const BEND_COST = 0.02;
 /** When beavers come out to build (s after midnight): 9 pm. */
 const DUSK = 21 * 3600;
+/** The 8 directions around a cell, in turn. */
+const DIRS: Array<[number, number]> = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]];
 /** Days of hunger or a dry pond before a family gives up and moves on. */
 const HARDSHIP_LIMIT = 60;
 /** Height of the lodge's dome of branches above the water (m). */
@@ -480,20 +482,30 @@ export class Beavers {
     const out = lowest(rim.filter((j) => this.lowestOutside(j) < level - 0.01));
     const start = out >= 0 ? out : lowest(rim);
     if (start < 0) return;
-    // The water leaves toward the lowest water beside it outside the pond.
-    let to = -1;
-    for (const k of this.around(start)) if (!this.inPond[k] && (to < 0 || w.waterLevel(k) < w.waterLevel(to))) to = k;
-    if (to < 0) return;
-    // ...from the pond cells beside it (their middle): that's the way the water runs.
+    // The way the water runs: from the pond cells beside the outlet (their middle) toward the
+    // lower water beside it outside the pond (their middle, weighted by how far each drops).
     const W = w.width;
     const banks = this.around(start).filter((k) => this.inPond[k] === 1);
     if (banks.length === 0) return;
     const px = banks.reduce((a, k) => a + (k % W), 0) / banks.length;
     const py = banks.reduce((a, k) => a + Math.floor(k / W), 0) / banks.length;
-    const dx = (to % W) - px;
-    const dy = Math.floor(to / W) - py;
-    // Along the main axis of that step (a dam runs square across it).
-    const [fx, fy] = Math.abs(dx) >= Math.abs(dy) ? [Math.sign(dx), 0] : [0, Math.sign(dy)];
+    let tx = 0;
+    let ty = 0;
+    let weight = 0;
+    for (const k of this.around(start)) {
+      const drop = this.inPond[k] ? 0 : w.waterLevel(start) - w.waterLevel(k);
+      if (drop <= 0) continue;
+      tx += (k % W) * drop;
+      ty += Math.floor(k / W) * drop;
+      weight += drop;
+    }
+    // Nothing lower yet (a still pond): away from the pond, through the outlet.
+    const dx = weight > 0 ? tx / weight - px : (start % W) - px;
+    const dy = weight > 0 ? ty / weight - py : Math.floor(start / W) - py;
+    // To the nearest of the 8 directions (a dam runs square across it, diagonally if need be).
+    const angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+    const fx = Math.round(Math.cos(angle));
+    const fy = Math.round(Math.sin(angle));
     c.damFlow = [fx, fy];
     c.damAxis = [-fy, fx];
     c.dam = [start];
@@ -503,7 +515,8 @@ export class Beavers {
   /**
    * Carry the dam on at one end (side -1: its first cell, +1: its last): straight on across the
    * flow, or a step up- or downstream, whichever ground is nearest the end's own footing (straight
-   * on when it's close; never into the pond), so the dam bends with the ground. A
+   * on when it's close), so the dam bends with the ground. Where the pond wraps round the end it
+   * goes on out into the water, but never up into the pond. A
    * diagonal step takes the cell between too: water gets through a dam's diagonal gaps. An end
    * stops once the ground straight on is as high as the crest. Marks must be set.
    */
@@ -523,20 +536,28 @@ export class Beavers {
     const ay = c.damAxis[1] * side;
     const [fx, fy] = c.damFlow;
     const at = (x: number, y: number) => (x < 0 || y < 0 || x >= W || y >= w.height ? -1 : y * W + x);
-    const open = (j: number) => j >= 0 && !this.inPond[j] && !c.dam.includes(j) && w.ground(j) < top && w.ground(j) >= floor;
+    // Out into the pond straight across or a step downstream (where it wraps round the end), never
+    // up into it; on dry ground, never far downhill.
+    const open = (j: number, s: number) => {
+      if (j < 0 || c.dam.includes(j) || w.ground(j) >= top) return false;
+      return this.inPond[j] ? s >= 0 : w.ground(j) >= floor;
+    };
     // Ground as high as the crest straight on: this end is tied into the bank, done.
     const ahead = at(ex + ax, ey + ay);
     if (ahead < 0 || w.ground(ahead) >= top) return;
     let best = -1;
-    let bestStep = 0;
     let bestScore = Infinity;
+    // Straight on, and the two directions 45 degrees either side (s = 1: the downstream one).
+    const k8 = DIRS.findIndex(([x, y]) => x === ax && y === ay);
+    const turn = (d: number) => DIRS[(k8 + d + 8) % 8];
+    const down = turn(1)[0] * fx + turn(1)[1] * fy > 0 ? 1 : -1;
     for (const s of [0, 1, -1]) {
-      const j = at(ex + ax + fx * s, ey + ay + fy * s);
-      if (!open(j)) continue;
+      const [dx, dy] = turn(s * down);
+      const j = at(ex + dx, ey + dy);
+      if (!open(j, s)) continue;
       const score = Math.abs(w.ground(j) - base) + BEND_COST * Math.abs(s);
       if (score < bestScore) {
         best = j;
-        bestStep = s;
         bestScore = score;
       }
     }
@@ -550,12 +571,14 @@ export class Beavers {
         c.damBase.push(w.ground(j));
       }
     };
-    if (bestStep !== 0) {
-      // The cell between, straight across or along the flow, whichever isn't pond.
-      const across = at(ex + ax, ey + ay);
-      const along = at(ex + fx * bestStep, ey + fy * bestStep);
-      const between = across >= 0 && !this.inPond[across] ? across : along;
-      if (between >= 0 && !this.inPond[between] && !c.dam.includes(between)) add(between);
+    // A diagonal step takes the cell between too (either corner; the one that can be built on).
+    const bx = (best % W) - ex;
+    const by = Math.floor(best / W) - ey;
+    if (bx !== 0 && by !== 0) {
+      const a = at(ex + bx, ey);
+      const b = at(ex, ey + by);
+      const between = open(a, 0) ? a : b;
+      if (between >= 0 && !c.dam.includes(between)) add(between);
     }
     add(best);
   }
