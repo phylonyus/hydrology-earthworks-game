@@ -36,8 +36,6 @@ const FREEBOARD = 0.15;
 const MAX_DAM = 1.5;
 /** How much more level ground (m) a bend in the dam must offer before beavers take it over straight on. */
 const BEND_COST = 0.02;
-/** Water escaping this close (cells) to an end of the dam is getting round it. */
-const END_REACH = 3;
 /** When beavers come out to build (s after midnight): 9 pm. */
 const DUSK = 21 * 3600;
 /** Days of hunger or a dry pond before a family gives up and moves on. */
@@ -427,18 +425,16 @@ export class Beavers {
     if (c.dam.length === 0) return this.unmark(pond);
     // One crest for the whole dam: a little above the water, at most MAX_DAM above its lowest footing.
     const top = Math.min(crest, Math.min(...c.damBase) + MAX_DAM);
-    // Water escaping beside an end of the dam is getting round it: they carry that end on.
+    // Water escaping past the dam is getting round it: they carry on the end nearer each escape.
     const onDam = new Set(c.dam);
     const escapes = this.rim(pond, top).filter((j) => !onDam.has(j) && w.ground(j) <= level + 0.005 && this.lowestOutside(j) < level - 0.01);
     const W = w.width;
-    const near = (a: number, b: number) => Math.max(Math.abs((a % W) - (b % W)), Math.abs(Math.floor(a / W) - Math.floor(b / W))) <= END_REACH;
-    let round = false;
-    for (const side of [-1, 1] as const) {
-      const end = side < 0 ? c.dam[0] : c.dam[c.dam.length - 1];
-      if (!escapes.some((j) => near(j, end))) continue;
-      round = true;
-      this.extendDam(c, side, top);
-    }
+    const dist = (a: number, b: number) => Math.hypot((a % W) - (b % W), Math.floor(a / W) - Math.floor(b / W));
+    const first = c.dam[0];
+    const last = c.dam[c.dam.length - 1];
+    const sides = new Set(escapes.map((j) => (dist(j, first) <= dist(j, last) ? -1 : 1) as -1 | 1));
+    for (const side of sides) this.extendDam(c, side, top);
+    const round = sides.size > 0;
     const work = c.dam.filter((j) => w.ground(j) < top - 0.01);
     c.leaking = work.length > 0 || round;
     if (volume > 0 && work.length > 0) {
@@ -484,11 +480,20 @@ export class Beavers {
     const out = lowest(rim.filter((j) => this.lowestOutside(j) < level - 0.01));
     const start = out >= 0 ? out : lowest(rim);
     if (start < 0) return;
-    const from = this.pondNext(start);
-    if (from < 0) return;
+    // The water leaves toward the lowest water beside it outside the pond.
+    let to = -1;
+    for (const k of this.around(start)) if (!this.inPond[k] && (to < 0 || w.waterLevel(k) < w.waterLevel(to))) to = k;
+    if (to < 0) return;
+    // ...from the pond cells beside it (their middle): that's the way the water runs.
     const W = w.width;
-    const fx = (start % W) - (from % W);
-    const fy = Math.floor(start / W) - Math.floor(from / W);
+    const banks = this.around(start).filter((k) => this.inPond[k] === 1);
+    if (banks.length === 0) return;
+    const px = banks.reduce((a, k) => a + (k % W), 0) / banks.length;
+    const py = banks.reduce((a, k) => a + Math.floor(k / W), 0) / banks.length;
+    const dx = (to % W) - px;
+    const dy = Math.floor(to / W) - py;
+    // Along the main axis of that step (a dam runs square across it).
+    const [fx, fy] = Math.abs(dx) >= Math.abs(dy) ? [Math.sign(dx), 0] : [0, Math.sign(dy)];
     c.damFlow = [fx, fy];
     c.damAxis = [-fy, fx];
     c.dam = [start];
@@ -499,8 +504,8 @@ export class Beavers {
    * Carry the dam on at one end (side -1: its first cell, +1: its last): straight on across the
    * flow, or a step up- or downstream, whichever ground is nearest the end's own footing (straight
    * on when it's close; never into the pond), so the dam bends with the ground. A
-   * diagonal step takes the cell between too: water gets through a dam's diagonal gaps. Stops at
-   * ground as high as the crest. Marks must be set.
+   * diagonal step takes the cell between too: water gets through a dam's diagonal gaps. An end
+   * stops once the ground straight on is as high as the crest. Marks must be set.
    */
   private extendDam(c: Colony, side: -1 | 1, top: number): void {
     const w = this.world;
@@ -519,6 +524,9 @@ export class Beavers {
     const [fx, fy] = c.damFlow;
     const at = (x: number, y: number) => (x < 0 || y < 0 || x >= W || y >= w.height ? -1 : y * W + x);
     const open = (j: number) => j >= 0 && !this.inPond[j] && !c.dam.includes(j) && w.ground(j) < top && w.ground(j) >= floor;
+    // Ground as high as the crest straight on: this end is tied into the bank, done.
+    const ahead = at(ex + ax, ey + ay);
+    if (ahead < 0 || w.ground(ahead) >= top) return;
     let best = -1;
     let bestStep = 0;
     let bestScore = Infinity;
