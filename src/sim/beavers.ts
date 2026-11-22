@@ -40,6 +40,8 @@ const BEND_COST = 0.02;
 const DUSK = 21 * 3600;
 /** The 8 directions around a cell, in turn. */
 const DIRS: Array<[number, number]> = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]];
+/** How far from the lodge (cells) the family's home water can be. */
+const LODGE_REACH = 6;
 /** Days of hunger or a dry pond before a family gives up and moves on. */
 const HARDSHIP_LIMIT = 60;
 /** Height of the lodge's dome of branches above the water (m). */
@@ -316,6 +318,8 @@ export class Beavers {
     const food = c.size * CUT_PER_BEAVER * days;
     const cut = this.forage(c, food);
     const hungry = cut < food * 0.5;
+    // Floods silt the pond up and the family digs it out: home is wherever its water is deepest now.
+    c.pond = this.deepestNear(c);
     const dry = w.surfaceDepth(c.pond) < 0.15;
     c.hardship = hungry || dry ? c.hardship + days : Math.max(0, c.hardship - days);
     c.wood += (cut * BUILT) / BRANCH_BULK;
@@ -581,6 +585,25 @@ export class Beavers {
       if (between >= 0 && !c.dam.includes(between)) add(between);
     }
     add(best);
+  }
+
+  /** The deepest open water (not the dam or a rock pile) within LODGE_REACH cells of the lodge. */
+  private deepestNear(c: Colony): number {
+    const w = this.world;
+    const W = w.width;
+    const lx = c.lodge % W;
+    const ly = Math.floor(c.lodge / W);
+    let best = c.pond;
+    let bestDepth = w.rock[best] > 0 || c.dam.includes(best) ? -1 : w.surfaceDepth(best);
+    for (let y = Math.max(0, ly - LODGE_REACH); y <= Math.min(w.height - 1, ly + LODGE_REACH); y++) {
+      for (let x = Math.max(0, lx - LODGE_REACH); x <= Math.min(W - 1, lx + LODGE_REACH); x++) {
+        const i = y * W + x;
+        if (w.rock[i] > 0 || w.surfaceDepth(i) <= bestDepth || c.dam.includes(i)) continue;
+        best = i;
+        bestDepth = w.surfaceDepth(i);
+      }
+    }
+    return best;
   }
 
   /** Cells around the pond (8-way) with ground below `top`. Marks must be set. */
