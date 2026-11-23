@@ -97,6 +97,32 @@ describe("Beavers", () => {
     expect(beavers.colonies).toHaveLength(0);
   });
 
+  it("plug a second gap in the pond's side that the dam's ends can't reach", () => {
+    // The pit walled in by a ring of high ground with two notches: the lower (south) is where the
+    // dam starts, its ends tied straight into the wall; the other (west) is out of their reach.
+    const south = [30, 40];
+    const west = [19, 30];
+    const ring = (x: number, y: number) => !inPit(x, y) && x >= 19 && x <= 40 && y >= 19 && y <= 40;
+    const ground = (x: number, y: number) =>
+      x === south[0] && y === south[1] ? 9.8 : x === west[0] && y === west[1] ? 9.85 : inPit(x, y) ? 9.2 : ring(x, y) ? 10.5 : 9;
+    const w = makeWorld(60, 60, ground, {}, [0.5, 0.35, 0.15, 0, 0], 3);
+    const sim = new Simulation(w);
+    w.pet = 0;
+    sim.vegetation.initialise((k, i) => (k === TREE && Math.floor(i / 60) >= 42 && Math.floor(i / 60) < 50 ? 6 : 0));
+    const beavers = new Beavers(w, sim.vegetation, () => 0);
+    for (let d = 0; d < 100; d++) {
+      for (let y = 20; y < 40; y++) for (let x = 20; x < 40; x++) w.water[w.index(x, y)] = Math.max(w.water[w.index(x, y)], 9.9 - w.soilTop(w.index(x, y)));
+      beavers.step(DAY, sim.epoch);
+    }
+    expect(beavers.colonies).toHaveLength(1);
+    const c = beavers.colonies[0];
+    expect(c.dam).toContain(w.index(south[0], south[1]));
+    expect(c.plugs).toContain(w.index(west[0], west[1]));
+    // Both gaps built up over the water (9.9 m).
+    expect(w.ground(w.index(south[0], south[1]))).toBeGreaterThan(9.95);
+    expect(w.ground(w.index(west[0], west[1]))).toBeGreaterThan(9.95);
+  });
+
   it("dam a creek across its whole channel, bank to bank, and back it up into a pond", { timeout: 120_000 }, () => {
     const { w, sim, beavers } = creekWorld();
     const pool = w.index(20, 41);

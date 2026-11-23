@@ -113,6 +113,11 @@ export interface Colony {
   /** Unit steps across the flow (the way the dam runs) and downstream, where the pond runs out. */
   damAxis: [number, number];
   damFlow: [number, number];
+  /**
+   * Single cells built up where water got out of the pond and neither end of the dam could carry
+   * on to it (the end tied into a bank short of it, or the pond wraps round behind the bank).
+   */
+  plugs: number[];
   /** Whether the dam still needs work (so they cut extra wood). */
   leaking: boolean;
   /** Days of building saved up since their last night's work (they build in one session a night). */
@@ -268,7 +273,7 @@ export class Beavers {
     }
     if (best < 0) return;
     const { lodge, pond } = this.buildLodge(best);
-    this.colonies.push({ pond, lodge, size: 2 + Math.floor(this.rand() * 3), hardship: 0, age: 0, wood: 0, stock: 0, dam: [], damBase: [], damAxis: [1, 0], damFlow: [0, 1], leaking: true, night: 0 });
+    this.colonies.push({ pond, lodge, size: 2 + Math.floor(this.rand() * 3), hardship: 0, age: 0, wood: 0, stock: 0, dam: [], damBase: [], damAxis: [1, 0], damFlow: [0, 1], plugs: [], leaking: true, night: 0 });
     this.events.push("🦫 A family of beavers has moved into your pond! They'll cut willows and build their own dam.");
   }
 
@@ -437,25 +442,30 @@ export class Beavers {
     const w = this.world;
     const level = w.waterLevel(c.pond);
     // The dam is not part of the pond (water over its crest is leaving it, and mud isn't dug there).
-    for (const j of c.dam) this.isDam[j] = 1;
+    const built = () => [...c.dam, ...c.plugs];
+    for (const j of built()) this.isDam[j] = 1;
     const pond = this.pondAround(c.pond, level);
-    for (const j of c.dam) this.isDam[j] = 0;
+    for (const j of built()) this.isDam[j] = 0;
     const crest = level + FREEBOARD;
     if (c.dam.length === 0) this.siteDam(c, pond, level);
     if (c.dam.length === 0) return this.unmark(pond);
     // One crest for the whole dam: a little above the water, at most MAX_DAM above its lowest footing.
     const top = Math.min(crest, Math.min(...c.damBase) + MAX_DAM);
-    // Water escaping past the dam is getting round it: they carry on the end nearer each escape.
-    const onDam = new Set(c.dam);
+    // Water escaping past the dam is getting round it: they carry on the end nearer each escape,
+    // or, where that end can't go on (tied into a bank short of the escape), plug the gap itself.
+    const onDam = new Set(built());
     const escapes = this.rim(pond, top).filter((j) => !onDam.has(j) && w.ground(j) <= level + 0.005 && this.lowestOutside(j) < level - 0.01);
     const W = w.width;
     const dist = (a: number, b: number) => Math.hypot((a % W) - (b % W), Math.floor(a / W) - Math.floor(b / W));
     const first = c.dam[0];
     const last = c.dam[c.dam.length - 1];
-    const sides = new Set(escapes.map((j) => (dist(j, first) <= dist(j, last) ? -1 : 1) as -1 | 1));
-    for (const side of sides) this.extendDam(c, side, top);
-    const round = sides.size > 0;
-    const work = c.dam.filter((j) => w.ground(j) < top - 0.01);
+    const side = (j: number) => (dist(j, first) <= dist(j, last) ? -1 : 1) as -1 | 1;
+    const sides = new Set(escapes.map(side));
+    const stuck = new Set<number>();
+    for (const s of sides) if (!this.extendDam(c, s, top)) stuck.add(s);
+    for (const j of escapes) if (stuck.has(side(j))) c.plugs.push(j);
+    const round = escapes.length > 0;
+    const work = built().filter((j) => w.ground(j) < top - 0.01);
     c.leaking = work.length > 0 || round;
     if (volume > 0 && work.length > 0) {
       // Lowest first: find the height `h` that this much work brings the low stretch up to.
@@ -539,7 +549,7 @@ export class Beavers {
    * diagonal step takes the cell between too: water gets through a dam's diagonal gaps. An end
    * stops once the ground straight on is as high as the crest. Marks must be set.
    */
-  private extendDam(c: Colony, side: -1 | 1, top: number): void {
+  private extendDam(c: Colony, side: -1 | 1, top: number): boolean {
     const w = this.world;
     const W = w.width;
     const k = side < 0 ? 0 : c.dam.length - 1;
@@ -563,7 +573,7 @@ export class Beavers {
     };
     // Ground as high as the crest straight on: this end is tied into the bank, done.
     const ahead = at(ex + ax, ey + ay);
-    if (ahead < 0 || w.ground(ahead) >= top) return;
+    if (ahead < 0 || w.ground(ahead) >= top) return false;
     let best = -1;
     let bestScore = Infinity;
     // Straight on, and the two directions 45 degrees either side (s = 1: the downstream one).
@@ -580,7 +590,7 @@ export class Beavers {
         bestScore = score;
       }
     }
-    if (best < 0) return;
+    if (best < 0) return false;
     const add = (j: number) => {
       if (side < 0) {
         c.dam.unshift(j);
@@ -600,6 +610,7 @@ export class Beavers {
       if (between >= 0 && !c.dam.includes(between)) add(between);
     }
     add(best);
+    return true;
   }
 
   /** The deepest open water (not the dam or a rock pile) within LODGE_REACH cells of the lodge. */
@@ -609,11 +620,11 @@ export class Beavers {
     const lx = c.lodge % W;
     const ly = Math.floor(c.lodge / W);
     let best = c.pond;
-    let bestDepth = w.rock[best] > 0 || c.dam.includes(best) ? -1 : w.surfaceDepth(best);
+    let bestDepth = w.rock[best] > 0 || (c.dam.includes(best) || c.plugs.includes(best)) ? -1 : w.surfaceDepth(best);
     for (let y = Math.max(0, ly - LODGE_REACH); y <= Math.min(w.height - 1, ly + LODGE_REACH); y++) {
       for (let x = Math.max(0, lx - LODGE_REACH); x <= Math.min(W - 1, lx + LODGE_REACH); x++) {
         const i = y * W + x;
-        if (w.rock[i] > 0 || w.surfaceDepth(i) <= bestDepth || c.dam.includes(i)) continue;
+        if (w.rock[i] > 0 || w.surfaceDepth(i) <= bestDepth || c.dam.includes(i) || c.plugs.includes(i)) continue;
         best = i;
         bestDepth = w.surfaceDepth(i);
       }
