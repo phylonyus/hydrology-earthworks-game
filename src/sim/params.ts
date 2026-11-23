@@ -13,6 +13,13 @@ export const COBBLE = 4;
 /** One value per sediment class (sand, silt, clay, organic, cobble). */
 export type PerClass = [number, number, number, number, number];
 
+/** Soil texture `t` with a share `stones` (0..1) of its volume made cobbles, the rest scaled down. */
+export function withStones(t: Readonly<PerClass>, stones: number): PerClass {
+  const c = Math.min(0.9, Math.max(0, stones));
+  const keep = 1 - c;
+  return [t[0] * keep, t[1] * keep, t[2] * keep, t[3] * keep, t[4] * keep + c];
+}
+
 /**
  * Physical and tuning constants. Units are SI (m, s, Pa) unless noted.
  * Values are physically motivated but tuned so effects show up in minutes of play.

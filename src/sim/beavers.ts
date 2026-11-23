@@ -36,6 +36,8 @@ const FREEBOARD = 0.15;
 const MAX_DAM = 1.5;
 /** How much more level ground (m) a bend in the dam must offer before beavers take it over straight on. */
 const BEND_COST = 0.02;
+/** Fresh work shows for this long (days): wet mud and freshly peeled sticks. */
+const FRESH_DAYS = 6;
 /** When beavers come out to build (s after midnight): 9 pm. */
 const DUSK = 21 * 3600;
 /** The 8 directions around a cell, in turn. */
@@ -143,6 +145,10 @@ export class Beavers {
   private searchClock = 0;
   /** Which day's dusk the clock last passed. */
   private lastDusk = NaN;
+  /** The simulation clock (s), as of the last step. */
+  private now = 0;
+  /** When each cell was last built on (simulation clock, s): -Infinity if never. */
+  readonly builtAt: Float64Array;
 
   constructor(
     private readonly world: World,
@@ -155,6 +161,7 @@ export class Beavers {
     this.scratch = new Float32Array(n);
     this.inPond = new Uint8Array(n);
     this.isDam = new Uint8Array(n);
+    this.builtAt = new Float64Array(n).fill(-Infinity);
     const ring: Array<[number, number]> = [];
     for (let dy = -FORAGE_RADIUS; dy <= FORAGE_RADIUS; dy++) {
       for (let dx = -FORAGE_RADIUS; dx <= FORAGE_RADIUS; dx++) if (dx * dx + dy * dy <= FORAGE_RADIUS ** 2) ring.push([dx, dy]);
@@ -177,6 +184,12 @@ export class Beavers {
     return f;
   }
 
+  /** How fresh the beavers' work on cell i is at time `now` (s): 1 for the first day, fading to 0. */
+  freshness(i: number, now: number): number {
+    const age = (now - this.builtAt[i]) / DAY;
+    return age < 1 ? 1 : Math.max(0, 1 - (age - 1) / (FRESH_DAYS - 1));
+  }
+
   /** Total beavers on the map. */
   get population(): number {
     return this.colonies.reduce((a, c) => a + c.size, 0);
@@ -191,6 +204,7 @@ export class Beavers {
     const dusk = now === undefined ? NaN : Math.floor((now - DUSK) / DAY);
     const atDusk = now === undefined || dusk !== this.lastDusk;
     this.lastDusk = dusk;
+    this.now = now ?? this.now + dt;
     for (let i = 0; i < w.cells; i++) this.wetTime[i] = w.surfaceDepth(i) >= POND_DEPTH ? this.wetTime[i] + dt : 0;
     const days = dt / DAY;
     for (let k = this.stumps.length - 1; k >= 0; k--) {
@@ -457,6 +471,7 @@ export class Beavers {
       for (const j of work) {
         const add = Math.max(0, lo - w.ground(j));
         if (add <= 0) continue;
+        this.builtAt[j] = this.now;
         // The water standing here is pushed back into the pond (the dry clock spreads it there).
         const into = this.pondNext(j);
         const standing = w.surfaceDepth(j);

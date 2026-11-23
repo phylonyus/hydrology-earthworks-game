@@ -85,7 +85,7 @@ class Session implements ToolTarget {
     this.sim.erosionEnabled = !this.warming;
     this.terrain = new TerrainView(this.world, this.sim);
     this.water = new WaterView(this.world, sunDir);
-    this.rocks = new RockView(this.world, this.terrain.heightAt);
+    this.rocks = new RockView(this.world, this.terrain.heightAt, (i) => this.sim.beavers.freshness(i, this.sim.time));
     this.fallingRocks = new FallingRocksView(this.world, this.terrain.heightAt);
     this.plants = new PlantView(this.world, this.sim.vegetation, this.terrain.heightAt);
     this.walls = new WallView(this.world, this.terrain.heightAt);

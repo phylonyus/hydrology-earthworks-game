@@ -6,6 +6,34 @@ import type { World } from "./world";
 const G = GRAIN_CLASSES;
 /** Rock thicker than this fully armors the soil below it. */
 export const ARMOR_THICKNESS = 0.02;
+/** Depth of bed the flow works on (m): the surface whose stones armour it. */
+export const ACTIVE_DEPTH = 0.1;
+/**
+ * Cobble share of the bed surface at which the stones start to touch and shelter the finer soil
+ * between them, and at which they lock into a full armour.
+ */
+export const ARMOR_START = 0.2;
+export const ARMOR_FULL = 0.7;
+
+/** How fully a bed surface with cobble share `fc` is armoured by its stones (0..1). */
+export function armour(fc: number): number {
+  const u = Math.min(1, Math.max(0, (fc - ARMOR_START) / (ARMOR_FULL - ARMOR_START)));
+  return u * u * (3 - 2 * u);
+}
+
+/**
+ * Critical shear (Pa) of a bed surface with class fractions f (over ACTIVE_DEPTH): that of its
+ * finer soil, rising to the stones' own as they come to armour it. Loose stones scattered
+ * through soil don't hold it; a pavement of them does.
+ */
+export function bedCriticalShear(f: ArrayLike<number>, tc: ArrayLike<number>): number {
+  const fines = 1 - f[COBBLE];
+  if (fines < 1e-6) return tc[COBBLE];
+  let t = 0;
+  for (let k = 0; k < G; k++) if (k !== COBBLE) t += f[k] * tc[k];
+  t /= fines;
+  return t + armour(f[COBBLE]) * (tc[COBBLE] - t);
+}
 
 /**
  * Turn cell i's rock and the sediment filling its voids into a soil layer of the same
@@ -56,6 +84,7 @@ export function fillRock(w: World, i: number, amounts: ArrayLike<number>, total:
 export class ErosionSolver {
   private readonly removed = new Float64Array(G);
   private readonly settled = new Float64Array(G);
+  private readonly surface = new Float64Array(G);
 
   constructor(
     private readonly world: World,
@@ -123,15 +152,17 @@ export class ErosionSolver {
         // Below the weakest material's threshold, with no plunge, nothing can erode: skip the
         // per-class work (most of a rain sheet or a still pond).
         if (!armored && soil.count[i] > 0 && (tau > minTauC || plunge > 0)) {
-          let tauC = w.cover[i] * p.vegCohesion;
-          for (let k = 0; k < G; k++) tauC += soil.topFrac(i, k) * tc[k];
-          // Cobbles (a buried rock pile laid bare again) shrug off plunge scour too.
-          const plungeResist = 1 - 0.9 * soil.topFrac(i, COBBLE);
+          const f = this.surface;
+          soil.surfaceFracs(i, ACTIVE_DEPTH, f);
+          const tauC = w.cover[i] * p.vegCohesion + bedCriticalShear(f, tc);
+          // An armour of stones shrugs off plunge scour too.
+          const plungeResist = 1 - 0.9 * armour(f[COBBLE]);
           let e = (p.erodibility * Math.max(0, tau - tauC) + p.plungeErodibility * plunge * plungeResist) * dt;
           if (e > maxChange) e = maxChange;
           if (e > 0) {
             removed.fill(0);
-            eroded = soil.remove(i, e, removed);
+            // Stones the flow can't shift stay behind as the soil around them washes out.
+            eroded = tau > tc[COBBLE] ? soil.remove(i, e, removed) : soil.winnow(i, e, COBBLE, removed, epoch);
             for (let k = 0; k < G; k++) sed[o + k] += removed[k];
           }
         }

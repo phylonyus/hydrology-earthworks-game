@@ -1,4 +1,4 @@
-import type { PerClass } from "./params";
+import { type PerClass, withStones } from "./params";
 import { fbm, makeNoise2D, makeRng } from "./noise";
 import type { WaterSource, World } from "./world";
 
@@ -15,6 +15,8 @@ const STRATA: readonly Texture[] = [
   [0.55, 0.3, 0.15, 0, 0], // sandy loam
   [0.15, 0.6, 0.25, 0, 0], // silt loam
 ];
+/** Which strata were laid down by running water, and carry gravel. */
+const GRAVELLY = [true, false, false, true, false];
 
 /**
  * The upstream inlet as a line of sources across a channel centred on x = cx (row 1), sharing
@@ -87,6 +89,7 @@ export function generateValley(world: World, opts: ValleyOptions = defaultValley
   const dx = world.params.dx;
   const noise = makeNoise2D(opts.seed);
   const noise2 = makeNoise2D(opts.seed + 101);
+  const noise3 = makeNoise2D(opts.seed + 211);
   const halfWidth = W * 0.34;
   const gullyHalfWidth = 3.5 / dx;
   const headcutY = H * opts.headcutAt;
@@ -130,12 +133,14 @@ export function generateValley(world: World, opts: ValleyOptions = defaultValley
       const bandThickness = 0.7;
       const warp = 0.4 * fbm(noise, x / 70 + 50, y / 70, 2) + y * 0.015;
       const strataTop = top - topsoil;
+      // Stones come and go in patches: old gravel bars in the sandy beds, a few in the fine ones.
+      const stones = Math.max(0, 0.45 * fbm(noise3, x / 12, y / 12, 3));
       let z = bed;
       let band = Math.floor((z + warp) / bandThickness);
       while (z < strataTop - 1e-4) {
         const next = Math.min(strataTop, (band + 1) * bandThickness - warp);
-        const tex = STRATA[((band % STRATA.length) + STRATA.length) % STRATA.length];
-        world.soil.pushLayer(i, next - z, tex, 0);
+        const k = ((band % STRATA.length) + STRATA.length) % STRATA.length;
+        world.soil.pushLayer(i, next - z, withStones(STRATA[k], GRAVELLY[k] ? 0.12 + stones : 0.3 * stones), 0);
         z = next;
         band++;
       }
@@ -243,6 +248,7 @@ export function generateDesertWash(world: World, opts: DesertOptions = defaultDe
       const fillTop = top - surfaceThickness;
       // Patchy clay lenses a metre or two under the plain: they perch water soaking down.
       const lensAt = fbm(noise3, x / 22, y / 22, 3);
+      const stones = Math.max(0, 0.45 * fbm(noise3, x / 9 + 31, y / 9, 3));
       const lensTop = inWash < 0.5 && lensAt > 0.15 ? top - 0.9 - 0.8 * (0.5 + 0.5 * fbm(noise2, x / 30, y / 30, 2)) : -Infinity;
       const lensBottom = lensTop - 0.35 - 0.25 * Math.min(1, (lensAt - 0.15) * 4);
       const push = (from: number, to: number, tex: Texture) => {
@@ -258,11 +264,12 @@ export function generateDesertWash(world: World, opts: DesertOptions = defaultDe
       let band = Math.floor(zz / 0.9);
       while (zz < fillTop - 1e-4) {
         const next = Math.min(fillTop, (band + 1) * 0.9);
-        push(zz, next, ALLUVIUM[((band % ALLUVIUM.length) + ALLUVIUM.length) % ALLUVIUM.length]);
+        const k = ((band % ALLUVIUM.length) + ALLUVIUM.length) % ALLUVIUM.length;
+        push(zz, next, withStones(ALLUVIUM[k], k % 2 === 0 ? 0.1 + stones : 0.2 * stones));
         zz = next;
         band++;
       }
-      const surf = inWash > 0.5 ? WASH_SAND : DESERT_LOAM;
+      const surf = inWash > 0.5 ? withStones(WASH_SAND, 0.8 * stones) : withStones(DESERT_LOAM, 0.3 * stones);
       world.soil.pushLayer(i, top - Math.max(bed, fillTop), surf, 0);
     }
   }

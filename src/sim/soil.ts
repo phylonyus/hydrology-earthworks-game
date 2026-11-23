@@ -12,6 +12,9 @@ export interface SoilColumn {
 /** Depth of the biologically active topsoil that litter is mixed through (m). */
 export const TOPSOIL_DEPTH = 0.1;
 
+/** Depth of soil that shows at the surface (m): a thinner skin of stones or silt doesn't hide what's under it. */
+export const VISIBLE_DEPTH = 0.02;
+
 /** Layers thinner than this are dropped when exposed at the top. */
 const MIN_LAYER = 1e-5;
 
@@ -238,6 +241,77 @@ export class SoilLayers {
     this.count[i] = c;
     this.total[i] = c === 0 ? 0 : Math.max(0, this.total[i] - removed);
     return removed;
+  }
+
+  /**
+   * Wash `amount` (m) of everything but class `keep` out of the top of the column, leaving the
+   * `keep` grains behind: stones the flow can't move stay put as the finer soil around them goes,
+   * gathering into a lag of pure `keep` on top (which water strips beneath when it must). Adds the
+   * removed volume per class into out. Returns the amount removed.
+   */
+  winnow(i: number, amount: number, keep: number, out: Float64Array | null, epoch: number): number {
+    const L = this.maxLayers;
+    let left = amount;
+    let removed = 0;
+    let lag = 0;
+    let lagEpoch = epoch;
+    let c = this.count[i];
+    while (left > 0 && c > 0) {
+      const s = i * L + c - 1;
+      const t = this.thick[s];
+      const fk = this.frac[s * G + keep];
+      if (fk > 1 - 1e-6) {
+        // A lag already: lift it off, to put back on top.
+        lag += t;
+        lagEpoch = this.epoch[s];
+        c--;
+        continue;
+      }
+      let strip = Math.min(t, left / (1 - fk));
+      if (t - strip <= MIN_LAYER) strip = t; // no slivers: take the whole layer
+      if (out) for (let k = 0; k < G; k++) if (k !== keep) out[k] += strip * this.frac[s * G + k];
+      left -= strip * (1 - fk);
+      removed += strip * (1 - fk);
+      lag += strip * fk;
+      if (strip === t) c--;
+      else this.thick[s] = t - strip;
+    }
+    this.count[i] = c;
+    this.recomputeTotal(i);
+    // The stones left behind are a layer of their own, however thin: it builds up into an armour.
+    if (lag > 0) {
+      const pure = new Float64Array(G);
+      pure[keep] = 1;
+      this.pushLayer(i, lag, pure, lagEpoch);
+    }
+    return removed;
+  }
+
+  /** Share of class `keep` in the soil `winnow` would wash out next: the top layer not pure `keep`. */
+  stripFrac(i: number, keep: number): number {
+    for (let c = this.count[i] - 1, s = i * this.maxLayers + c; c >= 0; c--, s--) {
+      const f = this.frac[s * G + keep];
+      if (f <= 1 - 1e-6) return f;
+    }
+    return 0;
+  }
+
+  /**
+   * Class fractions of the top `depth` of soil (m), thickness-weighted across the layers it spans,
+   * into out (sand if bare). Returns the thickness they cover (less than `depth` on thin soil).
+   */
+  surfaceFracs(i: number, depth: number, out: Float64Array | Float32Array): number {
+    for (let k = 0; k < G; k++) out[k] = 0;
+    let left = depth;
+    for (let c = this.count[i] - 1, s = i * this.maxLayers + c; c >= 0 && left > 0; c--, s--) {
+      const part = this.thick[s] < left ? this.thick[s] : left;
+      left -= part;
+      for (let k = 0; k < G; k++) out[k] += part * this.frac[s * G + k];
+    }
+    const inside = depth - left;
+    if (inside > 0) for (let k = 0; k < G; k++) out[k] /= inside;
+    else out[0] = 1;
+    return inside;
   }
 
   /** Copy of one cell's layer stack, for undo. */

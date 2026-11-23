@@ -1,8 +1,10 @@
 import * as THREE from "three";
 import { hash2 } from "../sim/noise";
-import { COBBLE } from "../sim/params";
+import { COBBLE, GRAIN_CLASSES } from "../sim/params";
+import { VISIBLE_DEPTH } from "../sim/soil";
 import type { World } from "../sim/world";
 import { sceneX, sceneZ } from "./heightfieldGeometry";
+import { PEELED_WOOD_COLOR } from "./palette";
 
 const MAX_ROCKS = 60000;
 /** Stones drawn per cell at most, and the rock thickness each one stands for (m). */
@@ -26,12 +28,16 @@ export class RockView {
   readonly meshes: THREE.InstancedMesh[];
   private readonly dummy = new THREE.Object3D();
   private readonly color = new THREE.Color();
+  private readonly peeled = new THREE.Color();
+  private readonly surface = new Float64Array(GRAIN_CLASSES);
   private logCount = 0;
 
   constructor(
     private readonly world: World,
     /** Rendered ground height per cell, so boulders sit on the smoothed terrain. */
     private readonly surfaceAt: (i: number) => number,
+    /** How fresh beaver work on a cell is (0..1): freshly peeled sticks are pale. */
+    private readonly fresh: (i: number) => number = () => 0,
   ) {
     const geo = new THREE.IcosahedronGeometry(0.5, 1);
     // Squash and dent the base shape so instances read as stones, not balls.
@@ -81,7 +87,7 @@ export class RockView {
       const x = i % W;
       const y = (i - x) / W;
       const share = w.woodShare[i];
-      if (share > 0.05) this.drawLogs(i, x, y, r * share, sink);
+      if (share > 0.05) this.drawLogs(i, x, y, r * share, sink, this.fresh(i));
       if (share > 0.95) continue;
       // Thin rock is one boulder sized by thickness; thicker piles show a heap of stones.
       const stones = Math.min(MAX_STONES, Math.max(1, Math.round((r * (1 - share)) / STONE_THICKNESS)));
@@ -116,7 +122,7 @@ export class RockView {
   }
 
   /** A tangle of branches and a log or two, more of them the thicker the woody debris. */
-  private drawLogs(i: number, x: number, y: number, wood: number, sink: number): void {
+  private drawLogs(i: number, x: number, y: number, wood: number, sink: number, fresh: number): void {
     const w = this.world;
     const { width: W, height: H } = w;
     const dx = w.params.dx;
@@ -138,6 +144,8 @@ export class RockView {
       this.logs.setMatrixAt(this.logCount, d.matrix);
       const v = 0.8 + 0.35 * hash(i, salt + 8);
       this.color.setRGB(0.36 * v, 0.27 * v, 0.17 * v);
+      const f = fresh * (0.5 + 0.5 * hash(i, salt + 9));
+      if (f > 0) this.color.lerp(this.peeled.setRGB(PEELED_WOOD_COLOR[0] * v, PEELED_WOOD_COLOR[1] * v, PEELED_WOOD_COLOR[2] * v), f);
       this.logs.setColorAt(this.logCount, this.color);
       this.logCount++;
     }
@@ -146,7 +154,8 @@ export class RockView {
   /** Stones of a buried rock pile showing where erosion has laid its cobble layer bare again. */
   private exposedCobbles(i: number, n: number): number {
     const w = this.world;
-    const cobble = w.soil.topFrac(i, COBBLE);
+    w.soil.surfaceFracs(i, VISIBLE_DEPTH, this.surface);
+    const cobble = this.surface[COBBLE];
     if (cobble < 0.25 || n >= MAX_ROCKS) return n;
     const { width: W, height: H } = w;
     const dx = w.params.dx;

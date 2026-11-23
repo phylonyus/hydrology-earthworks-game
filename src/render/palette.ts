@@ -53,6 +53,10 @@ export const SNAG: RGB = [0.52, 0.49, 0.45];
 
 /** Bark and broken branches matting the ground under woody debris. */
 export const WOOD_DEBRIS_COLOR: RGB = [0.33, 0.25, 0.17];
+/** Mud a beaver has just packed into its dam: dark and wet. */
+export const FRESH_MUD_COLOR: RGB = [0.2, 0.14, 0.09];
+/** A stick a beaver has just peeled of its bark: pale wood. */
+export const PEELED_WOOD_COLOR: RGB = [0.86, 0.76, 0.56];
 /** Cobbles of a buried rock pile, as they show in a cut bank or once re-exposed. */
 export const COBBLE_COLOR: RGB = [0.5, 0.49, 0.46];
 /** Humus: dark brown. A few percent organic matter visibly darkens a soil. */

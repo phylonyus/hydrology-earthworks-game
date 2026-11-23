@@ -1,5 +1,5 @@
 import { fbm, makeNoise2D } from "./noise";
-import type { PerClass } from "./params";
+import { type PerClass, withStones } from "./params";
 import { inletAcross } from "./terrain";
 import type { World } from "./world";
 
@@ -75,6 +75,7 @@ export function generatePeatland(world: World, seed: number): WetlandLayout {
   const H = world.height;
   const noise = makeNoise2D(seed);
   const noise2 = makeNoise2D(seed + 31);
+  const stones = stoniness(seed);
   const plain = (x: number, y: number) => 3 * (1 - y / (H - 1)) + 0.5 * fbm(noise2, x / 70, y / 70, 3);
   const axis = (y: number) => W * 0.3 + W * 0.07 * Math.sin((y / H) * Math.PI * 1.6 + 0.4) + W * 0.03 * fbm(noise, y / 40, 4.1, 2);
   const bog = { x: W * 0.68, y: H * 0.45, rx: W * 0.22, ry: H * 0.3 };
@@ -146,7 +147,8 @@ export function generatePeatland(world: World, seed: number): WetlandLayout {
       const top = Math.min(ground, streamBed, ditchBed);
       const bed = tillTop - 5 - 1.5 * fbm(noise2, x / 40 + 9, y / 40, 2);
       const mineralTop = Math.min(tillTop, top);
-      const layers: Array<[number, Texture]> = [[mineralTop, esker > 0.3 ? ESKER_SAND : TILL]];
+      const s = stones(x, y);
+      const layers: Array<[number, Texture]> = [[mineralTop, esker > 0.3 ? withStones(ESKER_SAND, 0.1 + 0.5 * s) : withStones(TILL, 0.05 + 0.6 * s)]];
       if (gyttja > 0) {
         layers.push([top, GYTTJA]);
       } else if (mineralTop < top) {
@@ -155,7 +157,7 @@ export function generatePeatland(world: World, seed: number): WetlandLayout {
         layers.push([top, BOG_PEAT]);
       } else if (zone === "stream") {
         layers[0][0] = top - 0.3;
-        layers.push([top, STREAM_SAND]);
+        layers.push([top, withStones(STREAM_SAND, 0.5 * s)]);
       } else if (zone !== "pond") {
         layers[0][0] = top - 0.25;
         layers.push([top, FOREST_SOIL]);
@@ -179,6 +181,13 @@ const MEADOW_SOIL: Texture = [0.2, 0.52, 0.22, 0.06, 0];
 /** Marsh muck: silt and clay thick with half-rotted plants. */
 const MUCK: Texture = [0.08, 0.37, 0.25, 0.3, 0];
 const CHANNEL_GRAVEL: Texture = [0.7, 0.15, 0.05, 0, 0.1];
+/** Outwash: sand and gravel the glaciers' meltwater spread along the valley floor. */
+const OUTWASH: Texture = [0.75, 0.18, 0.07, 0, 0];
+/** Patchy stoniness, 0 to about 0.4: where a glacier dumped boulders, an old bar left gravel. */
+function stoniness(seed: number): (x: number, y: number) => number {
+  const noise = makeNoise2D(seed + 4111);
+  return (x, y) => Math.max(0, 0.45 * fbm(noise, x / 10, y / 10, 3));
+}
 /** Terrace soil: older, sandier alluvium. */
 const TERRACE_SOIL: Texture = [0.45, 0.38, 0.13, 0.04, 0];
 
@@ -194,6 +203,7 @@ export function generateMarsh(world: World, seed: number): WetlandLayout {
   const H = world.height;
   const noise = makeNoise2D(seed);
   const noise2 = makeNoise2D(seed + 77);
+  const stones = stoniness(seed);
   const plain = (x: number, y: number) => 2.5 * (1 - y / (H - 1)) + 0.25 * fbm(noise2, x / 40, y / 40, 3);
   // The straightened river: nearly straight, with only the faintest wiggle left.
   const axis = (y: number) => W * 0.4 + 2 * Math.sin(y / 23);
@@ -250,7 +260,7 @@ export function generateMarsh(world: World, seed: number): WetlandLayout {
         const bank = smooth((halfWidth + 1.5 - d) / 1.5);
         top = base - incision * bank;
         if (d < halfWidth) {
-          surface = CHANNEL_GRAVEL;
+          surface = withStones(CHANNEL_GRAVEL, 0.1 + 0.5 * stones(x, y));
           zone = "stream";
         }
       } else if (d < halfWidth + 6) {
@@ -258,7 +268,7 @@ export function generateMarsh(world: World, seed: number): WetlandLayout {
         zone = "levee";
       }
       const bed = top - 7 - 1.2 * fbm(noise2, x / 35 + 4, y / 35, 2);
-      const soilTop = top - (surface === CHANNEL_GRAVEL ? 0.4 : surfaceOrganic ? 0.35 : 0.3);
+      const soilTop = top - (zone === "stream" ? 0.4 : surfaceOrganic ? 0.35 : 0.3);
       // Overbank silts with clay bands below.
       const layers: Array<[number, Texture]> = [];
       for (let z = bed + 1.2; z < soilTop; z += 1.2) {
@@ -292,6 +302,7 @@ export function generateBeaverValley(world: World, seed: number): WetlandLayout 
   const H = world.height;
   const noise = makeNoise2D(seed);
   const noise2 = makeNoise2D(seed + 53);
+  const stones = stoniness(seed);
   const pinch = (y: number) => NARROWS.reduce((a, f) => a + Math.exp(-(((y - f * H) / 9) ** 2)), 0);
   // The floor: flat basins, stepping down at each narrows over a riffle.
   const floor = (y: number) =>
@@ -322,17 +333,21 @@ export function generateBeaverValley(world: World, seed: number): WetlandLayout 
         const bank = smooth((halfWidth + 1.2 - d) / 1.2);
         ground = Math.min(ground, z0 - (0.6 + bend) * bank);
         if (d < halfWidth) {
-          surface = CHANNEL_GRAVEL;
+          surface = withStones(CHANNEL_GRAVEL, 0.15 + 0.5 * stones(x, y));
           zone = "stream";
         }
       }
       const bed = ground - 6 - fbm(noise2, x / 35 + 7, y / 35, 2);
       const soilTop = ground - 0.3;
+      const s = stones(x, y);
+      const till = withStones(TILL, 0.1 + 0.6 * s);
+      // Under the meadow, silt over a bed of outwash gravel over the till.
       const layers: Array<[number, Texture]> =
         zone === "upland"
-          ? [[soilTop, TILL]]
+          ? [[soilTop, till]]
           : [
-              [Math.min(soilTop, z0 - 2), TILL],
+              [Math.min(soilTop, z0 - 2.2), till],
+              [Math.min(soilTop, z0 - 1.5), withStones(OUTWASH, 0.25 + 0.5 * s)],
               [soilTop, ALLUVIAL_SILT],
             ];
       layers.push([ground, surface]);

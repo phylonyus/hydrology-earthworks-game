@@ -1,7 +1,7 @@
 import { AXIS_WIDTH, DIAG_WIDTH } from "../sim/flow";
 import type { HydrologySolver } from "../sim/hydrology";
-import { ARMOR_THICKNESS, fillRock } from "../sim/erosion";
-import { GRAIN_CLASSES } from "../sim/params";
+import { ACTIVE_DEPTH, ARMOR_THICKNESS, fillRock } from "../sim/erosion";
+import { COBBLE, GRAIN_CLASSES } from "../sim/params";
 import type { World } from "../sim/world";
 import { CELL_FIELDS, F, flowKernels, S, WORKGROUP } from "./flowKernels.wgsl";
 
@@ -16,7 +16,7 @@ const STATE_WORDS = 16;
 const PARAM_BYTES = 256;
 /** Fields derived from the soil, rock and plants: refreshed for cells the CPU changes. */
 const SOIL_FIELDS = [
-  F.BED, F.ROCK, F.PHI, F.PORE_N, F.FILL, F.WOOD, F.PLANT, F.INFIL, F.CAP, F.COVER, F.SOIL, F.TOP_THICK,
+  F.BED, F.ROCK, F.PHI, F.PORE_N, F.FILL, F.WOOD, F.PLANT, F.INFIL, F.CAP, F.COVER, F.SOIL, F.TOP_THICK, F.STRIP_STONES,
   ...Array.from({ length: G }, (_, k) => F.TOP_FRAC + k),
 ];
 /** Per-download tallies, cleared after each download (PEAK through FILLED are contiguous). */
@@ -56,6 +56,7 @@ export interface GpuAdvance {
  * `download` to copy the results back into the world.
  */
 export class GpuFlow {
+  private readonly surface = new Float64Array(G);
   private readonly cells: GPUBuffer;
   private readonly faces: GPUBuffer;
   private readonly facesPrev: GPUBuffer;
@@ -168,9 +169,10 @@ export class GpuFlow {
     c[F.CAP * N + i] = w.moistureCapacityAt(i);
     c[F.COVER * N + i] = w.cover[i];
     c[F.SOIL * N + i] = w.soil.total[i];
-    const top = w.soil.topSlot(i);
-    c[F.TOP_THICK * N + i] = top >= 0 ? w.soil.thick[top] : 0;
-    for (let k = 0; k < G; k++) c[(F.TOP_FRAC + k) * N + i] = w.soil.topFrac(i, k);
+    // The bed surface the flow works on (its top ACTIVE_DEPTH), whose stones armour it.
+    c[F.TOP_THICK * N + i] = w.soil.surfaceFracs(i, ACTIVE_DEPTH, this.surface);
+    for (let k = 0; k < G; k++) c[(F.TOP_FRAC + k) * N + i] = this.surface[k];
+    c[F.STRIP_STONES * N + i] = w.soil.stripFrac(i, COBBLE);
   }
 
   /**
@@ -366,7 +368,11 @@ export class GpuFlow {
     for (let i = 0; i < N; i++) {
       let eroded = 0;
       for (let k = 0; k < G; k++) eroded += c[(F.ERODED + k) * N + i];
-      if (eroded > 0) w.soil.remove(i, eroded, null);
+      // Stones left behind as the soil washed out from round them, unless a flood moved them too.
+      if (eroded > 0) {
+        if (c[(F.ERODED + COBBLE) * N + i] > 0) w.soil.remove(i, eroded, null);
+        else w.soil.winnow(i, eroded, COBBLE, null, epoch);
+      }
       let dep = 0;
       for (let k = 0; k < G; k++) dep += amounts[k] = c[(F.DEPOSITED + k) * N + i];
       if (dep > 0) w.soil.deposit(i, amounts, epoch);

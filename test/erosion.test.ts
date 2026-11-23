@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { makeRng } from "../src/sim/noise";
-import { CLAY, COBBLE, GRAIN_CLASSES, SAND } from "../src/sim/params";
+import { bedCriticalShear } from "../src/sim/erosion";
+import { CLAY, COBBLE, defaultParams, GRAIN_CLASSES, type PerClass, SAND, withStones } from "../src/sim/params";
 import { Simulation } from "../src/sim/simulation";
 import { TREE } from "../src/sim/vegetation";
 import type { World } from "../src/sim/world";
@@ -166,6 +167,55 @@ describe("erosion and deposition", () => {
     const sedimentIn = sim.hydrology.budget.sedimentIn;
     const out = sim.flow.outflow.sediment.reduce((a, b) => a + b, 0);
     expect(relErr(w.totalSediment(), before + cobbles + sedimentIn - out)).toBeLessThan(1e-3);
+  });
+
+  it("stones scattered through soil don't hold it; a pavement of them does", () => {
+    const tc = defaultParams().criticalShear;
+    const loam: PerClass = [0.45, 0.35, 0.2, 0, 0];
+    const fines = bedCriticalShear(loam, tc);
+    expect(bedCriticalShear(withStones(loam, 0.15), tc)).toBeCloseTo(fines);
+    expect(bedCriticalShear(withStones(loam, 0.45), tc)).toBeGreaterThan(fines * 5);
+    expect(bedCriticalShear(withStones(loam, 0.8), tc)).toBeCloseTo(tc[COBBLE]);
+  });
+
+  it("a spill cutting down stops at a gravel bed and spreads along it instead", { timeout: 120_000 }, () => {
+    const LOAM: PerClass = [0.45, 0.35, 0.2, 0, 0];
+    const run = (gravel: boolean) => {
+      const N = 40;
+      const rng = makeRng(3);
+      const w = makeWorld(N, N, (_x, y) => 0.05 * (N - y) + 0.01 * rng(), {}, LOAM, 1.5);
+      if (gravel) {
+        // 0.4 m of loam over a 0.3 m bed of gravel, over more loam.
+        for (let i = 0; i < w.cells; i++) {
+          w.soil.remove(i, 0.7, null);
+          w.soil.pushLayer(i, 0.3, withStones(LOAM, 0.4), 0);
+          w.soil.pushLayer(i, 0.4, LOAM, 0);
+        }
+      }
+      w.openEdges.south = true;
+      w.sources = [{ x: 20, y: 3, rate: 0.5 }];
+      const z0 = Float32Array.from({ length: w.cells }, (_, i) => w.ground(i));
+      new Simulation(w).advance(3 * 3600);
+      let deepest = 0;
+      let wide = 0;
+      for (let y = 5; y < N - 4; y++) {
+        for (let x = 1; x < N - 1; x++) {
+          const d = z0[w.index(x, y)] - w.ground(w.index(x, y));
+          deepest = Math.max(deepest, d);
+          if (d > 0.2) wide++;
+        }
+      }
+      return { deepest, wide };
+    };
+    const loam = run(false);
+    const gravel = run(true);
+    // Plain loam: a slot cut on down toward the bedrock (measured: 1.12 m).
+    expect(loam.deepest).toBeGreaterThan(0.9);
+    // Over gravel the stones left behind armour the bed, so the cut stops near it (0.72 m) and
+    // the water works sideways instead: no narrower a cut for all that.
+    expect(gravel.deepest).toBeLessThan(0.8);
+    expect(gravel.deepest).toBeLessThan(loam.deepest * 0.75);
+    expect(gravel.wide).toBeGreaterThanOrEqual(loam.wide);
   });
 
   it("a porous rock dam ponds water upstream and still leaks", () => {

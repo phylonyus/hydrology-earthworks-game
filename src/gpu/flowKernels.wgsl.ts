@@ -1,3 +1,4 @@
+import { ARMOR_FULL, ARMOR_START } from "../sim/erosion";
 /**
  * WGSL compute kernels for the wet clock: a GPU port of HydrologySolver.step (surface exchange),
  * FlowSolver (local inertial flow on axis faces and diagonals, outflow limiting, sediment
@@ -34,8 +35,9 @@ export const F = {
   ERODED: 27, // ×G: material eroded per class since the last download
   DEPOSITED: 32, // ×G: material deposited on the soil per class
   FILLED: 37, // ×G: material strained into rock voids per class
+  STRIP_STONES: 42, // cobble share of the soil the flow washes out next (under any lag of stones)
 } as const;
-export const CELL_FIELDS = 42;
+export const CELL_FIELDS = 43;
 
 /** Indices into the state buffer (u32 words). */
 export const S = {
@@ -50,6 +52,7 @@ export const S = {
 export const WORKGROUP = 64;
 
 export function flowKernels(G: number): string {
+  const C = G - 1; // cobbles
   return /* wgsl */ `
 struct Params {
   W: u32, H: u32, N: u32, nSources: u32,
@@ -616,19 +619,45 @@ fn erode(@builtin(global_invocation_id) id: vec3<u32>) {
   var eroded = 0.0;
   let soil = cf(${F.SOIL}u, i);
   if (!armored && soil > 0.0 && (tau > minTauC || plungeP > 0.0)) {
-    var tauC = cf(${F.COVER}u, i) * P.vegCohesion;
-    for (var k = 0u; k < G; k++) { tauC += topFrac(i, k) * tauCrit(k); }
-    let resist = 1.0 - 0.9 * topFrac(i, ${G - 1}u);
+    // The bed surface's finer soil sets the threshold, rising to the stones' own as they armour it.
+    let fc = topFrac(i, ${C}u);
+    let fines = 1.0 - fc;
+    var tauF = tauCrit(${C}u);
+    if (fines > 1e-6) {
+      tauF = 0.0;
+      for (var k = 0u; k < ${C}u; k++) { tauF += topFrac(i, k) * tauCrit(k); }
+      tauF /= fines;
+    }
+    let u = clamp((fc - ${ARMOR_START}) / ${ARMOR_FULL - ARMOR_START}, 0.0, 1.0);
+    let arm = u * u * (3.0 - 2.0 * u);
+    let tauC = cf(${F.COVER}u, i) * P.vegCohesion + tauF + arm * (tauCrit(${C}u) - tauF);
+    let resist = 1.0 - 0.9 * arm;
     var e = (P.erodibility * max(0.0, tau - tauC) + P.plungeErodibility * plungeP * resist) * stepDt;
     e = min(min(e, P.maxChange), soil);
+    let moveStones = tau > tauCrit(${C}u);
+    if (!moveStones && fines <= 1e-6) { e = 0.0; }
     if (e > 0.0) {
-      for (var k = 0u; k < G; k++) {
-        let a = e * topFrac(i, k);
-        sed[i * G + k] += a;
-        setCf(${F.ERODED}u + k, i, cf(${F.ERODED}u + k, i) + a);
+      let d = max(cf(${F.TOP_THICK}u, i), 1e-4);
+      if (moveStones) {
+        for (var k = 0u; k < G; k++) {
+          let a = e * topFrac(i, k);
+          sed[i * G + k] += a;
+          setCf(${F.ERODED}u + k, i, cf(${F.ERODED}u + k, i) + a);
+        }
+      } else {
+        // The finer soil washes out; the stones stay, gathering on the surface as it goes down.
+        for (var k = 0u; k < ${C}u; k++) {
+          let a = e * topFrac(i, k) / fines;
+          sed[i * G + k] += a;
+          setCf(${F.ERODED}u + k, i, cf(${F.ERODED}u + k, i) + a);
+        }
+        let fc2 = min(1.0, fc + e * cf(${F.STRIP_STONES}u, i) / d);
+        let scale = (1.0 - fc2) / fines;
+        for (var k = 0u; k < ${C}u; k++) { setCf(${F.TOP_FRAC}u + k, i, topFrac(i, k) * scale); }
+        setCf(${F.TOP_FRAC}u + ${C}u, i, fc2);
       }
       setCf(${F.SOIL}u, i, soil - e);
-      setCf(${F.TOP_THICK}u, i, max(0.0, cf(${F.TOP_THICK}u, i) - e));
+      setCf(${F.TOP_THICK}u, i, min(d, soil - e));
       setCf(${F.BED}u, i, cf(${F.BED}u, i) - e);
       eroded = e;
     }

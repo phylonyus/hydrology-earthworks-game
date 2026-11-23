@@ -127,6 +127,7 @@ describe("Beavers", () => {
     for (let d = 0; d < 6; d++) {
       for (let k = 0; k < DAY / STEP; k++) {
         const before = snapshot();
+        const was = new Map(c.dam.map((j) => [j, w.ground(j)]));
         const length = c.dam.length;
         sim.dryStep(STEP);
         if (c.dam.length !== length || snapshot().some((g, i) => Math.abs(g - before[i]) > 1e-3)) {
@@ -137,6 +138,13 @@ describe("Beavers", () => {
           expect(hour).toBeLessThan(21 + (2 * STEP) / 3600);
           // Carried on by at most a cell (and the one between, on a bend) at each end.
           expect(c.dam.length - length).toBeLessThanOrEqual(4);
+          // Tonight's work shows as fresh, and has weathered a week on.
+          const worked = c.dam.filter((j, k) => w.ground(j) - (was.get(j) ?? c.damBase[k]) > 1e-3);
+          expect(worked.length).toBeGreaterThan(0);
+          for (const j of worked) {
+            expect(beavers.freshness(j, sim.time)).toBe(1);
+            expect(beavers.freshness(j, sim.time + 7 * DAY)).toBe(0);
+          }
         }
       }
     }

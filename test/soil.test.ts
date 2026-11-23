@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GRAIN_CLASSES, ORGANIC } from "../src/sim/params";
+import { COBBLE, GRAIN_CLASSES, ORGANIC, SAND } from "../src/sim/params";
 import { SoilLayers, TOPSOIL_DEPTH } from "../src/sim/soil";
 
 describe("SoilLayers", () => {
@@ -25,6 +25,29 @@ describe("SoilLayers", () => {
     expect(out[0]).toBeCloseTo(0.1);
     expect(s.count[0]).toBe(1);
     expect(s.total[0]).toBeCloseTo(0.4);
+  });
+
+  it("winnows: washes the fines out and leaves the stones behind as a lag on top", () => {
+    const s = new SoilLayers(1, 6);
+    s.pushLayer(0, 1, [0.4, 0.3, 0.1, 0, 0.2], 0);
+    const out = new Float64Array(GRAIN_CLASSES);
+    // 0.4 m of fines goes from the top 0.5 m, whose 0.1 m of stones stay.
+    expect(s.winnow(0, 0.4, COBBLE, out, 1)).toBeCloseTo(0.4);
+    expect(out[COBBLE]).toBe(0);
+    expect(out[SAND] + out[1] + out[2]).toBeCloseTo(0.4);
+    expect(s.total[0]).toBeCloseTo(0.6);
+    expect(s.count[0]).toBe(2);
+    expect(s.topFrac(0, COBBLE)).toBe(1);
+    expect(s.thick[1]).toBeCloseTo(0.1);
+    // More washing works under the lag, which stays one layer on top and thickens.
+    s.winnow(0, 0.2, COBBLE, out, 2);
+    expect(s.count[0]).toBe(2);
+    expect(s.thick[1]).toBeCloseTo(0.15);
+    expect(s.total[0]).toBeCloseTo(0.4);
+    // The surface the flow works on is mostly stones now.
+    const f = new Float64Array(GRAIN_CLASSES);
+    expect(s.surfaceFracs(0, 0.2, f)).toBeCloseTo(0.2);
+    expect(f[COBBLE]).toBeCloseTo((0.15 + 0.05 * 0.2) / 0.2);
   });
 
   it("never removes more than exists", () => {

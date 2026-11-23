@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { ARMOR_THICKNESS } from "../sim/erosion";
 import { RECHARGE_MEMORY } from "../sim/groundwater";
 import { GRAIN_CLASSES, ORGANIC } from "../sim/params";
+import { VISIBLE_DEPTH } from "../sim/soil";
 import type { World } from "../sim/world";
 import { bsplineGlsl, displaceByHeightfield, HeightTexture, makeGridGeometry } from "./heightfieldGeometry";
 import type { Simulation } from "../sim/simulation";
@@ -18,6 +19,7 @@ import {
   SEDGE_GREEN,
   ROCK_COLOR,
   WOOD_DEBRIS_COLOR,
+  FRESH_MUD_COLOR,
   type RGB,
   sequentialColor,
   soilColor,
@@ -125,6 +127,7 @@ export class TerrainView {
   private readonly tmp2: RGB = [0, 0, 0];
   private readonly contourUniform = { value: 0 };
   private readonly fillFrac = new Float64Array(GRAIN_CLASSES);
+  private readonly surfaceFrac = new Float64Array(GRAIN_CLASSES);
 
   constructor(
     private readonly world: World,
@@ -169,13 +172,16 @@ export class TerrainView {
     const soil = w.soil;
     const G = GRAIN_CLASSES;
     const veg = this.sim.vegetation;
+    const beavers = this.sim.beavers;
+    const now = this.sim.time;
     const grassMax = PLANT_TYPES[GRASS].maxBiomass;
     const occ = (k: number, i: number) => veg.biomass[k][i] / PLANT_TYPES[k].maxBiomass;
 
     for (let i = 0; i < w.cells; i++) {
-      const s = soil.topSlot(i);
-      if (s >= 0) soilColor(soil.frac, s * G, base);
-      else base[0] = base[1] = base[2] = 0.38;
+      if (soil.count[i] > 0) {
+        soil.surfaceFracs(i, VISIBLE_DEPTH, this.surfaceFrac);
+        soilColor(this.surfaceFrac, 0, base);
+      } else base[0] = base[1] = base[2] = 0.38;
 
       // Grass layer (green while growing, straw when dormant), then shade under shrubs and trees.
       // sqrt: even a thin desert flush should read on the ground.
@@ -219,6 +225,9 @@ export class TerrainView {
         base[1] += (ROCK_COLOR[1] + (WOOD_DEBRIS_COLOR[1] - ROCK_COLOR[1]) * s - base[1]) * t;
         base[2] += (ROCK_COLOR[2] + (WOOD_DEBRIS_COLOR[2] - ROCK_COLOR[2]) * s - base[2]) * t;
       }
+      // The beavers' work of the last few nights: fresh wet mud, so a new stretch of dam stands out.
+      const fresh = beavers.freshness(i, now);
+      if (fresh > 0) mix(base, FRESH_MUD_COLOR[0], FRESH_MUD_COLOR[1], FRESH_MUD_COLOR[2], 0.8 * fresh);
 
       // Damp soil darkens (plants hide it).
       const wet = (w.water[i] > dry ? 1 : Math.min(1, w.moisture[i] / moistCap)) * (1 - 0.7 * cov);
