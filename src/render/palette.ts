@@ -44,6 +44,8 @@ export const PLANT_COLORS: readonly RGB[] = [
 
 /** Black spruce: blue-black needles. */
 export const SPRUCE: RGB = [0.13, 0.27, 0.22];
+/** Sagebrush: silvery grey-green. */
+export const SAGEBRUSH: RGB = [0.53, 0.6, 0.44];
 /** Leatherleaf and Labrador tea: bronze-green evergreen leaves. */
 export const BOG_SHRUB_LEAF: RGB = [0.5, 0.45, 0.26];
 /** A sphagnum lawn: yellow-green to red. */

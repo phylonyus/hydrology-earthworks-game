@@ -2,6 +2,8 @@ import type { Simulation } from "./simulation";
 import { ORGANIC } from "./params";
 import { GRASS, PLANT_TYPES } from "./vegetation";
 
+const DAY = 86400;
+
 /**
  * Restoration scoreboard, in the spirit of the design doc: how much is alive compared with
  * the start, whether the water table is rising, how much water soaked in to recharge it, and
@@ -20,6 +22,8 @@ export class Metrics {
   /** Peat on the map (m³), now and at the start. */
   peat = 0;
   peatStart = 0;
+  /** Peat on the map once a day since the start (m³), oldest first. */
+  private readonly peatDaily: number[] = [];
   /** Living biomass per plant type now (kg). */
   readonly byType: number[] = PLANT_TYPES.map(() => 0);
   /** Living biomass per plant type at the start (kg). */
@@ -39,12 +43,35 @@ export class Metrics {
   humus = 0;
   /** Topsoil organic fraction at the start. */
   humusStart = 0;
+  /**
+   * Over the project area (Scenario.focus), when there is one: mean depth to the water table
+   * (m, 0 where it stands at or above the ground), and per plant type the mean cover (occupancy,
+   * 0..1) and biomass (kg); now and at the start.
+   */
+  focusDepth = 0;
+  focusDepthStart = 0;
+  readonly focusCover: number[] = PLANT_TYPES.map(() => 0);
+  readonly focusCoverStart: number[] = PLANT_TYPES.map(() => 0);
+  readonly focusKg: number[] = PLANT_TYPES.map(() => 0);
+  readonly focusKgStart: number[] = PLANT_TYPES.map(() => 0);
+  private readonly focusCells: number[] = [];
+  /** Simulation time at the baseline (s). */
+  private startTime = 0;
   private headStart = 0;
   private rechargeStart = 0;
   private soilLostStart = 0;
 
-  constructor(private readonly sim: Simulation) {
+  constructor(
+    private readonly sim: Simulation,
+    focus: Uint8Array | null = null,
+  ) {
+    if (focus) for (let i = 0; i < focus.length; i++) if (focus[i]) this.focusCells.push(i);
     this.reset();
+  }
+
+  /** Whether the goals have a project area to measure. */
+  get hasFocus(): boolean {
+    return this.focusCells.length > 0;
   }
 
   /** Make the current state the baseline (e.g. once the map has settled after warm-up). */
@@ -56,8 +83,15 @@ export class Metrics {
     this.soilLostStart = this.netExport();
     this.humusStart = this.meanHumus();
     this.peatStart = this.peatVolume();
+    this.startTime = this.sim.time;
+    this.peatDaily.length = 0;
     this.update();
-    for (let k = 0; k < PLANT_TYPES.length; k++) this.byTypeStart[k] = this.byType[k];
+    for (let k = 0; k < PLANT_TYPES.length; k++) {
+      this.byTypeStart[k] = this.byType[k];
+      this.focusCoverStart[k] = this.focusCover[k];
+      this.focusKgStart[k] = this.focusKg[k];
+    }
+    this.focusDepthStart = this.focusDepth;
   }
 
   update(): void {
@@ -74,6 +108,37 @@ export class Metrics {
     this.cover = cover / world.cells;
     this.humus = this.meanHumus();
     this.peat = this.peatVolume();
+    this.updateFocus();
+    // A sample per day (the dry clock steps a day at a time; the wet clock many times a day).
+    while (this.peatDaily.length <= (this.sim.time - this.startTime) / DAY) this.peatDaily.push(this.peat);
+  }
+
+  /** Change in peat over the last `days` (m³), or NaN until there is that much history. */
+  peatChange(days: number): number {
+    const n = this.peatDaily.length;
+    return n > days ? this.peat - this.peatDaily[n - 1 - days] : NaN;
+  }
+
+  private updateFocus(): void {
+    const cells = this.focusCells;
+    if (cells.length === 0) return;
+    const { world, groundwater, vegetation } = this.sim;
+    const area = world.params.dx * world.params.dx;
+    let depth = 0;
+    for (const i of cells) depth += Math.max(0, groundwater.depthToWater(i));
+    this.focusDepth = depth / cells.length;
+    for (let k = 0; k < PLANT_TYPES.length; k++) {
+      const b = vegetation.biomass[k];
+      const full = PLANT_TYPES[k].maxBiomass;
+      let cover = 0;
+      let kg = 0;
+      for (const i of cells) {
+        cover += Math.min(1, b[i] / full);
+        kg += b[i];
+      }
+      this.focusCover[k] = cover / cells.length;
+      this.focusKg[k] = kg * area;
+    }
   }
 
   /** Peat volume (m³): organic layers at the top of the soil, as vegetation last measured them. */

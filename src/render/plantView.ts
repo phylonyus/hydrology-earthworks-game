@@ -22,7 +22,7 @@ import {
 import { BOG_SHRUB, CATTAIL, CONIFER, LATE_TREE, PLANT_TYPES, SHRUB, TREE, TREES, type Vegetation, WILLOW } from "../sim/vegetation";
 import type { World } from "../sim/world";
 import { sceneX, sceneZ } from "./heightfieldGeometry";
-import { BOG_SHRUB_LEAF, CANOPY, LATE_CANOPY, REED, REED_HEAD, SNAG, SPRUCE, VEG_DRY, VEG_LUSH, WILLOW_LEAF } from "./palette";
+import { BOG_SHRUB_LEAF, CANOPY, LATE_CANOPY, REED, REED_HEAD, SAGEBRUSH, SNAG, SPRUCE, VEG_DRY, VEG_LUSH, WILLOW_LEAF } from "./palette";
 
 /** Kinds sharing the shrub spots, in stacking order. */
 const SHRUB_KINDS = [SHRUB, WILLOW, BOG_SHRUB];
@@ -316,6 +316,8 @@ export class PlantView {
     const kinds = SHRUB_KINDS.length;
     let shrubs = 0;
     let willows = 0;
+    // Sagebrush is silver whatever the weather; creosote and saltbush green up after rain.
+    const sage = veg.flora[SHRUB]?.includes("sagebrush") ?? false;
     for (let sy = 0; sy * SLOT < w.height; sy++) {
       for (let sx = 0; sx * SLOT < w.width; sx++) {
         const s = spotAt(w, sx, sy, SHRUB_SALT);
@@ -344,6 +346,9 @@ export class PlantView {
           // Knee-high, bronze-green evergreen hummocks.
           this.stand(s, bogShrubWidth(kg) * spread, bogShrubHeight(kg) / 0.7);
           this.color.setRGB(BOG_SHRUB_LEAF[0] * v, BOG_SHRUB_LEAF[1] * v, BOG_SHRUB_LEAF[2] * v, THREE.SRGBColorSpace);
+        } else if (sage) {
+          this.stand(s, shrubWidth(kg) * spread, shrubHeight(kg) / 0.7);
+          this.color.setRGB(SAGEBRUSH[0] * v, SAGEBRUSH[1] * v, SAGEBRUSH[2] * v, THREE.SRGBColorSpace);
         } else {
           this.stand(s, shrubWidth(kg) * spread, shrubHeight(kg) / 0.7);
           // Desert shrubs read a touch greyer and brighter than the ground tint (sage-like).

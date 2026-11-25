@@ -27,6 +27,11 @@ export interface Scenario {
   sim: Simulation;
   weather: Weather;
   timeline: Timeline;
+  /**
+   * The project area (1 per cell): the meadow, floodplain or bog the restoration is about, where
+   * the goals are measured. Null where the goals are map-wide.
+   */
+  focus: Uint8Array | null;
 }
 
 const MAP_SIZE = 256;
@@ -56,7 +61,7 @@ export function buildScenario(kind: MapKind, seed: number): Scenario {
       return 0;
     });
     const timeline = new Timeline(sim, weather, new Climate(DESERT, seed, 170));
-    return { kind, world, sim, weather, timeline };
+    return { kind, world, sim, weather, timeline, focus: null };
   }
 
   if (kind === "peatland") {
@@ -90,7 +95,10 @@ export function buildScenario(kind: MapKind, seed: number): Scenario {
       return 0;
     });
     const timeline = new Timeline(sim, weather, new Climate(BOREAL, seed, 150));
-    return { kind, world, sim, weather, timeline };
+    // The drained bog beside the ditch.
+    const focus = zoneMask(L, ["bog"]);
+    for (let i = 0; i < focus.length; i++) if (near[i] >= 25) focus[i] = 0;
+    return { kind, world, sim, weather, timeline, focus };
   }
 
   if (kind === "beaver") {
@@ -98,17 +106,25 @@ export function buildScenario(kind: MapKind, seed: number): Scenario {
     settleWetland(sim, L);
     sim.vegetation.flora = MOUNTAIN_FLORA;
     const near = zoneDistance(L, world.width, "stream");
+    const springs = world.sources.filter((s) => !s.inlet);
+    /** Closeness to a spring, 1 at it to 0 beyond 7 cells. */
+    const seep = (i: number) => {
+      const x = i % world.width;
+      const y = (i - x) / world.width;
+      return Math.max(0, ...springs.map((s) => 1 - Math.hypot(x - s.x, y - s.y) / 7));
+    };
     sim.vegetation.initialise((type, i) => {
       const zone = L.zoneOf(i);
       const p = patch(i, 8);
       if (zone === "stream") return 0;
       if (zone === "meadow") {
-        // A willow carr along the creek, thinning out across the meadow.
-        const carr = Math.max(0, 1 - near[i] / 10);
-        if (type === WILLOW) return carr * 3 * (0.5 + 0.5 * p) + Math.max(0, p - 0.75) * 8;
-        if (type === SEDGE) return 0.5 * carr + 0.2 * p;
-        if (type === GRASS) return 0.3;
-        if (type === TREE) return Math.max(0, p - 0.7) * 10;
+        // Dry meadow: grass and sagebrush. Willows cling on only at the trench's lip, sedges
+        // only round the springs.
+        const wet = seep(i);
+        if (type === GRASS) return 0.25 * (0.7 + 0.3 * p);
+        if (type === SHRUB) return Math.max(0, p - 0.4) * 2.5 * (1 - wet);
+        if (type === WILLOW) return near[i] <= 2 ? Math.max(0, p - 0.35) * 3 : wet * Math.max(0, p - 0.5) * 4;
+        if (type === SEDGE) return 0.5 * wet;
         return 0;
       }
       // Slopes: aspen groves low down, spruce higher up.
@@ -119,7 +135,7 @@ export function buildScenario(kind: MapKind, seed: number): Scenario {
       return 0;
     });
     const timeline = new Timeline(sim, weather, new Climate(TEMPERATE, seed, 140));
-    return { kind, world, sim, weather, timeline };
+    return { kind, world, sim, weather, timeline, focus: zoneMask(L, ["meadow"]) };
   }
 
   if (kind === "marsh") {
@@ -158,7 +174,7 @@ export function buildScenario(kind: MapKind, seed: number): Scenario {
       }
     });
     const timeline = new Timeline(sim, weather, new Climate(TEMPERATE, seed, 120));
-    return { kind, world, sim, weather, timeline };
+    return { kind, world, sim, weather, timeline, focus: zoneMask(L, ["meadow", "oxbow", "backswamp"]) };
   }
 
   generateValley(world, valleyForSeed(seed));
@@ -170,7 +186,7 @@ export function buildScenario(kind: MapKind, seed: number): Scenario {
     return 0;
   });
   const timeline = new Timeline(sim, weather, new Climate(SEMI_ARID, seed, 120));
-  return { kind, world, sim, weather, timeline };
+  return { kind, world, sim, weather, timeline, focus: null };
 }
 
 /** Groundwater, ponds and wet peat for a wetland map, before plants go in. */
@@ -184,6 +200,13 @@ function settleWetland(sim: Simulation, L: WetlandLayout): void {
     // Peat starts moist (not brim-full: the excess would all drain down and flood the lowlands).
     if (w.soil.topFrac(i, 3) > 0.4) w.moisture[i] = 0.7 * w.moistureCapacityAt(i);
   }
+}
+
+/** 1 on cells of the given zones. */
+function zoneMask(L: WetlandLayout, zones: WetZone[]): Uint8Array {
+  const m = new Uint8Array(L.zone.length);
+  for (let i = 0; i < m.length; i++) if (zones.includes(L.zoneOf(i))) m[i] = 1;
+  return m;
 }
 
 function ditchDistance(L: WetlandLayout, W: number): Float32Array {

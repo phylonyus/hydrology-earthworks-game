@@ -97,7 +97,7 @@ class Session implements ToolTarget {
     this.markers = new Markers(this.world);
     this.section = new CrossSectionPanel(this.world, this.sim.groundwater, onSectionClosed);
     this.history = new EditHistory(this.world, this.sim.vegetation);
-    this.metrics = new Metrics(this.sim);
+    this.metrics = new Metrics(this.sim, scenario.focus);
     this.milestones = new Milestones(this.sim, this.metrics);
     this.goals = new Goals(BRIEFS[kind], this.sim, this.metrics);
     this.group.add(

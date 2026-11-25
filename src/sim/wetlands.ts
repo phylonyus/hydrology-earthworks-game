@@ -287,15 +287,19 @@ export function generateMarsh(world: World, seed: number): WetlandLayout {
 
 // --- Mountain beaver valley -----------------------------------------------------------------
 
-/** Rows (as fractions of the map) where spurs pinch the valley floor: natural dam sites. */
+/** Rows (as fractions of the map) where spurs pinch the valley floor. */
 const NARROWS = [0.2, 0.42, 0.64, 0.86];
+/** Dried-out meadow topsoil: its humus rotted away once the water table dropped. */
+const DRY_MEADOW_SOIL: Texture = [0.24, 0.53, 0.21, 0.02, 0];
 
 /**
- * A mountain valley made for beavers: a creek winding down a chain of broad, nearly flat
- * meadow basins, each closed at its foot by a narrows where spurs of the valley walls pinch the
- * floor and the creek drops over a riffle. Dam a narrows and the basin above floods into a
- * pond; deep pools on the bends give a family somewhere to start. Willow lines the creek, aspen
- * the lower slopes, spruce above, and springs at the foot of the walls feed side runs.
+ * A mountain valley that lost its beavers: a chain of broad meadow basins, each closed at its
+ * foot by a narrows where spurs of the valley walls pinch the floor. With no dams to hold it up,
+ * the creek has straightened and cut a trench two metres down through the meadow silts into the
+ * gravel beneath; the water table has dropped with it, and the meadows have dried out to grass
+ * and sagebrush. The creek's old winding course survives as faint swales across the meadows.
+ * Aspen and spruce still stand on the slopes, and springs at the foot of the walls keep a few
+ * wet patches going.
  */
 export function generateBeaverValley(world: World, seed: number): WetlandLayout {
   const W = world.width;
@@ -304,44 +308,50 @@ export function generateBeaverValley(world: World, seed: number): WetlandLayout 
   const noise2 = makeNoise2D(seed + 53);
   const stones = stoniness(seed);
   const pinch = (y: number) => NARROWS.reduce((a, f) => a + Math.exp(-(((y - f * H) / 9) ** 2)), 0);
-  // The floor: flat basins, stepping down at each narrows over a riffle.
+  // The floor: flat basins, stepping down at each narrows.
   const floor = (y: number) =>
     0.6 * (1 - y / (H - 1)) + NARROWS.reduce((a, f) => a + 0.8 * (1 - smooth((y - f * H) / 16 + 0.5)), 0);
   const halfFloor = (y: number) => W * (0.22 - 0.15 * Math.min(1, pinch(y)));
   const phase = seed * 1.7;
-  // The creek meanders across the basins and threads the middle of each narrows.
-  const axis = (y: number) => W / 2 + (halfFloor(y) - 6) * 0.6 * Math.sin(y / 19 + phase) + 3 * fbm(noise, y / 30, 2.2, 2);
+  // Where the creek used to wind across the basins, threading the middle of each narrows.
+  const oldAxis = (y: number) => W / 2 + (halfFloor(y) - 6) * 0.6 * Math.sin(y / 19 + phase) + 3 * fbm(noise, y / 30, 2.2, 2);
+  // The creek now: nearly straight down the middle, cut down into its trench.
+  const axis = (y: number) => W / 2 + 2 * Math.sin(y / 23 + phase);
+  const incision = 2;
+  const halfWidth = 1.5;
+  const bankWidth = 1;
   const pond = new Float32Array(world.cells).fill(-Infinity);
-  const L = layout(world, (_x, y) => floor(y) - 0.5, pond);
-  const halfWidth = 1.8;
+  // The water table has followed the creek down: about level with the trench's bed.
+  const L = layout(world, (_x, y) => floor(y) - incision - 0.1, pond);
 
   for (let y = 0; y < H; y++) {
     const cx = axis(y);
+    const ox = oldAxis(y);
     const hf = halfFloor(y);
     const z0 = floor(y);
-    // Pools scoured into the outsides of the bends.
-    const bend = Math.abs(Math.sin(y / 19 + phase)) > 0.9 && pinch(y) < 0.2 ? 0.6 : 0;
     for (let x = 0; x < W; x++) {
       const i = y * W + x;
       const fromMid = Math.abs(x - W / 2) - hf;
       const wall = smooth(fromMid / 40);
       let ground = z0 + 9 * wall * (0.85 + 0.3 * fbm(noise2, x / 40, y / 40, 3)) + 0.08 * fbm(noise, x / 5, y / 5, 2);
       let zone: WetZone = wall > 0.12 ? "upland" : "meadow";
-      let surface: Texture = wall > 0.12 ? FOREST_SOIL : MEADOW_SOIL;
+      let surface: Texture = wall > 0.12 ? FOREST_SOIL : DRY_MEADOW_SOIL;
+      // The old channel, long since abandoned: a shallow swale.
+      ground -= 0.3 * smooth((3 - Math.abs(x - ox)) / 2.5) * (1 - wall);
+      // The trench: steep cut banks down to a gravel bed.
       const d = Math.abs(x - cx);
-      if (d < halfWidth + 1.2) {
-        const bank = smooth((halfWidth + 1.2 - d) / 1.2);
-        ground = Math.min(ground, z0 - (0.6 + bend) * bank);
-        if (d < halfWidth) {
-          surface = withStones(CHANNEL_GRAVEL, 0.15 + 0.5 * stones(x, y));
-          zone = "stream";
-        }
+      if (d < halfWidth + bankWidth) {
+        const bank = smooth((halfWidth + bankWidth - d) / bankWidth);
+        ground = Math.min(ground, z0 - incision * bank);
+        zone = "stream";
+        if (d < halfWidth) surface = withStones(CHANNEL_GRAVEL, 0.15 + 0.5 * stones(x, y));
       }
       const bed = ground - 6 - fbm(noise2, x / 35 + 7, y / 35, 2);
       const soilTop = ground - 0.3;
       const s = stones(x, y);
       const till = withStones(TILL, 0.1 + 0.6 * s);
-      // Under the meadow, silt over a bed of outwash gravel over the till.
+      // Under the meadow, silt over a bed of outwash gravel over the till; the trench cuts
+      // through the silt into the gravel.
       const layers: Array<[number, Texture]> =
         zone === "upland"
           ? [[soilTop, till]]

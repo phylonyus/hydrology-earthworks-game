@@ -48,7 +48,8 @@ const MILESTONES: Milestone[] = [
     message: "🪵 Drowned trees stand as snags in the water: perches for herons and hawks.",
     reached: (s) => {
       let n = 0;
-      for (let i = 0; i < s.vegetation.snagStems.length; i++) n += s.vegetation.snagStems[i];
+      // Standing in water: trees that died of drought on a slope are another story.
+      for (let i = 0; i < s.vegetation.snagStems.length; i++) if (s.world.surfaceDepth(i) > 0.05) n += s.vegetation.snagStems[i];
       return n * s.world.params.dx * s.world.params.dx > 5;
     },
   },

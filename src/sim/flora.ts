@@ -61,12 +61,15 @@ export const MARSH_FLORA: Flora = [
   null,
 ];
 
-/** Mountain beaver meadows: willow carrs along the creek, aspen and spruce on the slopes. */
+/**
+ * Mountain beaver meadows: willow carrs along the creek, aspen and spruce on the slopes; dried
+ * out, sagebrush and dry grass.
+ */
 export const MOUNTAIN_FLORA: Flora = [
-  "tufted hairgrass",
+  "fescue & bluegrass",
   "beaked sedge",
   "cattail",
-  null,
+  "mountain big sagebrush",
   "Geyer willow",
   "quaking aspen",
   "Engelmann spruce",

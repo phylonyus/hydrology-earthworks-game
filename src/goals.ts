@@ -1,13 +1,13 @@
 import type { MapKind } from "./sim/maps";
 import type { Metrics } from "./sim/metrics";
 import type { Simulation } from "./sim/simulation";
-import { CATTAIL, CONIFER, MOSS, SEDGE, WILLOW } from "./sim/vegetation";
+import { CATTAIL, CONIFER, GRASS, MOSS, SEDGE, WILLOW } from "./sim/vegetation";
 
 /**
  * Each map's restoration project: the story of what went wrong with the land, and objectives
  * that say what healthy looks like. See "Restoration Scenarios Design.md". The targets are
- * first guesses, to tune by playing; the measures are map-wide stand-ins for the zone-scoped,
- * season-averaged ones the design calls for.
+ * first guesses, to tune by playing. Wetland maps measure over their project area (the meadow,
+ * floodplain or drained bog: Scenario.focus); the desert's measures are map-wide.
  */
 export interface Objective {
   label: string;
@@ -32,12 +32,48 @@ export interface Brief {
 export const HOLD = 30 * 86400;
 
 const signed = (v: number, digits: number) => (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(digits);
-const kgOf = (m: Metrics, ...types: number[]) => types.reduce((a, k) => a + m.byType[k], 0);
-const kgStart = (m: Metrics, ...types: number[]) => types.reduce((a, k) => a + m.byTypeStart[k], 0);
-/** Growth of these plant types to `factor` × their starting biomass. */
-function growth(label: string, hint: string, factor: number, ...types: number[]): Objective {
-  const ratio = (m: Metrics) => kgOf(m, ...types) / Math.max(1, kgStart(m, ...types));
-  return { label, hint, progress: (_s, m) => (ratio(m) - 1) / (factor - 1), reading: (_s, m) => `${ratio(m).toFixed(2)}× / ${factor}×` };
+/** The water table under the project area up to within `depth` (m) of the surface, on average. */
+function tableWithin(where: string, depth: number, hint: string): Objective {
+  return {
+    label: `Raise the water table ${where}`,
+    hint,
+    progress: (_s, m) => {
+      const span = m.focusDepthStart - depth;
+      if (span <= 0) return m.focusDepth <= depth ? 1 : 0;
+      return (m.focusDepthStart - m.focusDepth) / span;
+    },
+    reading: (_s, m) => `${m.focusDepth.toFixed(2)} / ${depth.toFixed(2)} m down`,
+  };
+}
+/** These plant types together cover at least `share` of the project area. */
+function coverAtLeast(label: string, hint: string, share: number, ...types: number[]): Objective {
+  const cover = (m: Metrics) => types.reduce((a, k) => a + m.focusCover[k], 0);
+  return {
+    label,
+    hint,
+    progress: (_s, m) => cover(m) / share,
+    reading: (_s, m) => `${(cover(m) * 100).toFixed(0)}% / ${(share * 100).toFixed(0)}%`,
+  };
+}
+const focusRatio = (m: Metrics, types: number[]) =>
+  types.reduce((a, k) => a + m.focusKg[k], 0) / Math.max(1, types.reduce((a, k) => a + m.focusKgStart[k], 0));
+/** These plant types grow to `factor` × their start in the project area. */
+function growthIn(label: string, hint: string, factor: number, ...types: number[]): Objective {
+  return {
+    label,
+    hint,
+    progress: (_s, m) => (focusRatio(m, types) - 1) / (factor - 1),
+    reading: (_s, m) => `${focusRatio(m, types).toFixed(2)}× / ${factor}×`,
+  };
+}
+/** These plant types fall to `factor` × their start in the project area. */
+function declineTo(label: string, hint: string, factor: number, ...types: number[]): Objective {
+  return {
+    label,
+    hint,
+    progress: (_s, m) => (1 - focusRatio(m, types)) / (1 - factor),
+    reading: (_s, m) => `${focusRatio(m, types).toFixed(2)}× / ${factor}×`,
+  };
 }
 function waterTable(rise: number, hint: string): Objective {
   return {
@@ -85,12 +121,19 @@ export const BRIEFS: Record<MapKind, Brief> = {
     name: "Beavers back to the valley",
     story:
       "Trappers took the last beavers from this valley over a century ago. With no dams to hold it back, the " +
-      "creek has been cutting down into its bed, the water table has sunk, and the wet meadows are drying " +
-      "out. Raise the creek back up onto its meadows, bring back the willows, and the beavers will come " +
-      "home and take over the work.",
+      "creek straightened and cut a trench two metres deep. The water table dropped with it, and the wet " +
+      "meadows of sedge and willow dried out to grass and sagebrush; you can still trace the creek's old " +
+      "winding course across them. Raise the creek back up onto its meadows, bring back the willows, and " +
+      "the beavers will come home and take over the work.",
     objectives: [
-      waterTable(0.3, "Leaky dams of wood and rock across the creek raise its bed and push water back out into the meadows."),
-      growth("Bring back the willows", "Willow cuttings take on wet ground; beavers eat willow and build with it.", 1.5, WILLOW),
+      tableWithin("in the meadows", 0.6, "Leaky dams of wood and rock across the trench raise the creek and push water back out into the meadows."),
+      coverAtLeast(
+        "Turn the meadows back to sedge",
+        "Sedges and rushes take over ground that stays wet; sagebrush and dry grass drown out.",
+        0.25,
+        SEDGE,
+      ),
+      growthIn("Bring back the willows", "Willow cuttings take on wet ground; beavers eat willow and build with it.", 2, WILLOW),
       {
         label: "Beavers settle and stay a year",
         hint: "Beavers move in where water lasts all year and willow or aspen grows nearby, and stay while their dam holds.",
@@ -110,8 +153,9 @@ export const BRIEFS: Record<MapKind, Brief> = {
       "old wet meadows. Only an oxbow lake and a backswamp hang on. Breach the levees and slow the river so " +
       "its floods spread out again, and the marsh will come back.",
     objectives: [
-      waterTable(0.3, "Floods spreading over the floodplain soak in and lift the water table under the meadows."),
-      growth("Grow back the marsh", "Cattails and sedges take over ground that stays wet through the growing season.", 2, CATTAIL, SEDGE),
+      tableWithin("on the floodplain", 0.3, "Plug the drains, and floods spreading over the floodplain soak in and lift the water table."),
+      coverAtLeast("Grow back the marsh", "Cattails and sedges take over ground that stays wet through the growing season.", 0.4, CATTAIL, SEDGE),
+      declineTo("Drown out the reed canarygrass", "The invading grass can't stand months of flooded roots.", 0.3, GRASS),
       soilTrapped(50, "Floods spreading out drop their silt on the floodplain, building the ground back up."),
     ],
   },
@@ -123,19 +167,17 @@ export const BRIEFS: Record<MapKind, Brief> = {
       "on rain alone: you can't bring water in, only stop it draining out. Dam the ditch and the moss will " +
       "come back.",
     objectives: [
-      waterTable(0.2, "Dams across the ditch, a series of them down its length, hold the rain in the peat."),
-      growth("Bring back the moss", "Sphagnum needs the water table within a hand's width of the surface.", 1.5, MOSS),
-      {
-        label: "Drown out the spruce",
-        hint: "Spruce on drained peat dies back once the bog stays wet.",
-        progress: (_s, m) => (1 - kgOf(m, CONIFER) / Math.max(1, kgStart(m, CONIFER))) / 0.3,
-        reading: (_s, m) => `${(kgOf(m, CONIFER) / Math.max(1, kgStart(m, CONIFER))).toFixed(2)}× / 0.7×`,
-      },
+      tableWithin("in the drained bog", 0.15, "Dams across the drains, a series of them down each, hold the rain in the peat."),
+      coverAtLeast("Bring back the moss", "Sphagnum needs the water table within a hand's width of the surface.", 0.5, MOSS),
+      declineTo("Drown out the spruce", "Spruce planted on drained peat dies back once the bog stays wet.", 0.5, CONIFER),
       {
         label: "Stop the peat rotting away",
-        hint: "Drained peat rots and the ground sinks; re-wetted, it grows again, a millimetre or so a year.",
-        progress: (_s, m) => (m.peat >= m.peatStart ? 1 : 0),
-        reading: (_s, m) => `${signed(m.peat - m.peatStart, 0)} m³`,
+        hint: "Drained peat rots and the ground sinks; re-wetted, it grows again, a millimetre or so a year. Measured over the last 90 days.",
+        progress: (_s, m) => (m.peatChange(90) >= 0 ? 1 : 0),
+        reading: (_s, m) => {
+          const change = m.peatChange(90);
+          return Number.isNaN(change) ? "watching 90 days" : `${signed(change, 1)} m³ in 90 days`;
+        },
       },
     ],
   },

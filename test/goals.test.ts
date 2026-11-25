@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BRIEFS, type Brief, Goals, HOLD } from "../src/goals";
+import { buildScenario, type MapKind } from "../src/sim/maps";
 import { Metrics } from "../src/sim/metrics";
 import { Simulation } from "../src/sim/simulation";
 import { makeWorld } from "./helpers";
@@ -47,13 +48,20 @@ describe("Goals", () => {
     expect(goals.isRestored).toBe(false);
   });
 
-  it("every map has a story; every map but the free-build sandbox has objectives that read the metrics", () => {
-    for (const [kind, b] of Object.entries(BRIEFS)) {
+  it("every map has a story; every map but the free-build sandbox has objectives that read the metrics", { timeout: 60_000 }, () => {
+    for (const [kind, b] of Object.entries(BRIEFS) as [MapKind, Brief][]) {
       expect(b.story.length).toBeGreaterThan(20);
       expect(b.objectives.length > 0).toBe(kind !== "creek");
+      const sc = buildScenario(kind, 1);
+      const m = new Metrics(sc.sim, sc.focus);
+      // The wetland maps measure over a project area; the desert and the sandbox map-wide.
+      expect(m.hasFocus).toBe(["beaver", "marsh", "peatland"].includes(kind));
       for (const o of b.objectives) {
-        expect(Number.isFinite(o.progress(sim, metrics))).toBe(true);
-        expect(o.reading(sim, metrics)).not.toBe("");
+        const progress = o.progress(sc.sim, m);
+        expect(Number.isFinite(progress)).toBe(true);
+        // Nothing is done before the player starts.
+        expect(progress).toBeLessThan(1);
+        expect(o.reading(sc.sim, m)).not.toBe("");
       }
     }
   });
