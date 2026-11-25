@@ -203,6 +203,7 @@ class Session implements ToolTarget {
     const done = this.gpuResult;
     this.gpuResult = null;
     // A batch spans however many frames it takes, so the next one covers all of them.
+    seconds = Math.max(0, seconds);
     this.gpuOwed = Math.min(this.gpuOwed + seconds, seconds * MAX_OWED_FRAMES);
     if (!this.gpuBusy && this.gpuOwed > 0) {
       const batch = this.gpuOwed;
@@ -402,13 +403,17 @@ export class Game implements GameActions {
     this.controls.sync();
   }
 
-  /** Synchronously advance (finishing any warm-up first): flowing time in seconds, dry time in days. For scripts. */
+  /**
+   * Synchronously advance (finishing any warm-up first): flowing time in seconds, dry time in
+   * days. For scripts. On the GPU the wet clock runs asynchronously, so a storm that comes due
+   * during the dry days ends the fast-forward there.
+   */
   fastForward(wetSeconds: number, dryDays = 0): void {
     const s = this.session;
     if (s.warming) s.step(Infinity, 0);
     let guard = 0;
     while ((wetSeconds > 0 || dryDays > 0) && guard++ < 1e6) {
-      const r = s.step(wetSeconds, dryDays);
+      const r = s.step(Math.max(0, wetSeconds), dryDays);
       if (s.timeline.mode === "wet") wetSeconds -= r.seconds;
       else dryDays -= r.seconds / 86400;
       if (r.seconds === 0 && !r.wetStarted && !r.wetEnded) break;

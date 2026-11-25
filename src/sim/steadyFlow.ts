@@ -49,14 +49,13 @@ export class SteadyRouter {
   private readonly queued: Uint8Array;
   private readonly section: number[] = [];
   private readonly sectionLeft: number[] = [];
-  /** Water the drain brought to each hollow (m over the cell), and those cells. */
-  private readonly hollowWater: Float32Array;
-  private readonly hollows: number[] = [];
+  /** Scratch marks for gathering a pond's cells (`mark` and `queued` are in use then). */
+  private readonly inPond: Uint8Array;
 
   constructor(private readonly world: World) {
     this.mark = new Uint8Array(world.cells);
     this.queued = new Uint8Array(world.cells);
-    this.hollowWater = new Float32Array(world.cells);
+    this.inPond = new Uint8Array(world.cells);
   }
 
   /** Pour `dt` seconds' worth of every steady source. */
@@ -74,15 +73,25 @@ export class SteadyRouter {
   /**
    * Drain water that emerged in place over `dt` seconds (seepage, drizzle on soaked ground,
    * `loose`: m per cell, taken back off the surface) down to where it would run: cell by cell
-   * from the highest water level down, each passing its share to its lowest neighbour, until it
-   * reaches a hollow, where it fills and spills as a pour, or runs off the map.
+   * from the highest water level down, each passing its share to its lowest neighbour. A hollow
+   * fills, and what spills over carries on from its outlet in the same pass; what reaches an
+   * open edge runs off the map. Going from the top down, a pond is filled once, with everything
+   * that drains into it (seepage comes up all over a bog: filling a pond for every pit that
+   * spills into it would flood it thousands of times a day).
    */
-  drain(loose: Float32Array, dt: number): void {
+  drain(loose: Float32Array, _dt: number): void {
     const w = this.world;
     const area = w.params.dx * w.params.dx;
     const heap = this.drainHeap;
     const queued = this.queued;
     heap.clear();
+    const send = (j: number, f: number) => {
+      loose[j] += f;
+      if (!queued[j]) {
+        queued[j] = 1;
+        heap.push(j, -w.waterLevel(j));
+      }
+    };
     for (let i = 0; i < w.cells; i++) {
       if (loose[i] <= 0) continue;
       w.water[i] -= loose[i];
@@ -92,76 +101,59 @@ export class SteadyRouter {
     while (heap.size > 0) {
       const i = heap.pop();
       queued[i] = 0;
-      const f = loose[i];
+      let f = loose[i];
       loose[i] = 0;
+      if (f <= 0) continue;
       if (this.offEdge(i)) {
         this.budget.outflow += f * area;
         continue;
       }
       const { next } = this.downhill(i);
-      if (next < 0) {
-        // A hollow: collect what reaches it, to fill once below.
-        if (this.hollowWater[i] === 0) this.hollows.push(i);
-        this.hollowWater[i] += f;
+      if (next >= 0) {
+        send(next, f);
         continue;
       }
-      loose[next] += f;
-      if (!queued[next]) {
-        queued[next] = 1;
-        heap.push(next, -w.waterLevel(next));
-      }
+      // A hollow. In standing water, everything that reached the pond fills it together.
+      if (w.surfaceDepth(i) > w.params.dryDepth) f += this.gatherPond(i, loose);
+      const out = this.fillAndSpill(i, f);
+      if (out.outlet >= 0 && out.left > 0) send(out.outlet, out.left);
     }
-    this.fillHollows(dt);
   }
 
   /**
-   * Fill each hollow the drain reached and carry on as a small steady stream. Seepage comes up
-   * all over a pond's bed, and every cell of a level pond is a "hollow": the water reaching one
-   * pond is pooled and poured once, not cell by cell (each pour would flood the whole pond).
+   * Take up the drain's water waiting anywhere in the level standing water around cell i
+   * (taken off those cells): it fills the pond together with i's.
    */
-  private fillHollows(dt: number): void {
+  private gatherPond(start: number, loose: Float32Array): number {
     const w = this.world;
     const W = w.width;
-    const area = w.params.dx * w.params.dx;
-    // The drain's queue marks are all clear by now (pours use `mark`).
-    const seen = this.queued;
-    const visited: number[] = [];
-    const stack: number[] = [];
-    for (const h of this.hollows) {
-      if (seen[h]) continue;
-      let total = 0;
-      if (w.surfaceDepth(h) <= w.params.dryDepth) {
-        total = this.hollowWater[h];
-        seen[h] = 1;
-        visited.push(h);
-      } else {
-        // Every cell of the standing water around h at its level.
-        const level = w.waterLevel(h);
-        seen[h] = 1;
-        visited.push(h);
-        stack.push(h);
-        while (stack.length > 0) {
-          const i = stack.pop()!;
-          total += this.hollowWater[i];
-          const x = i % W;
-          const y = (i - x) / W;
-          for (const [dx, dy] of NEIGHBOURS) {
-            const nx = x + dx;
-            const ny = y + dy;
-            if (nx < 0 || ny < 0 || nx >= W || ny >= w.height) continue;
-            const j = ny * W + nx;
-            if (seen[j] || w.surfaceDepth(j) <= w.params.dryDepth || Math.abs(w.waterLevel(j) - level) > POND_FLAT) continue;
-            seen[j] = 1;
-            visited.push(j);
-            stack.push(j);
-          }
-        }
+    const seen = this.inPond;
+    const level = w.waterLevel(start);
+    const stack = [start];
+    const visited = [start];
+    seen[start] = 1;
+    let total = 0;
+    while (stack.length > 0) {
+      const i = stack.pop()!;
+      if (i !== start) {
+        total += loose[i];
+        loose[i] = 0;
       }
-      if (total > 0) this.pour(h, total, (total * area) / dt);
+      const x = i % W;
+      const y = (i - x) / W;
+      for (const [dx, dy] of NEIGHBOURS) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= W || ny >= w.height) continue;
+        const j = ny * W + nx;
+        if (seen[j] || w.surfaceDepth(j) <= w.params.dryDepth || Math.abs(w.waterLevel(j) - level) > POND_FLAT) continue;
+        seen[j] = 1;
+        visited.push(j);
+        stack.push(j);
+      }
     }
     for (const i of visited) seen[i] = 0;
-    for (const h of this.hollows) this.hollowWater[h] = 0;
-    this.hollows.length = 0;
+    return total;
   }
 
   /** Follow `depth` (m of water over one cell) downhill from `start`, carrying discharge `q` (m³/s). */
@@ -291,14 +283,7 @@ export class SteadyRouter {
 
   /** Water (m) cell i holds when its surface stands at `level` (rock voids fill first). */
   private waterAt(i: number, level: number): number {
-    const w = this.world;
-    const base = w.soilTop(i);
-    if (level <= base) return 0;
-    const r = w.rock[i];
-    if (r <= 0) return level - base;
-    const phi = w.porosity(i);
-    if (level <= base + r) return (level - base) * phi;
-    return r * phi + (level - base - r);
+    return waterAt(this.world, i, level);
   }
 
   /**
@@ -312,7 +297,9 @@ export class SteadyRouter {
     const mark = this.mark;
     const heap = this.heap;
     heap.clear();
-    const pond: number[] = [start];
+    const pond = new Pond(w);
+    pond.add(start);
+    const cells = pond.cells;
     mark[start] = 1;
     let level = w.waterLevel(start);
     const queue = (i: number) => {
@@ -330,20 +317,20 @@ export class SteadyRouter {
     };
     queue(start);
     let outlet = -1;
-    while (heap.size > 0 && pond.length < MAX_POND) {
+    while (heap.size > 0 && cells.length < MAX_POND) {
       const nextLevel = heap.peekLevel();
       if (nextLevel < level - EPS) {
         outlet = heap.pop();
         break;
       }
       // Raising the pond to the next rim cell's level: enough water?
-      const need = this.volumeTo(pond, nextLevel);
+      const need = pond.volumeTo(nextLevel);
       if (need >= left) break;
       const j = heap.pop();
       mark[j] = 1;
-      pond.push(j);
+      pond.add(j);
       if (this.offEdge(j)) {
-        left = this.fill(pond, nextLevel, left);
+        left = this.fill(cells, nextLevel, left);
         outlet = j;
         level = nextLevel;
         break;
@@ -355,19 +342,12 @@ export class SteadyRouter {
       // Spend what there is on the pond, finding the level it reaches.
       if (outlet < 0) left = this.fillWith(pond, level, left);
     } else {
-      left = this.fill(pond, level, left);
+      left = this.fill(cells, level, left);
     }
-    for (const i of pond) mark[i] = 0;
+    for (const i of cells) mark[i] = 0;
     for (const i of heap.items()) mark[i] = 0;
     if (outlet >= 0) mark[outlet] = 0;
     return { left, outlet };
-  }
-
-  /** Extra water (m, summed over cells) to bring every pond cell up to `level`. */
-  private volumeTo(pond: number[], level: number): number {
-    let v = 0;
-    for (const i of pond) v += Math.max(0, this.waterAt(i, level) - this.world.water[i]);
-    return v;
   }
 
   /** Bring every pond cell up to `level`; returns `left` less what that took. */
@@ -377,16 +357,16 @@ export class SteadyRouter {
   }
 
   /** Spend all of `left` raising the pond evenly from `floor`, finding the level by bisection. */
-  private fillWith(pond: number[], floor: number, left: number): number {
+  private fillWith(pond: Pond, floor: number, left: number): number {
     let lo = floor;
     let hi = floor + left + 1;
-    while (this.volumeTo(pond, hi) < left) hi += left + 1;
+    while (pond.volumeTo(hi) < left) hi += left + 1;
     for (let k = 0; k < 40; k++) {
       const mid = (lo + hi) / 2;
-      if (this.volumeTo(pond, mid) > left) hi = mid;
+      if (pond.volumeTo(mid) > left) hi = mid;
       else lo = mid;
     }
-    return this.fill(pond, lo, left);
+    return this.fill(pond.cells, lo, left);
   }
 
   /**
@@ -407,6 +387,49 @@ export class SteadyRouter {
     const open = w.openEdges;
     return (open.west && x === 0) || (open.east && x === w.width - 1) || (open.north && y === 0) || (open.south && y === w.height - 1);
   }
+}
+
+/**
+ * A pond growing outward, keeping what it takes to raise it to a level cheap to find: over open
+ * ground that is the level less each cell's water surface, summed as the cells join (a pond's
+ * cells all stand at or below the level it is raised to). Rock voids fill unevenly: those cells
+ * are summed one by one.
+ */
+class Pond {
+  readonly cells: number[] = [];
+  private readonly rocky: number[] = [];
+  private open = 0;
+  private openLevels = 0;
+
+  constructor(private readonly world: World) {}
+
+  add(i: number): void {
+    this.cells.push(i);
+    if (this.world.rock[i] > 0) this.rocky.push(i);
+    else {
+      this.open++;
+      this.openLevels += this.world.waterLevel(i);
+    }
+  }
+
+  /** Extra water (m, summed over cells) to bring every cell up to `level`. */
+  volumeTo(level: number): number {
+    const w = this.world;
+    let v = Math.max(0, this.open * level - this.openLevels);
+    for (const i of this.rocky) v += Math.max(0, waterAt(w, i, level) - w.water[i]);
+    return v;
+  }
+}
+
+/** Water (m) cell i holds when its surface stands at `level` (rock voids fill first). */
+function waterAt(w: World, i: number, level: number): number {
+  const base = w.soilTop(i);
+  if (level <= base) return 0;
+  const r = w.rock[i];
+  if (r <= 0) return level - base;
+  const phi = w.porosity(i);
+  if (level <= base + r) return (level - base) * phi;
+  return r * phi + (level - base - r);
 }
 
 /** Min-heap of cells keyed by water level. */
