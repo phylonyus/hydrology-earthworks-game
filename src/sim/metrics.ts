@@ -22,6 +22,8 @@ export class Metrics {
   peatStart = 0;
   /** Living biomass per plant type now (kg). */
   readonly byType: number[] = PLANT_TYPES.map(() => 0);
+  /** Living biomass per plant type at the start (kg). */
+  readonly byTypeStart: number[] = PLANT_TYPES.map(() => 0);
   /** Mean water-table rise since the start (m). */
   waterTableChange = 0;
   /** Water that has percolated toward the water table since the start (m³). */
@@ -55,6 +57,7 @@ export class Metrics {
     this.humusStart = this.meanHumus();
     this.peatStart = this.peatVolume();
     this.update();
+    for (let k = 0; k < PLANT_TYPES.length; k++) this.byTypeStart[k] = this.byType[k];
   }
 
   update(): void {

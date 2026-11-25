@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { GpuFlow } from "./gpu/gpuFlow";
+import { BRIEFS, Goals } from "./goals";
 import { Milestones } from "./milestones";
 import { FallingRocksView } from "./render/fallingRocks";
 import { Markers } from "./render/markers";
@@ -66,6 +67,7 @@ class Session implements ToolTarget {
   readonly history: EditHistory;
   readonly metrics: Metrics;
   milestones: Milestones;
+  goals: Goals;
   rockDirty = true;
   plantDirty = true;
   wallDirty = true;
@@ -97,6 +99,7 @@ class Session implements ToolTarget {
     this.history = new EditHistory(this.world, this.sim.vegetation);
     this.metrics = new Metrics(this.sim);
     this.milestones = new Milestones(this.sim, this.metrics);
+    this.goals = new Goals(BRIEFS[kind], this.sim, this.metrics);
     this.group.add(
       this.terrain.mesh,
       this.water.mesh,
@@ -183,6 +186,7 @@ class Session implements ToolTarget {
     this.world.bedChange.fill(0);
     this.metrics.reset();
     this.milestones = new Milestones(this.sim, this.metrics);
+    this.goals = new Goals(BRIEFS[this.kind], this.sim, this.metrics);
   }
 
   /** Centre elevation, for framing the camera. */
@@ -514,6 +518,8 @@ export class Game implements GameActions {
       this.milestoneClock = 0;
       const reached = s.milestones.check();
       for (const message of reached) this.controls.showBanner(message, 5);
+      for (const message of s.goals.check()) this.controls.showBanner(message, 6);
+      this.controls.showGoals(s.goals.brief, s.goals.view());
       for (const message of s.sim.beavers.takeEvents()) this.controls.showBanner(message, 6);
     }
     this.sectionClock += dt;

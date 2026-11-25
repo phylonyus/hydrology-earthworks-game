@@ -389,3 +389,70 @@ button.active kbd {
 .legend .swatch-row {
   line-height: 1.5;
 }
+
+/* The map's restoration project: its story and objectives. */
+.project {
+  max-width: 260px;
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--panel-border);
+}
+
+.project-name {
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.project-story summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.project-story p {
+  margin: 4px 0;
+  line-height: 1.45;
+}
+
+.objectives {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+
+.objectives li {
+  margin-top: 5px;
+}
+
+.objectives .row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.objectives .reading {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.objectives .bar {
+  height: 4px;
+  margin-top: 2px;
+  border-radius: 2px;
+  background: var(--button);
+  overflow: hidden;
+}
+
+.objectives .bar > i {
+  display: block;
+  height: 100%;
+  background: var(--water);
+}
+
+.objectives li.holding .bar > i {
+  background: var(--accent);
+}
+
+.objectives li.met .bar > i {
+  background: #7cc47a;
+}

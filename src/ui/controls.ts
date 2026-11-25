@@ -1,3 +1,4 @@
+import { type Brief, HOLD, type ObjectiveView } from "../goals";
 import type { Overlay } from "../render/terrainView";
 import type { MapKind } from "../sim/maps";
 import type { RainLevel } from "../sim/weather";
@@ -285,6 +286,28 @@ export class Controls {
     const list = $("plant-list");
     if (list.innerHTML !== rows) list.innerHTML = rows;
   }
+
+  /** The map's restoration project: name, story and each objective's progress. */
+  showGoals(brief: Brief, objectives: ObjectiveView[]): void {
+    if ($("project-name").textContent !== brief.name) {
+      $("project-name").textContent = brief.name;
+      $("project-story").textContent = brief.story;
+    }
+    const DAY = 86400;
+    const rows = objectives
+      .map((o) => {
+        const state = o.met ? "met" : o.holding > 0 ? "holding" : "";
+        const note = o.met ? "✓" : o.holding > 0 ? `holding ${Math.floor(o.holding / DAY)}/${HOLD / DAY} d` : o.reading;
+        return `<li class="${state}" title="${o.hint} (${o.reading})"><div class="row"><span>${o.label}</span><span class="reading">${note}</span></div><div class="bar"><i style="width:${(o.progress * 100).toFixed(0)}%"></i></div></li>`;
+      })
+      .join("");
+    // Compare with what was written, not innerHTML (the browser re-serialises it), so an
+    // unchanged list isn't rebuilt under the pointer every refresh.
+    if (rows === this.goalRows) return;
+    this.goalRows = rows;
+    $("objectives").innerHTML = rows;
+  }
+  private goalRows = "";
 
   /** Briefly show a message across the top of the screen. */
   /** Queue a message for the banner; messages show one at a time, each for `seconds`. */
