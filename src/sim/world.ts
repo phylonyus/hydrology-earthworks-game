@@ -77,6 +77,13 @@ export class World {
   readonly gwUptake: Float32Array;
   /** Peak bed shear stress (Pa) since vegetation last looked, so short floods still scour plants. */
   readonly peakShear: Float32Array;
+  /**
+   * Groundwater that has seeped out but not yet reached the surface (m), and the rate it comes up
+   * at (m/s). On the wet clock the slow processes run every ten minutes; their seepage is let out
+   * steadily over the next ten, not dumped in one go.
+   */
+  readonly seepLeft: Float32Array;
+  readonly seepRate: Float32Array;
 
   openEdges: OpenEdges = { north: false, south: true, west: false, east: false };
   sources: WaterSource[] = [];
@@ -113,6 +120,8 @@ export class World {
     this.recharge = new Float32Array(n);
     this.gwUptake = new Float32Array(n);
     this.peakShear = new Float32Array(n);
+    this.seepLeft = new Float32Array(n);
+    this.seepRate = new Float32Array(n);
   }
 
   index(x: number, y: number): number {
@@ -159,7 +168,7 @@ export class World {
 
   totalWater(): number {
     let s = 0;
-    for (let i = 0; i < this.cells; i++) s += this.water[i];
+    for (let i = 0; i < this.cells; i++) s += this.water[i] + this.seepLeft[i];
     return s * this.params.dx * this.params.dx;
   }
 

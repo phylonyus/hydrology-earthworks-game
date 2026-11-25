@@ -34,6 +34,9 @@ export class HydrologySolver {
   private readonly infiltrationCache: Float32Array;
   private readonly capacityCache: Float32Array;
   private cacheStale = true;
+  /** Cells with held-back seepage still to come up (World.seepLeft), found again after `seepChanged`. */
+  private seeping: number[] = [];
+  private seepStale = true;
 
   constructor(private readonly world: World) {
     this.infiltrationCache = new Float32Array(world.cells);
@@ -55,6 +58,11 @@ export class HydrologySolver {
    */
   soilChanged(): void {
     this.cacheStale = true;
+  }
+
+  /** Held-back seepage was added or cleared (World.seepLeft). */
+  seepChanged(): void {
+    this.seepStale = true;
   }
 
   private refreshCache(): void {
@@ -101,6 +109,18 @@ export class HydrologySolver {
           this.budget.sedimentIn += solid;
         }
       }
+    }
+
+    // Held-back seepage comes up at its steady rate.
+    if (this.seepStale) {
+      this.seeping = [];
+      for (let i = 0; i < w.cells; i++) if (w.seepLeft[i] > 0) this.seeping.push(i);
+      this.seepStale = false;
+    }
+    for (const i of this.seeping) {
+      const up = Math.min(w.seepLeft[i], w.seepRate[i] * dt);
+      w.water[i] += up;
+      w.seepLeft[i] -= up;
     }
 
     const W = w.width;

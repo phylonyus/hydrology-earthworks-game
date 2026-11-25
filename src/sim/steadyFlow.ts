@@ -11,6 +11,8 @@ const MAX_HALF_WIDTH = 40;
 const MAX_NORMAL_DEPTH = 2;
 /** Flattest slope a reach is given credit for (a flat bed still drains its own head). */
 const MIN_SLOPE = 1e-3;
+/** Standing water within this of a hollow's level counts as the same pond (m). */
+const POND_FLAT = 1e-3;
 const NEIGHBOURS: ReadonlyArray<readonly [number, number, number]> = [
   [1, 0, 1],
   [-1, 0, 1],
@@ -47,10 +49,14 @@ export class SteadyRouter {
   private readonly queued: Uint8Array;
   private readonly section: number[] = [];
   private readonly sectionLeft: number[] = [];
+  /** Water the drain brought to each hollow (m over the cell), and those cells. */
+  private readonly hollowWater: Float32Array;
+  private readonly hollows: number[] = [];
 
   constructor(private readonly world: World) {
     this.mark = new Uint8Array(world.cells);
     this.queued = new Uint8Array(world.cells);
+    this.hollowWater = new Float32Array(world.cells);
   }
 
   /** Pour `dt` seconds' worth of every steady source. */
@@ -94,8 +100,9 @@ export class SteadyRouter {
       }
       const { next } = this.downhill(i);
       if (next < 0) {
-        // A hollow: fill it and carry on as a small steady stream.
-        this.pour(i, f, (f * area) / dt);
+        // A hollow: collect what reaches it, to fill once below.
+        if (this.hollowWater[i] === 0) this.hollows.push(i);
+        this.hollowWater[i] += f;
         continue;
       }
       loose[next] += f;
@@ -104,6 +111,57 @@ export class SteadyRouter {
         heap.push(next, -w.waterLevel(next));
       }
     }
+    this.fillHollows(dt);
+  }
+
+  /**
+   * Fill each hollow the drain reached and carry on as a small steady stream. Seepage comes up
+   * all over a pond's bed, and every cell of a level pond is a "hollow": the water reaching one
+   * pond is pooled and poured once, not cell by cell (each pour would flood the whole pond).
+   */
+  private fillHollows(dt: number): void {
+    const w = this.world;
+    const W = w.width;
+    const area = w.params.dx * w.params.dx;
+    // The drain's queue marks are all clear by now (pours use `mark`).
+    const seen = this.queued;
+    const visited: number[] = [];
+    const stack: number[] = [];
+    for (const h of this.hollows) {
+      if (seen[h]) continue;
+      let total = 0;
+      if (w.surfaceDepth(h) <= w.params.dryDepth) {
+        total = this.hollowWater[h];
+        seen[h] = 1;
+        visited.push(h);
+      } else {
+        // Every cell of the standing water around h at its level.
+        const level = w.waterLevel(h);
+        seen[h] = 1;
+        visited.push(h);
+        stack.push(h);
+        while (stack.length > 0) {
+          const i = stack.pop()!;
+          total += this.hollowWater[i];
+          const x = i % W;
+          const y = (i - x) / W;
+          for (const [dx, dy] of NEIGHBOURS) {
+            const nx = x + dx;
+            const ny = y + dy;
+            if (nx < 0 || ny < 0 || nx >= W || ny >= w.height) continue;
+            const j = ny * W + nx;
+            if (seen[j] || w.surfaceDepth(j) <= w.params.dryDepth || Math.abs(w.waterLevel(j) - level) > POND_FLAT) continue;
+            seen[j] = 1;
+            visited.push(j);
+            stack.push(j);
+          }
+        }
+      }
+      if (total > 0) this.pour(h, total, (total * area) / dt);
+    }
+    for (const i of visited) seen[i] = 0;
+    for (const h of this.hollows) this.hollowWater[h] = 0;
+    this.hollows.length = 0;
   }
 
   /** Follow `depth` (m of water over one cell) downhill from `start`, carrying discharge `q` (m³/s). */

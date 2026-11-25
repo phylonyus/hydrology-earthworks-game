@@ -185,6 +185,36 @@ export class GpuFlow {
     for (const field of SOIL_FIELDS) this.device.queue.writeBuffer(this.cells, field * N * 4, this.mirror, field * N, N);
   }
 
+  /**
+   * After the slow processes ran on the CPU between batches, send what they change instead of a
+   * full upload: surface water (beavers move it), moisture, held-back seepage, and the
+   * soil-derived fields of cells whose rock, wood, plants or soil changed.
+   */
+  refreshAfterSlow(hydrology: HydrologySolver): void {
+    const w = this.world;
+    const N = w.cells;
+    const c = this.mirror;
+    const f = Math.fround;
+    for (let i = 0; i < N; i++) {
+      if (
+        c[F.ROCK * N + i] !== f(w.rock[i]) ||
+        c[F.WOOD * N + i] !== f(w.woodShare[i]) ||
+        c[F.PLANT * N + i] !== f(w.plantRoughness[i]) ||
+        c[F.COVER * N + i] !== f(w.cover[i]) ||
+        c[F.SOIL * N + i] !== f(w.soil.total[i])
+      ) {
+        this.soilCell(i, hydrology);
+      }
+    }
+    c.set(w.water, F.WATER * N);
+    c.set(w.moisture, F.MOIST * N);
+    c.set(w.seepLeft, F.SEEP_LEFT * N);
+    c.set(w.seepRate, F.SEEP_RATE * N);
+    for (const field of [...SOIL_FIELDS, F.WATER, F.MOIST, F.SEEP_LEFT, F.SEEP_RATE]) {
+      this.device.queue.writeBuffer(this.cells, field * N * 4, this.mirror, field * N, N);
+    }
+  }
+
   /** Copy the world's whole current state (and its hydrology's soil properties) to the GPU. */
   upload(hydrology: HydrologySolver): void {
     const w = this.world;
@@ -197,6 +227,8 @@ export class GpuFlow {
       c[F.MOIST * N + i] = w.moisture[i];
       c[F.VX * N + i] = w.vx[i];
       c[F.VY * N + i] = w.vy[i];
+      c[F.SEEP_LEFT * N + i] = w.seepLeft[i];
+      c[F.SEEP_RATE * N + i] = w.seepRate[i];
     }
     this.device.queue.writeBuffer(this.cells, 0, c);
     const f = new Float32Array(this.faceCount);
@@ -328,6 +360,7 @@ export class GpuFlow {
       w.moisture[i] = c[F.MOIST * N + i];
       w.vx[i] = c[F.VX * N + i];
       w.vy[i] = c[F.VY * N + i];
+      w.seepLeft[i] = c[F.SEEP_LEFT * N + i];
       const r = c[F.RECHARGE * N + i];
       if (r > 0) {
         w.recharge[i] += r;

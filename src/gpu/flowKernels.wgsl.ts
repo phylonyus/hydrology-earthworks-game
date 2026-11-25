@@ -36,8 +36,10 @@ export const F = {
   DEPOSITED: 32, // ×G: material deposited on the soil per class
   FILLED: 37, // ×G: material strained into rock voids per class
   STRIP_STONES: 42, // cobble share of the soil the flow washes out next (under any lag of stones)
+  SEEP_LEFT: 43, // seepage still to come up (m)
+  SEEP_RATE: 44, // the rate it comes up at (m/s)
 } as const;
-export const CELL_FIELDS = 43;
+export const CELL_FIELDS = 45;
 
 /** Indices into the state buffer (u32 words). */
 export const S = {
@@ -230,6 +232,12 @@ fn surface(@builtin(global_invocation_id) id: vec3<u32>) {
   if (i >= P.N) { return; }
   let stepDt = dt();
   var water = cf(${F.WATER}u, i) + P.rain * stepDt;
+  let seepLeft = cf(${F.SEEP_LEFT}u, i);
+  if (seepLeft > 0.0) {
+    let up = min(seepLeft, cf(${F.SEEP_RATE}u, i) * stepDt);
+    water += up;
+    setCf(${F.SEEP_LEFT}u, i, seepLeft - up);
+  }
   if (water <= 0.0) { return; }
   let infil = cf(${F.INFIL}u, i);
   if (infil > 0.0) {

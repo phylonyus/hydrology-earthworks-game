@@ -151,6 +151,22 @@ const CASES: Case[] = [
     tolerance: { maxDiff: 0.01, totalRel: 0.005 },
     erosion: { maxSoilDiff: 0.005 },
   },
+  {
+    name: "held-back seepage comes up at its rate and runs down a slope",
+    build: () => {
+      const w = makeWorld(30, 30, (x, y) => 0.02 * (x + y));
+      for (let y = 5; y < 15; y++) {
+        for (let x = 5; x < 15; x++) {
+          const i = w.index(x, y);
+          w.seepLeft[i] = 0.05 + 0.002 * x;
+          w.seepRate[i] = w.seepLeft[i] / 120;
+        }
+      }
+      return w;
+    },
+    substeps: 600,
+    tolerance: { maxDiff: 1e-3, totalRel: 1e-4 },
+  },
 ];
 
 function totalWater(w: World): number {

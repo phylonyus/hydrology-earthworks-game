@@ -43,11 +43,15 @@ export class Simulation {
   gpu: GpuFlow | null = null;
   /** The GPU's copy needs a full upload before the next batch (new spell, slow processes ran). */
   private gpuStale = true;
+  /** The slow processes ran since the last batch: the GPU needs what they changed. */
+  private gpuSlowRan = false;
   /** Cells whose soil changed on the CPU since the last batch (sent to the GPU then). */
   private readonly soilTouched: Uint8Array;
   /** Dry-step scratch: surface water at the start of the step, and what emerged since (m). */
   private readonly waterBefore: Float32Array;
   private readonly loose: Float32Array;
+  /** Surface water before the groundwater ran, to tell what seeped up (m). */
+  private readonly preSeep: Float32Array;
   private touchedCells: number[] = [];
   /** Recent GPU substep length, for sizing batches (s). */
   private gpuDt = 0.1;
@@ -78,6 +82,7 @@ export class Simulation {
     this.soilTouched = new Uint8Array(world.cells);
     this.waterBefore = new Float32Array(world.cells);
     this.loose = new Float32Array(world.cells);
+    this.preSeep = new Float32Array(world.cells);
     this.slump.touched = (i) => this.touchSoil(i);
   }
 
@@ -104,9 +109,12 @@ export class Simulation {
     if (this.gpuStale) {
       gpu.upload(this.hydrology);
       this.gpuStale = false;
+      this.gpuSlowRan = false;
       this.clearTouched();
-    } else if (this.touchedCells.length > 0) {
-      gpu.refreshSoil(this.hydrology, this.touchedCells);
+    } else {
+      if (this.gpuSlowRan) gpu.refreshAfterSlow(this.hydrology);
+      this.gpuSlowRan = false;
+      if (this.touchedCells.length > 0) gpu.refreshSoil(this.hydrology, this.touchedCells);
       this.clearTouched();
     }
     gpu.erosion = this.erosionEnabled;
@@ -127,8 +135,8 @@ export class Simulation {
     }
     this.slowClock += r.seconds;
     if (this.slowClock >= this.world.params.slowInterval) {
-      this.stepSlow(this.time + r.seconds);
-      this.gpuStale = true; // plants, moisture, seepage all changed
+      this.stepSlow(this.time + r.seconds, true);
+      this.gpuSlowRan = true; // plants, moisture, seepage, beaver work changed
     }
     this.time += r.seconds;
     return r.seconds;
@@ -197,7 +205,7 @@ export class Simulation {
       }
     }
     this.slowClock += dt;
-    if (this.slowClock >= this.world.params.slowInterval) this.stepSlow(this.time + dt);
+    if (this.slowClock >= this.world.params.slowInterval) this.stepSlow(this.time + dt, true);
     this.time += dt;
   }
 
@@ -212,6 +220,8 @@ export class Simulation {
     const loose = this.loose;
     // Drizzle that can't soak in stands on the surface: it will run off.
     before.set(w.water);
+    // Seepage still to come up from the wet clock comes up now, and runs off with the rest.
+    this.releaseSeepage();
     if (drizzle > 0) this.soakIn(drizzle);
     for (let i = 0; i < w.cells; i++) loose[i] = Math.max(0, w.water[i] - before[i]);
     this.hydrology.step(dt, null, false);
@@ -239,10 +249,44 @@ export class Simulation {
     this.hydrology.budget.rain += rain * w.cells * w.params.dx * w.params.dx;
   }
 
-  /** Groundwater, plants and beavers, caught up to `now` (the clock at the end of this step, s). */
-  private stepSlow(now: number): void {
+  /**
+   * Seepage the groundwater just let out is held back and comes up steadily over the next slow
+   * interval (HydrologySolver.step lets it out): added at once, it would hit the flow as a
+   * map-wide pulse every ten minutes.
+   */
+  private holdSeepage(): void {
+    const w = this.world;
+    const before = this.preSeep;
+    const interval = w.params.slowInterval;
+    for (let i = 0; i < w.cells; i++) {
+      const up = w.water[i] - before[i];
+      if (up > 0) {
+        w.water[i] = before[i];
+        w.seepLeft[i] += up;
+      }
+      w.seepRate[i] = w.seepLeft[i] > 0 ? w.seepLeft[i] / interval : 0;
+    }
+    this.hydrology.seepChanged();
+  }
+
+  /** All the held-back seepage comes up now. */
+  private releaseSeepage(): void {
+    const w = this.world;
+    for (let i = 0; i < w.cells; i++) w.water[i] += w.seepLeft[i];
+    w.seepLeft.fill(0);
+    w.seepRate.fill(0);
+    this.hydrology.seepChanged();
+  }
+
+  /**
+   * Groundwater, plants and beavers, caught up to `now` (the clock at the end of this step, s).
+   * `gradual`: on the wet clock, hold the seepage back to come up over the next interval.
+   */
+  private stepSlow(now: number, gradual = false): void {
     this.hydrology.soilStep();
+    if (gradual) this.preSeep.set(this.world.water);
     this.groundwater.step(this.slowClock);
+    if (gradual) this.holdSeepage();
     this.groundwater.capillaryRise(this.slowClock);
     // Before vegetation, which clears the flood's peak-shear record.
     ageWoodyDebris(this.world, this.slowClock, this.epoch);
