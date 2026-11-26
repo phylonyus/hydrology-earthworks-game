@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SteadyRouter } from "../src/sim/steadyFlow";
+import { addLoose } from "../src/sim/edits";
 import { makeWorld, relErr } from "./helpers";
 
 const DAY = 86400;
@@ -71,5 +72,67 @@ describe("Steady routing on the dry clock", () => {
     // Not once per pit spilling into it (its two lowest cells tie, so each starts one).
     expect(pondFills).toBeLessThanOrEqual(2);
     expect(fills).toBeLessThan(60);
+  });
+  /**
+   * A 40×40 basin whose floor rises 2 cm a cell to the north, pitted every few cells like a
+   * ploughed bog, closed in by a porous rock berm with a notch to the open south edge.
+   */
+  function pittedBasin() {
+    const inside = (x: number, y: number) => x >= 4 && x < 36 && y >= 4 && y < 36;
+    const pit = (x: number, y: number) => x % 4 === 1 && y % 3 === 1;
+    const w = makeWorld(40, 40, (x, y) => (inside(x, y) ? 0.02 * (36 - y) - (pit(x, y) ? 0.1 : 0) : y > 36 ? -1 : 0));
+    w.openEdges.south = true;
+    for (let y = 2; y < 38; y++) {
+      for (let x = 2; x < 38; x++) {
+        if (inside(x, y) || x < 2 || y < 2) continue;
+        if (x < 4 || x >= 36 || y < 4 || y >= 36) addLoose(w, w.index(x, y), y >= 36 && x >= 19 && x <= 20 ? 0.5 : 0.8, false);
+      }
+    }
+    const router = new SteadyRouter(w);
+    // Work done: fills started, and cells looked at by them (each pond cell's rim).
+    const r = router as unknown as { fillAndSpill: (a: number, b: number) => unknown; barrier: (i: number) => number };
+    const fill = r.fillAndSpill.bind(router);
+    const barrier = r.barrier.bind(router);
+    const count = { fills: 0, looks: 0 };
+    r.fillAndSpill = (a, b) => {
+      count.fills++;
+      return fill(a, b);
+    };
+    r.barrier = (i) => {
+      count.looks++;
+      return barrier(i);
+    };
+    return { w, router, count };
+  }
+
+  it("a pond rising over a pitted floor takes the pits in as it goes, not refilling itself for each", () => {
+    const { w, router, count } = pittedBasin();
+    w.sources = [{ x: 20, y: 34, rate: 1 }];
+    router.route(DAY);
+    // Full to the notch's crest and over it, level across the pits it rose over.
+    expect(router.budget.outflow).toBeGreaterThan(0);
+    expect(Math.abs(w.waterLevel(w.index(9, 10)) - w.waterLevel(w.index(30, 30)))).toBeLessThan(1e-3);
+    expect(relErr(w.totalWater() + router.budget.outflow, router.budget.routed)).toBeLessThan(1e-6);
+    expect(count.fills).toBeLessThan(10);
+  });
+
+  it("seepage into a full pond's porous berm runs out over the spill without flooding the pond for every cell", () => {
+    const { w, router, count } = pittedBasin();
+    w.sources = [{ x: 20, y: 34, rate: 1 }];
+    router.route(DAY);
+    w.sources = [];
+    const level = w.waterLevel(w.index(20, 20));
+    // Seepage comes up in every berm cell and every pond cell.
+    const loose = new Float32Array(w.cells);
+    for (let i = 0; i < w.cells; i++) if (w.rock[i] > 0 || w.surfaceDepth(i) > 0) loose[i] = 0.01;
+    for (let i = 0; i < w.cells; i++) w.water[i] += loose[i];
+    const before = w.totalWater();
+    const out = router.budget.outflow;
+    count.looks = 0;
+    router.drain(loose, DAY);
+    expect(relErr(w.totalWater() + router.budget.outflow - out, before)).toBeLessThan(1e-6);
+    expect(Math.abs(w.waterLevel(w.index(20, 20)) - level)).toBeLessThan(1e-3);
+    // A few looks at each cell of the map, not the whole pond's rim again for each berm cell.
+    expect(count.looks).toBeLessThan(8 * w.cells);
   });
 });

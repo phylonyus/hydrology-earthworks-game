@@ -51,11 +51,14 @@ export class SteadyRouter {
   private readonly sectionLeft: number[] = [];
   /** Scratch marks for gathering a pond's cells (`mark` and `queued` are in use then). */
   private readonly inPond: Uint8Array;
+  /** In the drain: where water reaching a pond already filled to its spill point runs on (-1: none). */
+  private readonly spillTo: Int32Array;
 
   constructor(private readonly world: World) {
     this.mark = new Uint8Array(world.cells);
     this.queued = new Uint8Array(world.cells);
     this.inPond = new Uint8Array(world.cells);
+    this.spillTo = new Int32Array(world.cells).fill(-1);
   }
 
   /** Pour `dt` seconds' worth of every steady source. */
@@ -84,6 +87,8 @@ export class SteadyRouter {
     const area = w.params.dx * w.params.dx;
     const heap = this.drainHeap;
     const queued = this.queued;
+    const spillTo = this.spillTo;
+    const spilled: number[] = [];
     heap.clear();
     const send = (j: number, f: number) => {
       loose[j] += f;
@@ -108,6 +113,12 @@ export class SteadyRouter {
         this.budget.outflow += f * area;
         continue;
       }
+      // A pond this pass already filled to its spill point passes it straight on. (Seepage over
+      // a big pond broken up by islands arrives patch by patch: each would flood it afresh.)
+      if (spillTo[i] >= 0) {
+        send(spillTo[i], f);
+        continue;
+      }
       const { next } = this.downhill(i);
       if (next >= 0) {
         send(next, f);
@@ -116,7 +127,47 @@ export class SteadyRouter {
       // A hollow. In standing water, everything that reached the pond fills it together.
       if (w.surfaceDepth(i) > w.params.dryDepth) f += this.gatherPond(i, loose);
       const out = this.fillAndSpill(i, f);
-      if (out.outlet >= 0 && out.left > 0) send(out.outlet, out.left);
+      if (out.outlet < 0) continue;
+      this.markSpill(out.pond, out.outlet, spilled);
+      if (out.left > 0) send(out.outlet, out.left);
+    }
+    for (const c of spilled) spillTo[c] = -1;
+  }
+
+  /**
+   * A pond just filled to its spill point sends what reaches it on to `outlet`: its cells, and
+   * the level ground and water beyond them it reached (the fill stops at the first outlet, often
+   * before it has spread over all of a big flat pond).
+   */
+  private markSpill(pond: readonly number[], outlet: number, spilled: number[]): void {
+    const w = this.world;
+    const W = w.width;
+    const spillTo = this.spillTo;
+    const level = w.waterLevel(pond[0]);
+    // Where the outlet itself passes water on: pointing those back here would loop.
+    const onward = [outlet];
+    for (let k = spillTo[outlet]; k >= 0 && onward.length < 64; k = spillTo[k]) onward.push(k);
+    const stack: number[] = [];
+    for (const c of pond) {
+      if (spillTo[c] >= 0 || onward.includes(c)) continue;
+      spilled.push(c);
+      spillTo[c] = outlet;
+      stack.push(c);
+    }
+    while (stack.length > 0) {
+      const i = stack.pop()!;
+      const x = i % W;
+      const y = (i - x) / W;
+      for (const [dx, dy] of NEIGHBOURS) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= W || ny >= w.height) continue;
+        const j = ny * W + nx;
+        if (spillTo[j] >= 0 || onward.includes(j) || Math.abs(this.barrier(j) - level) > POND_FLAT) continue;
+        spilled.push(j);
+        spillTo[j] = outlet;
+        stack.push(j);
+      }
     }
   }
 
@@ -289,9 +340,10 @@ export class SteadyRouter {
   /**
    * Fill the hollow around `start` with `left` (m over one cell): grow a pond from the lowest
    * cell outward (priority flood) until the water runs out or it reaches a spill point, where
-   * water can run lower again. Returns what is left and that outlet cell (-1 if it all stays).
+   * water can run lower again. Returns what is left, that outlet cell (-1 if it all stays) and
+   * the pond's cells.
    */
-  private fillAndSpill(start: number, left: number): { left: number; outlet: number } {
+  private fillAndSpill(start: number, left: number): { left: number; outlet: number; pond: readonly number[] } {
     const w = this.world;
     const W = w.width;
     const mark = this.mark;
@@ -317,16 +369,44 @@ export class SteadyRouter {
     };
     queue(start);
     let outlet = -1;
+    // Off once the pond takes in a spilling pond whose outlet runs back into this one.
+    let shortcut = true;
     while (heap.size > 0 && cells.length < MAX_POND) {
+      // Rim cells a pit took into the pond are stale.
+      if (mark[heap.peek()] === 1) {
+        heap.pop();
+        continue;
+      }
       const nextLevel = heap.peekLevel();
       if (nextLevel < level - EPS) {
-        outlet = heap.pop();
+        const j = heap.pop();
+        // A pit just over the rim (a furrow, a ditch) fills to the pond's level and joins it:
+        // treated as an outlet, its overflow would come straight back and flood the pond again
+        // from scratch, once for every pit the water rises to.
+        const pit = this.pitBelow(j, level, Math.max(16, cells.length));
+        if (pit && pond.volumeTo(level) + pit.volume < left) {
+          for (const k of pit.cells) {
+            mark[k] = 1;
+            pond.add(k);
+          }
+          for (const k of pit.cells) queue(k);
+          continue;
+        }
+        outlet = j;
         break;
       }
       // Raising the pond to the next rim cell's level: enough water?
       const need = pond.volumeTo(nextLevel);
       if (need >= left) break;
       const j = heap.pop();
+      if (shortcut && this.spillTo[j] >= 0 && !this.spillsInto(j)) {
+        // Risen into a pond the drain has already filled to its spill point: on through that.
+        left = this.fill(cells, nextLevel, left);
+        outlet = j;
+        level = nextLevel;
+        break;
+      }
+      if (this.spillTo[j] >= 0) shortcut = false;
       mark[j] = 1;
       pond.add(j);
       if (this.offEdge(j)) {
@@ -347,7 +427,55 @@ export class SteadyRouter {
     for (const i of cells) mark[i] = 0;
     for (const i of heap.items()) mark[i] = 0;
     if (outlet >= 0) mark[outlet] = 0;
-    return { left, outlet };
+    return { left, outlet, pond: cells };
+  }
+
+  /**
+   * The cells below `level` that water spilling into cell j would fill (all of them closed in
+   * by ground or water at `level` or higher, or the pond itself), and the water that takes; null
+   * where the water runs on, off the map or further than `cap` cells (a real outlet).
+   */
+  private pitBelow(j: number, level: number, cap: number): { cells: number[]; volume: number } | null {
+    const w = this.world;
+    const W = w.width;
+    const mark = this.mark;
+    const seen = this.inPond;
+    const cells = [j];
+    seen[j] = 1;
+    let volume = 0;
+    let closed = true;
+    for (let n = 0; n < cells.length; n++) {
+      const i = cells[n];
+      if (this.offEdge(i) || cells.length > cap) {
+        closed = false;
+        break;
+      }
+      volume += Math.max(0, this.waterAt(i, level) - w.water[i]);
+      const x = i % W;
+      const y = (i - x) / W;
+      for (const [dx, dy] of NEIGHBOURS) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= W || ny >= w.height) continue;
+        const k = ny * W + nx;
+        if (seen[k] || mark[k] === 1 || this.barrier(k) >= level - EPS) continue;
+        seen[k] = 1;
+        cells.push(k);
+      }
+    }
+    for (const i of cells) seen[i] = 0;
+    return closed ? { cells, volume } : null;
+  }
+
+  /**
+   * Whether the spill chain from cell j (a full pond's cells point to its outlet, and that on to
+   * where it spilled) leads back into the pond being filled: then the two are one pond.
+   */
+  private spillsInto(j: number): boolean {
+    for (let hop = 0, k = this.spillTo[j]; k >= 0; hop++, k = this.spillTo[k]) {
+      if (this.mark[k] === 1 || hop > 64) return true;
+    }
+    return false;
   }
 
   /** Bring every pond cell up to `level`; returns `left` less what that took. */
@@ -448,6 +576,10 @@ class LevelHeap {
 
   items(): readonly number[] {
     return this.cells;
+  }
+
+  peek(): number {
+    return this.cells[0];
   }
 
   peekLevel(): number {
