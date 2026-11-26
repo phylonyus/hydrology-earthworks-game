@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Groundwater } from "../src/sim/groundwater";
-import { CATTAIL, GRASS, LATE_TREE, PLANT_TYPES, SEDGE, TREE, Vegetation, WILLOW } from "../src/sim/vegetation";
+import { MOUNTAIN_FLORA } from "../src/sim/flora";
+import { CATTAIL, GRASS, LATE_TREE, PLANT_TYPES, SEDGE, SHRUB, TREE, Vegetation, WILLOW } from "../src/sim/vegetation";
 import { makeWorld } from "./helpers";
 
 const DAY = 86400;
@@ -67,6 +68,56 @@ describe("Succession", () => {
     let willow = 0;
     for (let x = 12; x < 30; x++) willow += occ(WILLOW, x);
     expect(willow).toBeGreaterThan(2); // willows on the wet banks
+  });
+
+  // A restored beaver meadow: sixty ecological years beside a pond that floods each spring.
+  const meadow = (grove: boolean) => {
+    // Ground from 0.6 m under the pond (x = 0) to 2.35 m above it (x = 59).
+    const z = (x: number) => 9.4 + x * 0.05;
+    const w = makeWorld(60, 4, (x) => z(x), { ecologySpeed: 10 }, [0.4, 0.4, 0.2, 0, 0], 6);
+    w.pet = 4e-3 / DAY;
+    const gw = new Groundwater(w);
+    const veg = new Vegetation(w, gw);
+    veg.flora = MOUNTAIN_FLORA;
+    veg.initialise((k) => (k === GRASS ? 0.1 : k === SHRUB ? 0.3 : k === TREE && grove ? 20 : 0));
+    for (let d = 0; d < 6 * 365; d++) {
+      const doy = d % 365;
+      // A month's spring flood, and a storm every 40 days through the summer.
+      const level = 10 + (doy >= 120 && doy < 150 ? 0.3 : doy >= 150 && doy < 300 && doy % 40 < 3 ? 0.18 : 0);
+      gw.initialise(() => 10);
+      for (let i = 0; i < w.cells; i++) {
+        w.water[i] = Math.max(0, level - w.soilTop(i));
+        w.moisture[i] = w.moistureCapacityAt(i) * Math.max(0.15, Math.min(1, 1 - gw.depthToWater(i) / 1.5));
+      }
+      veg.step(DAY);
+    }
+    /** Mean occupancy of type k from `lo` to `hi` m above the pond. */
+    return (k: number, lo: number, hi: number) => {
+      let s = 0;
+      let n = 0;
+      for (let x = 0; x < 60; x++) {
+        const h = z(x) - 10;
+        if (h < lo - 1e-6 || h > hi + 1e-6) continue;
+        s += veg.biomass[k][w.index(x, 2)] / PLANT_TYPES[k].maxBiomass;
+        n++;
+      }
+      return s / n;
+    };
+  };
+
+  it("mountain meadow: willow carr between the sedge edge and the aspen and spruce on drier ground", { timeout: 120_000 }, () => {
+    const occ = meadow(false);
+    expect(occ(CATTAIL, -0.6, -0.15)).toBeGreaterThan(0.9);
+    expect(occ(WILLOW, 0.15, 0.6)).toBeGreaterThan(0.8);
+    // Over a table this shallow, aspen and spruce seedlings take but never amount to anything.
+    expect(occ(TREE, 0.15, 0.6) + occ(LATE_TREE, 0.15, 0.6)).toBeLessThan(0.1);
+    expect(occ(TREE, 0.7, 0.9) + occ(LATE_TREE, 0.7, 0.9)).toBeGreaterThan(0.4);
+  });
+
+  it("raise the water table under an aspen grove and it dies back, leaving the wet ground to willow", { timeout: 120_000 }, () => {
+    const occ = meadow(true);
+    expect(occ(TREE, 0.15, 0.45)).toBeLessThan(0.1);
+    expect(occ(WILLOW, 0.15, 0.45)).toBeGreaterThan(0.8);
   });
 
   it("willows ride out a season's flood that is killing cottonwoods", { timeout: 60_000 }, () => {

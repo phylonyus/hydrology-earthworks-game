@@ -77,6 +77,12 @@ export interface PlantType {
   lifespan: number;
   /** Days of waterlogged roots (standing water or a water table at the surface) before plants suffer. */
   floodTolerance: number;
+  /**
+   * Drained soil (m) the roots need above the water table. Where the table stands higher
+   * (nothing below 40% of this), airless soil stunts the plants and they die back: what keeps
+   * upland trees, sagebrush and dry grass off wet meadows. 0 for wetland plants.
+   */
+  aeration: number;
   /** Standing water (m) the plants live in indefinitely: emergents. Deeper drowns them. */
   maxDepth: number;
   /** Relative die-off per day once well past either limit. */
@@ -126,6 +132,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     maturity: 0,
     lifespan: 0,
     floodTolerance: 20,
+    aeration: 0.3,
     maxDepth: Infinity,
     floodKill: 0.05,
     beaverFood: 0,
@@ -161,6 +168,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     maturity: 0,
     lifespan: 0,
     floodTolerance: Infinity,
+    aeration: 0,
     maxDepth: 0.3,
     floodKill: 0.03,
     beaverFood: 0,
@@ -195,6 +203,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     maturity: 0,
     lifespan: 0,
     floodTolerance: Infinity,
+    aeration: 0,
     maxDepth: 1,
     floodKill: 0.03,
     beaverFood: 0,
@@ -228,6 +237,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     maturity: 10,
     lifespan: 0,
     floodTolerance: 15,
+    aeration: 1,
     maxDepth: Infinity,
     floodKill: 0.05,
     beaverFood: 0.3,
@@ -245,7 +255,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     establishment: 0.005,
     clonal: 0.001,
     dieback: 0.004,
-    rootDepth: 2.5,
+    rootDepth: 1.5, // shallow-rooted: they need the water table within a metre or two
     moistureRange: [0.45, 0.9],
     establishMoisture: 0.5,
     groundwaterUse: 1,
@@ -263,6 +273,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     maturity: 8,
     lifespan: 0, // they renew themselves from the root
     floodTolerance: 150,
+    aeration: 0,
     maxDepth: Infinity,
     floodKill: 0.015,
     beaverFood: 1,
@@ -298,6 +309,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     maturity: 40, // on bare sand; ~25 years in humus-rich soil
     lifespan: 90,
     floodTolerance: 60, // a season of flooded roots; a permanent pond kills them
+    aeration: 1.3,
     maxDepth: Infinity,
     floodKill: 0.02,
     beaverFood: 0.7,
@@ -333,6 +345,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     maturity: 55,
     lifespan: 120,
     floodTolerance: 30,
+    aeration: 1.3,
     maxDepth: Infinity,
     floodKill: 0.025,
     beaverFood: 0.5,
@@ -351,9 +364,9 @@ export const PLANT_TYPES: readonly PlantType[] = [
     establishment: 0.002,
     clonal: 0.01,
     dieback: 0.008, // rides out dry spells, bleached, and greens up again
-    rootDepth: 0.5, // the wet zone of the peat it sits on
-    moistureRange: [0.4, 0.8],
-    establishMoisture: 0.6,
+    rootDepth: 0.3, // no roots: it wicks water up from a table a hand's width or so below
+    moistureRange: [0.65, 0.95], // it needs the peat nearly saturated: drained, it bleaches and dies
+    establishMoisture: 0.75,
     groundwaterUse: 0.4, // wicks water up from soaked peat as much as from the table
     shadeTolerance: 0.4,
     canopyClosure: 0,
@@ -369,6 +382,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     maturity: 0,
     lifespan: 0,
     floodTolerance: Infinity,
+    aeration: 0,
     maxDepth: 0.15,
     floodKill: 0.03,
     beaverFood: 0,
@@ -403,6 +417,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     maturity: 6,
     lifespan: 0,
     floodTolerance: 200,
+    aeration: 0,
     maxDepth: Infinity,
     floodKill: 0.01,
     beaverFood: 0,
@@ -420,7 +435,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     establishment: 0.004,
     clonal: 0,
     dieback: 0.002,
-    rootDepth: 0.8,
+    rootDepth: 1.2, // planted on drained peat, the spruce root down after the falling table
     moistureRange: [0.3, 0.9],
     establishMoisture: 0.5,
     groundwaterUse: 0.9,
@@ -438,6 +453,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     maturity: 50,
     lifespan: 150,
     floodTolerance: Infinity, // lives in waterlogged peat...
+    aeration: 0.3, // ...on hummocks and drained ground: a re-wetted bog lawn is no place for it
     maxDepth: 0.15, // ...but not standing water
     floodKill: 0.01,
     beaverFood: 0.15,
@@ -505,6 +521,12 @@ const COHORT = 20;
 const SUCKER = 10;
 /** Relative die-off per day in full shade for plants that can't stand any. */
 const SHADE_KILL = 0.003;
+/**
+ * Die-off per day of upland plants whose roots stand in airless soil over a high water table
+ * (see PlantType.aeration), at its worst: a stand dies back over a couple of years, on the
+ * calendar's clock like drowning.
+ */
+const AIRLESS_KILL = 0.0015;
 /** Mass of a thinned-out stem, as a share of the mean: competition kills plants of every size. */
 const SUPPRESSED = 1;
 /** Dead trees with stems at least this big stand as snags (kg). */
@@ -772,8 +794,14 @@ export class Vegetation {
       if (t.groundwaterUse > 0) {
         gwWater = depth > 0.02 ? 1 : Math.min(1, Math.max(0, (t.rootDepth - this.toTable[i]) / Math.min(1, t.rootDepth)));
       }
+      // Upland roots over a water table shallower than they stand sit in airless soil: the plants
+      // are stunted and die back, so a raised table turns a grove to snags and leaves the wet
+      // ground to willow and sedge. Their seedlings still take on the moist edge, and live where
+      // the table drops away (cottonwood bars). Floods are floodTolerance's: this is the table.
+      const airy = t.aeration > 0 ? smoothstep(0.4 * t.aeration, t.aeration, this.toTable[i]) : 1;
+      const smothered = AIRLESS_KILL * (1 - airy);
       const water = Math.max(soilWater * (1 - 0.5 * t.groundwaterUse), gwWater);
-      if (k === GRASS) this.vigor[i] = water;
+      if (k === GRASS) this.vigor[i] = water * airy;
       // Nothing here, and nothing can start: skip the rest.
       if (b[i] <= 0 && this.regenBiomass[k][i] <= 0 && !canEstablish && (t.clonal <= 0 || clonal[i] <= 0)) continue;
 
@@ -820,7 +848,7 @@ export class Vegetation {
       if (woody && stems[i] <= 0 && b[i] > 0) stems[i] = initialStems(k, b[i]);
       // Nutrients: plants that need more than the ground offers grow and seed slowly.
       const feed = t.nutrientNeed > 0 ? Math.min(1, this.nutrients[i] / t.nutrientNeed) : 1;
-      const vigour = water * (1 - drowning) * feed;
+      const vigour = water * airy * (1 - drowning) * feed;
       let growth = t.growth * vigour * occ * space * light * fertility * t.maxBiomass * dev;
       // Woody stands can grow no faster than their plants can.
       if (woody && stems[i] > 0) growth = Math.min(growth, stems[i] * STEM_GROWTH[k] * Math.pow(size, 0.75) * vigour * light * fertility * dev);
@@ -831,7 +859,7 @@ export class Vegetation {
       const recruits = woody ? 0 : (seedlings * space + sprouts) * t.maxBiomass;
       // Drought and drowning (in real time); deep shade and, for full-grown woody plants, old age.
       const aging = oldAge > 0 ? oldAge * smoothstep(0.6, 1.2, size / t.stemMass) : 0;
-      const loss = ((t.dieback * (1 - water) + flooded) * days + (SHADE_KILL * shadeStress * shadeStress + aging) * dev) * occ;
+      const loss = ((t.dieback * (1 - water) + flooded + smothered) * days + (SHADE_KILL * shadeStress * shadeStress + aging) * dev) * occ;
       // (Herbs never outgrow a full stand, even over a long step.)
       const grown = woody ? b[i] + growth : Math.min(Math.max(b[i], t.maxBiomass), b[i] + growth + recruits);
       const died = Math.min(grown, loss * t.maxBiomass);
@@ -848,7 +876,7 @@ export class Vegetation {
           this.snagStems[i] += (died / grown) * n;
         } else if (died > 0) this.litter[i] += died;
         this.thin(k, i);
-        this.regenerate(k, i, seedlings, sprouts, water, vigour, flooded, ssh, fertility, days, dev);
+        this.regenerate(k, i, seedlings, sprouts, water, vigour, flooded + smothered, ssh, fertility, days, dev);
       } else if (died > 0) this.litter[i] += died; // what dies back stays standing or lies as litter
 
       // Transpiration: soil water first, the rest from the water table if roots reach it.
@@ -877,7 +905,8 @@ export class Vegetation {
     sprouts: number,
     water: number,
     vigour: number,
-    flooded: number,
+    /** Die-off per day beyond drought's: drowning and airless roots. */
+    dying: number,
     shade: number,
     fertility: number,
     days: number,
@@ -896,7 +925,7 @@ export class Vegetation {
     const light = 1 - shade + shade * tol * 0.4;
     bm += n * STEM_GROWTH[k] * Math.pow(bm / n, 0.75) * vigour * light * fertility * dev;
     const stress = shade * (1 - tol);
-    const loss = Math.min(1, (t.dieback * (1 - water) + flooded) * days + SHADE_KILL * stress * stress * dev);
+    const loss = Math.min(1, (t.dieback * (1 - water) + dying) * days + SHADE_KILL * stress * stress * dev);
     let dead = bm * loss;
     bm -= dead;
     n *= 1 - loss;
