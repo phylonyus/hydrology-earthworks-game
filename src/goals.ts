@@ -31,6 +31,8 @@ export interface Brief {
 /** An objective must hold this long (sim seconds) to count: one storm can't fake it. */
 export const HOLD = 30 * 86400;
 
+/** The bog's peat counts as no longer rotting at under this loss over 90 days (m³). */
+const PEAT_LOSS = 2;
 const signed = (v: number, digits: number) => (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(digits);
 /** The water table under the project area up to within `depth` (m) of the surface, on average. */
 function tableWithin(where: string, depth: number, hint: string): Objective {
@@ -173,11 +175,14 @@ export const BRIEFS: Record<MapKind, Brief> = {
       ),
       {
         label: "Stop the peat rotting away",
-        hint: "Drained peat rots and the ground sinks; re-wetted, it grows again, a millimetre or so a year. The bog's peat, over the last 90 days.",
-        progress: (_s, m) => (m.peatChange(90) >= 0 ? 1 : 0),
+        hint: "Drained peat rots and the ground sinks, about 15 m³ of this bog a season. Re-wetted, the rotting all but stops, and in time the moss builds peat again. The bog's peat, over the last 90 days.",
+        progress: (_s, m) => {
+          const change = m.peatChange(90);
+          return Number.isNaN(change) ? 0 : change >= -PEAT_LOSS ? 1 : PEAT_LOSS / -change;
+        },
         reading: (_s, m) => {
           const change = m.peatChange(90);
-          return Number.isNaN(change) ? "watching 90 days" : `${signed(change, 1)} m³ in 90 days`;
+          return Number.isNaN(change) ? "watching 90 days" : `${signed(change, 1)} / −${PEAT_LOSS} m³ in 90 days`;
         },
       },
     ],

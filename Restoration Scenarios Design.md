@@ -231,14 +231,16 @@ moss has died back, and spruce and shrubs have moved in.
     120 mm), and rain beats evaporation, as a raised bog needs.
   - Peat conductivity 1e-7 m/s, realistic for deep peat and the till under it. At 1e-6 the
     dome drained sideways about 0.1 m a month through winter.
-- Plantation spruce has 1.2 m roots, so it thrives on drained peat. It needs 0.3 m of drained
-  peat above the table (`aeration`). Dams alone don't kill it: it stands on the ridges, above
+- Plantation spruce has 1.2 m roots, so it thrives on drained peat. It needs 0.4 m of drained
+  peat above the table (`aeration`). At 0.3 m, the spruce left after smoothing grew back to
+  0.7× whenever a dry spell let the table down. Dams alone don't kill it: it stands on the ridges, above
   even a raised table, and grew to 1.3× in the dams-only rehearsal. Smoothing the ridges into the
   furrows (the smooth tool) takes the trees with them, as felling and ground-smoothing do in
   real restorations. The objective's hint says so.
 - The peat objective measures organic matter in the bog's soil (thickness × organic share), not
   the thickness of peaty layers. The old measure jumped by hundreds of m³ when soil layers
-  merged.
+  merged. Its target is a loss under 2 m³ in 90 days, against 10–15 m³ untouched. Re-wetted
+  peat all but stops rotting, but takes years to start growing again.
 - Rehearsals with storms, first year:
   - Untouched: the table falls to about 1.1 m, moss to 2%, and the peat loses about 15 m³ a
     quarter.
@@ -247,6 +249,10 @@ moss has died back, and spruce and shrubs have moved in.
     about 9–13 m³ a quarter.
   - Dams plus smoothed ridges: the table rises to 0.05 m in autumn and is 0.2 m at winter's end,
     moss reaches 45%, spruce falls to 0.35×, and peat loss drops to 2–3 m³ a quarter.
+  - Second year, dams plus smoothed ridges: all four objectives met together from late spring
+    to summer: table 0.13 m, moss 53–55%, spruce 0.3–0.35×, peat loss 1.1–1.4 m³ a quarter.
+    Winter dips moss below the line, and the spruce creeps back toward 0.5× by the year's end.
+    Untouched, the table stays near 1 m, moss dies out, and spruce grows to 1.3×.
 
 ### Player levers
 - **Fill/rock/wood:** dam the ditch in steps. Each dam only holds water back a short way on

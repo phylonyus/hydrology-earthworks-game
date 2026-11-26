@@ -453,7 +453,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     maturity: 50,
     lifespan: 150,
     floodTolerance: Infinity, // lives in waterlogged peat...
-    aeration: 0.3, // ...on hummocks and drained ground: a re-wetted bog lawn is no place for it
+    aeration: 0.4, // ...on hummocks and drained ground: a re-wetted bog lawn is no place for it
     maxDepth: 0.15, // ...but not standing water
     floodKill: 0.01,
     beaverFood: 0.15,
