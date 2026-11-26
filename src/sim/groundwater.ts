@@ -254,7 +254,11 @@ export class Groundwater {
     flux[b] += q;
   }
 
-  /** Where the water table is above the ground, water emerges as surface water. */
+  /**
+   * Where the water table is above the ground, water emerges as surface water, until it stands as
+   * high as the table: a ditch or pond fills up to it and no further (it doesn't go on pumping the
+   * aquifer out over a dam).
+   */
   private seep(dt: number): void {
     const w = this.world;
     const p = w.params;
@@ -263,7 +267,7 @@ export class Groundwater {
     const sy = p.specificYield;
     for (let i = 0; i < w.cells; i++) {
       const b = this.blockOf(i);
-      const excess = this.head[b] - w.ground(i);
+      const excess = this.head[b] - w.ground(i) - w.water[i] - w.seepLeft[i];
       if (excess <= 0) continue;
       const amount = Math.min(excess * sy, p.seepageRate * excess * dt);
       w.water[i] += amount;

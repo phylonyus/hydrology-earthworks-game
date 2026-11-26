@@ -159,7 +159,8 @@ describe("Beavers", () => {
         const was = new Map(c.dam.map((j) => [j, w.ground(j)]));
         const length = c.dam.length;
         sim.dryStep(STEP);
-        if (c.dam.length !== length || snapshot().some((g, i) => Math.abs(g - before[i]) > 1e-3)) {
+        // (Litter worked into the soil every few days lifts the ground a millimetre: not dam work.)
+        if (c.dam.length !== length || snapshot().some((g, i) => Math.abs(g - before[i]) > 5e-3)) {
           changes++;
           // At dusk: the step that passed 9 pm.
           const hour = ((sim.time % DAY) / 3600 + 24) % 24;

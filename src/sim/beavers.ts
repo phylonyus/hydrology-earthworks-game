@@ -298,8 +298,12 @@ export class Beavers {
         const cy = y + dy;
         if (cx < 1 || cy < 1 || cx >= W - 1 || cy >= w.height - 1) continue;
         const c = cy * W + cx;
-        // A bank: ground above the water (not the channel running out of the pond).
+        // A bank: ground above the water (not the channel running out of the pond), and the whole
+        // mound on it: it may reach into the pond, but not over the low ground the water runs out by.
         if (this.inPond[c] || w.ground(c) <= level || this.pondNext(c) < 0) continue;
+        let outlet = false;
+        for (let ky = -1; ky <= 1; ky++) for (let kx = -1; kx <= 1; kx++) if (!this.inPond[c + ky * W + kx] && w.ground(c + ky * W + kx) < level + 0.05) outlet = true;
+        if (outlet) continue;
         if (dx * dx + dy * dy < nearest) {
           nearest = dx * dx + dy * dy;
           centre = c;
@@ -451,8 +455,9 @@ export class Beavers {
     const top = Math.min(crest, Math.min(...c.damBase) + MAX_DAM);
     // Water escaping past the dam is getting round it: they carry on the end nearer each escape,
     // or, where that end can't go on (tied into a bank short of the escape), plug the gap itself.
+    // (Over a spill the water beyond is barely lower: ponds fill right to their spill height.)
     const onDam = new Set(c.dam);
-    const escapes = this.rim(pond, top).filter((j) => !onDam.has(j) && w.ground(j) <= level + 0.005 && this.lowestOutside(j) < level - 0.01);
+    const escapes = this.rim(pond, top).filter((j) => !onDam.has(j) && w.ground(j) <= level + 0.005 && this.lowestOutside(j) < level - 0.002);
     const W = w.width;
     const dist = (a: number, b: number) => Math.hypot((a % W) - (b % W), Math.floor(a / W) - Math.floor(b / W));
     const first = c.dam[0];
