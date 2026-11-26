@@ -9,6 +9,8 @@ const MAX_POND = 20000;
 /** Widest a reach's cross-section is searched on each side (cells), and its deepest flow (m). */
 const MAX_HALF_WIDTH = 40;
 const MAX_NORMAL_DEPTH = 2;
+/** Most cells the drain handles in one pass, per cell of the map (each is usually one or two). */
+const MAX_DRAIN_POPS = 50;
 /** Flattest slope a reach is given credit for (a flat bed still drains its own head). */
 const MIN_SLOPE = 1e-3;
 /** Standing water within this of a hollow's level counts as the same pond (m). */
@@ -30,6 +32,8 @@ export interface SteadyBudget {
   routed: number;
   /** Volume that ran off an open edge. */
   outflow: number;
+  /** Drain passes stopped at their work limit (a bug if ever above zero). */
+  cutShort: number;
 }
 
 /**
@@ -41,7 +45,7 @@ export interface SteadyBudget {
  * its pond and its run, a creek keeps flowing, without simulating every second of it.
  */
 export class SteadyRouter {
-  readonly budget: SteadyBudget = { routed: 0, outflow: 0 };
+  readonly budget: SteadyBudget = { routed: 0, outflow: 0, cutShort: 0 };
   private readonly mark: Uint8Array;
   private readonly heap = new LevelHeap();
   private readonly drainHeap = new LevelHeap();
@@ -103,9 +107,22 @@ export class SteadyRouter {
       queued[i] = 1;
       heap.push(i, -w.waterLevel(i));
     }
+    // However tangled the ponds, the pass ends: past this much work the water left waiting
+    // stays where it stands, and the next day's pass carries on with it.
+    let pops = 0;
     while (heap.size > 0) {
       const i = heap.pop();
       queued[i] = 0;
+      if (++pops > MAX_DRAIN_POPS * w.cells) {
+        for (const j of [i, ...heap.items()]) {
+          w.water[j] += loose[j];
+          loose[j] = 0;
+          queued[j] = 0;
+        }
+        heap.clear();
+        this.budget.cutShort++;
+        break;
+      }
       let f = loose[i];
       loose[i] = 0;
       if (f <= 0) continue;
@@ -115,8 +132,9 @@ export class SteadyRouter {
       }
       // A pond this pass already filled to its spill point passes it straight on. (Seepage over
       // a big pond broken up by islands arrives patch by patch: each would flood it afresh.)
-      if (spillTo[i] >= 0) {
-        send(spillTo[i], f);
+      const on = this.spillTarget(i);
+      if (on >= 0) {
+        send(on, f);
         continue;
       }
       const { next } = this.downhill(i);
@@ -146,12 +164,17 @@ export class SteadyRouter {
     const level = w.waterLevel(pond[0]);
     // Where the outlet itself passes water on: pointing those back here would loop.
     const onward = [outlet];
-    for (let k = spillTo[outlet]; k >= 0 && onward.length < 64; k = spillTo[k]) onward.push(k);
+    // (An outlet into a full pond passes water on along its spill, not downhill.)
+    const floor = this.spillTarget(outlet) >= 0 ? -Infinity : this.barrier(outlet) + EPS;
+    for (let k = this.spillTarget(outlet); k >= 0 && onward.length < 64; k = this.spillTarget(k)) onward.push(k);
+    const set = (c: number) => {
+      if (spillTo[c] < 0) spilled.push(c);
+      spillTo[c] = outlet;
+    };
     const stack: number[] = [];
     for (const c of pond) {
-      if (spillTo[c] >= 0 || onward.includes(c)) continue;
-      spilled.push(c);
-      spillTo[c] = outlet;
+      if (spillTo[c] === outlet || this.spillTarget(c) >= 0 || onward.includes(c)) continue;
+      set(c);
       stack.push(c);
     }
     while (stack.length > 0) {
@@ -163,9 +186,12 @@ export class SteadyRouter {
         const ny = y + dy;
         if (nx < 0 || ny < 0 || nx >= W || ny >= w.height) continue;
         const j = ny * W + nx;
-        if (spillTo[j] >= 0 || onward.includes(j) || Math.abs(this.barrier(j) - level) > POND_FLAT) continue;
-        spilled.push(j);
-        spillTo[j] = outlet;
+        // Above the outlet, too: water running down from the outlet could reach a cell lower
+        // than it, and be sent straight back up.
+        const b = this.barrier(j);
+        if (spillTo[j] === outlet || this.spillTarget(j) >= 0 || onward.includes(j)) continue;
+        if (b > level + POND_FLAT || b < Math.max(level - POND_FLAT, floor)) continue;
+        set(j);
         stack.push(j);
       }
     }
@@ -380,6 +406,13 @@ export class SteadyRouter {
       const nextLevel = heap.peekLevel();
       if (nextLevel < level - EPS) {
         const j = heap.pop();
+        if (this.spillsInto(j)) {
+          // Lower, but what reaches it this pass runs straight back here: part of this pond.
+          mark[j] = 1;
+          pond.add(j);
+          queue(j);
+          continue;
+        }
         // A pit just over the rim (a furrow, a ditch) fills to the pond's level and joins it:
         // treated as an outlet, its overflow would come straight back and flood the pond again
         // from scratch, once for every pit the water rises to.
@@ -399,14 +432,14 @@ export class SteadyRouter {
       const need = pond.volumeTo(nextLevel);
       if (need >= left) break;
       const j = heap.pop();
-      if (shortcut && this.spillTo[j] >= 0 && !this.spillsInto(j)) {
+      if (shortcut && this.spillTarget(j) >= 0 && !this.spillsInto(j)) {
         // Risen into a pond the drain has already filled to its spill point: on through that.
         left = this.fill(cells, nextLevel, left);
         outlet = j;
         level = nextLevel;
         break;
       }
-      if (this.spillTo[j] >= 0) shortcut = false;
+      if (this.spillTarget(j) >= 0) shortcut = false;
       mark[j] = 1;
       pond.add(j);
       if (this.offEdge(j)) {
@@ -468,11 +501,28 @@ export class SteadyRouter {
   }
 
   /**
+   * Where water reaching cell i is passed straight on to (-1: route it as usual): the outlet of a
+   * full pond the drain marked it part of. Only downhill, as water runs: the outlet lower than
+   * the cell, or level with it where it is itself part of a full pond spilling lower still.
+   * Ponds fill as the pass goes on, and a mark left pointing uphill could send water round in a
+   * circle.
+   */
+  private spillTarget(i: number): number {
+    const o = this.spillTo[i];
+    if (o < 0) return -1;
+    const here = this.barrier(i);
+    const there = this.barrier(o);
+    if (there < here - EPS) return o;
+    const next = this.spillTo[o];
+    return there <= here + EPS && next >= 0 && this.barrier(next) < there - EPS ? o : -1;
+  }
+
+  /**
    * Whether the spill chain from cell j (a full pond's cells point to its outlet, and that on to
    * where it spilled) leads back into the pond being filled: then the two are one pond.
    */
   private spillsInto(j: number): boolean {
-    for (let hop = 0, k = this.spillTo[j]; k >= 0; hop++, k = this.spillTo[k]) {
+    for (let hop = 0, k = this.spillTarget(j); k >= 0; hop++, k = this.spillTarget(k)) {
       if (this.mark[k] === 1 || hop > 64) return true;
     }
     return false;
