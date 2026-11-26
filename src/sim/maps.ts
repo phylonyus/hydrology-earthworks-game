@@ -32,6 +32,8 @@ export interface Scenario {
    * the goals are measured. Null where the goals are map-wide.
    */
   focus: Uint8Array | null;
+  /** What each cell is, on the wetland maps. */
+  layout: WetlandLayout | null;
 }
 
 const MAP_SIZE = 256;
@@ -61,23 +63,29 @@ export function buildScenario(kind: MapKind, seed: number): Scenario {
       return 0;
     });
     const timeline = new Timeline(sim, weather, new Climate(DESERT, seed, 170));
-    return { kind, world, sim, weather, timeline, focus: null };
+    return { kind, world, sim, weather, timeline, focus: null, layout: null };
   }
 
   if (kind === "peatland") {
     const L = generatePeatland(world, seed);
+    // Deep peat and the till under it barely let water through (about 1e-7 m/s): a bog holds its
+    // rain-fed mound through a dry winter, and only the drains (and the plough furrows feeding
+    // them) can lower it.
+    world.params.hydraulicConductivity = 1e-7;
     settleWetland(sim, L);
     sim.vegetation.flora = BOREAL_FLORA;
-    const near = ditchDistance(L, world.width);
     sim.vegetation.initialise((type, i) => {
       const zone = L.zoneOf(i);
       const p = patch(i, 9);
-      if (zone === "bog") {
-        // Drained beside the ditch: the moss dies back and spruce and shrubs move in.
-        const dry = Math.max(0, 1 - near[i] / 25);
-        if (type === MOSS) return 0.45 * (0.6 + 0.4 * p) * (1 - 0.8 * dry);
-        if (type === BOG_SHRUB) return 0.5 * (0.5 + 0.5 * p) + 0.4 * dry;
-        if (type === CONIFER) return Math.max(0, p - 0.55) * 4 + 5 * dry;
+      if (zone === "drained") {
+        // The forestry plantation: spruce planted in rows, shrubs thick between them, the moss
+        // bleached and patchy.
+        const x = i % world.width;
+        const y = (i - x) / world.width;
+        const planted = x % 4 === 2 && y % 3 === 1; // on the ridges between the furrows
+        if (type === MOSS) return 0.12 * p;
+        if (type === BOG_SHRUB) return 0.8 + 0.3 * p;
+        if (type === CONIFER) return planted ? 7 + 2 * p : Math.max(0, p - 0.7) * 3;
         return 0;
       }
       if (zone === "fen") {
@@ -95,14 +103,14 @@ export function buildScenario(kind: MapKind, seed: number): Scenario {
       return 0;
     });
     const timeline = new Timeline(sim, weather, new Climate(BOREAL, seed, 150));
-    // The drained bog beside the ditch.
-    const focus = zoneMask(L, ["bog"]);
-    for (let i = 0; i < focus.length; i++) if (near[i] >= 25) focus[i] = 0;
-    return { kind, world, sim, weather, timeline, focus };
+    return { kind, world, sim, weather, timeline, focus: zoneMask(L, ["drained"]), layout: L };
   }
 
   if (kind === "beaver") {
     const L = generateBeaverValley(world, seed);
+    // The meadows lie on outwash gravel, which carries groundwater freely: the trench drains
+    // them, and dams across it fill them back up.
+    world.params.hydraulicConductivity = 1e-4;
     settleWetland(sim, L);
     sim.vegetation.flora = MOUNTAIN_FLORA;
     const near = zoneDistance(L, world.width, "stream");
@@ -135,7 +143,7 @@ export function buildScenario(kind: MapKind, seed: number): Scenario {
       return 0;
     });
     const timeline = new Timeline(sim, weather, new Climate(TEMPERATE, seed, 140));
-    return { kind, world, sim, weather, timeline, focus: zoneMask(L, ["meadow"]) };
+    return { kind, world, sim, weather, timeline, focus: zoneMask(L, ["meadow"]), layout: L };
   }
 
   if (kind === "marsh") {
@@ -165,16 +173,19 @@ export function buildScenario(kind: MapKind, seed: number): Scenario {
           return 0;
         case "stream":
           return 0;
+        case "ditch":
+          return type === GRASS ? 0.2 : type === SEDGE ? 0.1 * p : 0;
         default:
-          // The drying meadow: grasses, a few sedges in the old scars, scattered willows.
-          if (type === GRASS) return 0.3 * (0.6 + 0.4 * p);
-          if (type === SEDGE) return Math.max(0, p - 0.65) * 1.5;
-          if (type === WILLOW) return Math.max(0, p - 0.8) * 10;
+          // Drained hayfields gone to reed canarygrass: a dense, even sward, a few sedges hanging
+          // on in the wettest spots, the odd willow.
+          if (type === GRASS) return 0.36 * (0.85 + 0.15 * p);
+          if (type === SEDGE) return Math.max(0, p - 0.8) * 0.8;
+          if (type === WILLOW) return Math.max(0, p - 0.88) * 10;
           return 0;
       }
     });
     const timeline = new Timeline(sim, weather, new Climate(TEMPERATE, seed, 120));
-    return { kind, world, sim, weather, timeline, focus: zoneMask(L, ["meadow", "oxbow", "backswamp"]) };
+    return { kind, world, sim, weather, timeline, focus: zoneMask(L, ["meadow", "oxbow", "backswamp"]), layout: L };
   }
 
   generateValley(world, valleyForSeed(seed));
@@ -186,7 +197,7 @@ export function buildScenario(kind: MapKind, seed: number): Scenario {
     return 0;
   });
   const timeline = new Timeline(sim, weather, new Climate(SEMI_ARID, seed, 120));
-  return { kind, world, sim, weather, timeline, focus: null };
+  return { kind, world, sim, weather, timeline, focus: null, layout: null };
 }
 
 /** Groundwater, ponds and wet peat for a wetland map, before plants go in. */
@@ -207,10 +218,6 @@ function zoneMask(L: WetlandLayout, zones: WetZone[]): Uint8Array {
   const m = new Uint8Array(L.zone.length);
   for (let i = 0; i < m.length; i++) if (zones.includes(L.zoneOf(i))) m[i] = 1;
   return m;
-}
-
-function ditchDistance(L: WetlandLayout, W: number): Float32Array {
-  return zoneDistance(L, W, "ditch");
 }
 
 /** Distance (cells) from each cell to the nearest cell of a zone, along rows and columns (city-block). */

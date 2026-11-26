@@ -1,5 +1,5 @@
 import type { Simulation } from "./simulation";
-import { ORGANIC } from "./params";
+import { GRAIN_CLASSES, ORGANIC } from "./params";
 import { GRASS, PLANT_TYPES } from "./vegetation";
 
 const DAY = 86400;
@@ -22,8 +22,13 @@ export class Metrics {
   /** Peat on the map (m³), now and at the start. */
   peat = 0;
   peatStart = 0;
-  /** Peat on the map once a day since the start (m³), oldest first. */
-  private readonly peatDaily: number[] = [];
+  /**
+   * Organic matter in the soil of the project area (or the whole map without one), m³ of solid
+   * organic: the peat itself, measured so it changes smoothly as peat rots or grows.
+   */
+  organic = 0;
+  /** `organic` once a day since the start (m³), oldest first. */
+  private readonly organicDaily: number[] = [];
   /** Living biomass per plant type now (kg). */
   readonly byType: number[] = PLANT_TYPES.map(() => 0);
   /** Living biomass per plant type at the start (kg). */
@@ -84,7 +89,7 @@ export class Metrics {
     this.humusStart = this.meanHumus();
     this.peatStart = this.peatVolume();
     this.startTime = this.sim.time;
-    this.peatDaily.length = 0;
+    this.organicDaily.length = 0;
     this.update();
     for (let k = 0; k < PLANT_TYPES.length; k++) {
       this.byTypeStart[k] = this.byType[k];
@@ -109,14 +114,28 @@ export class Metrics {
     this.humus = this.meanHumus();
     this.peat = this.peatVolume();
     this.updateFocus();
+    this.organic = this.organicVolume();
     // A sample per day (the dry clock steps a day at a time; the wet clock many times a day).
-    while (this.peatDaily.length <= (this.sim.time - this.startTime) / DAY) this.peatDaily.push(this.peat);
+    while (this.organicDaily.length <= (this.sim.time - this.startTime) / DAY) this.organicDaily.push(this.organic);
   }
 
-  /** Change in peat over the last `days` (m³), or NaN until there is that much history. */
+  /** Change in the project area's organic matter over the last `days` (m³), or NaN until there is that much history. */
   peatChange(days: number): number {
-    const n = this.peatDaily.length;
-    return n > days ? this.peat - this.peatDaily[n - 1 - days] : NaN;
+    const n = this.organicDaily.length;
+    return n > days ? this.organic - this.organicDaily[n - 1 - days] : NaN;
+  }
+
+  private organicVolume(): number {
+    const soil = this.sim.world.soil;
+    const L = soil.maxLayers;
+    let s = 0;
+    const add = (i: number) => {
+      for (let c = 0, slot = i * L; c < soil.count[i]; c++, slot++) s += soil.thick[slot] * soil.frac[slot * GRAIN_CLASSES + ORGANIC];
+    };
+    if (this.focusCells.length > 0) for (const i of this.focusCells) add(i);
+    else for (let i = 0; i < soil.cells; i++) add(i);
+    const dx = this.sim.world.params.dx;
+    return s * dx * dx;
   }
 
   private updateFocus(): void {

@@ -6,7 +6,7 @@ import type { World } from "./world";
 type Texture = Readonly<PerClass>;
 
 /** What a cell is, for planting the starting vegetation. */
-export type WetZone = "upland" | "stream" | "fen" | "bog" | "pond" | "ditch" | "meadow" | "levee" | "oxbow" | "backswamp" | "terrace";
+export type WetZone = "upland" | "stream" | "fen" | "bog" | "drained" | "pond" | "ditch" | "meadow" | "levee" | "oxbow" | "backswamp" | "terrace";
 
 export interface WetlandLayout {
   zone: Uint8Array;
@@ -17,7 +17,7 @@ export interface WetlandLayout {
   pondLevel(i: number): number;
 }
 
-const ZONES: readonly WetZone[] = ["upland", "stream", "fen", "bog", "pond", "ditch", "meadow", "levee", "oxbow", "backswamp", "terrace"];
+const ZONES: readonly WetZone[] = ["upland", "stream", "fen", "bog", "drained", "pond", "ditch", "meadow", "levee", "oxbow", "backswamp", "terrace"];
 const Z = (z: WetZone) => ZONES.indexOf(z);
 
 function layout(world: World, table: (x: number, y: number) => number, pond: Float32Array): WetlandLayout {
@@ -64,32 +64,64 @@ const STREAM_SAND: Texture = [0.8, 0.15, 0.05, 0, 0];
 const GYTTJA: Texture = [0.02, 0.3, 0.5, 0.18, 0];
 
 /**
- * A boreal peatland: a low till plain draining slowly south, with a slow stream fringed by a
- * groundwater-fed sedge fen, a raised bog dome of sphagnum peat (fen peat at its base, from
- * when it was a fen too) standing above the water table on its own rain-fed mound, a kettle
- * pond, and spruce-clad uplands and an esker to the sides. An old drainage ditch, dug to dry the
- * bog, runs from its crown to the stream: blocking it is how such bogs are restored.
+ * A boreal peatland: a low till plain falling gently south and toward a slow stream fringed by a
+ * groundwater-fed sedge fen, with a raised bog: a dome of sphagnum peat (fen peat at its base,
+ * from when it was a fen too) standing well above everything around it on its own rain-fed mound
+ * of water, so it sheds water on every side. A kettle pond, and spruce-clad uplands and an esker
+ * to the sides. The bog was drained for forestry decades ago: parallel drains cut down both its
+ * flanks into a collector ditch round its foot, which outfalls once into the stream; the ground
+ * between was ploughed into furrows and spruce planted on the ridges. The peat has dried, rotted
+ * and sunk, most of all beside the drains. Blocking the drains is how such bogs are restored.
  */
 export function generatePeatland(world: World, seed: number): WetlandLayout {
   const W = world.width;
   const H = world.height;
+  const N = world.cells;
   const noise = makeNoise2D(seed);
   const noise2 = makeNoise2D(seed + 31);
   const stones = stoniness(seed);
-  const plain = (x: number, y: number) => 3 * (1 - y / (H - 1)) + 0.5 * fbm(noise2, x / 70, y / 70, 3);
   const axis = (y: number) => W * 0.3 + W * 0.07 * Math.sin((y / H) * Math.PI * 1.6 + 0.4) + W * 0.03 * fbm(noise, y / 40, 4.1, 2);
-  const bog = { x: W * 0.68, y: H * 0.45, rx: W * 0.22, ry: H * 0.3 };
+  const bog = { x: W * 0.66, y: H * 0.42, rx: W * 0.2, ry: H * 0.28 };
+  /** Elliptical radius of (x, y) from the bog's centre (1 at its edge). */
+  const radius = (x: number, y: number) => Math.hypot((x - bog.x) / bog.rx, (y - bog.y) / bog.ry);
+  // The till plain falls south and toward the stream; under the bog it lies flatter (the basin
+  // the bog grew in), so the dome stands clear of its surroundings on every side.
+  const till = (x: number, y: number) => 1.2 * (1 - y / (H - 1)) + 0.004 * Math.abs(x - axis(y)) + 0.4 * fbm(noise2, x / 70, y / 70, 3);
+  const basin = till(bog.x, bog.y);
+  const plain = (x: number, y: number) => {
+    const t = till(x, y);
+    return t + (basin - t) * 0.75 * smooth((1.35 - radius(x, y)) / 0.45);
+  };
+  /** Height of the peat dome over its basin at the crown (m). */
+  const DOME = 1.7;
   const pondAt = { x: W * 0.47, y: H * 0.8, r: 11 };
-  const ditchY = Math.round(bog.y);
-  const pond = new Float32Array(world.cells).fill(-Infinity);
-  // The bog holds its own rain-fed mound of water just under its crown; elsewhere the table lies
-  // a little under the plain.
-  const domeAt = (x: number, y: number) => Math.sqrt(Math.max(0, 1 - ((x - bog.x) / bog.rx) ** 2 - ((y - bog.y) / bog.ry) ** 2));
-  const L = layout(world, (x, y) => plain(x, y) - 0.4 + 1.25 * domeAt(x, y), pond);
+  /** The parallel drains (rows, two cells wide) across both flanks of the dome. */
+  const drainYs = [-56, -42, -28, -14, 0, 14, 28, 42, 56].map((o) => Math.round(bog.y) + o);
+  /** Rows to the nearest drain. */
+  const toDrain = (y: number) => Math.min(...drainYs.map((d) => Math.abs(y - d - 0.5)));
+  const domeAt = (x: number, y: number) => Math.sqrt(Math.max(0, 1 - radius(x, y) ** 2));
+  const pond = new Float32Array(N).fill(-Infinity);
+  // Drained, the bog's mound of water has dropped well under its surface; elsewhere the table
+  // lies a little under the plain.
+  const L = layout(
+    world,
+    (x, y) => {
+      const d = domeAt(x, y);
+      return plain(x, y) - 0.4 + (DOME * d - 0.45) * Math.min(1, 3 * d);
+    },
+    pond,
+  );
   // Its floor a metre under the plain; filled to just below the lowest (downhill) point of its rim.
   const pondFloor = plain(pondAt.x, pondAt.y) - 1.1;
   const pondSurface = plain(pondAt.x, pondAt.y + pondAt.r) - 0.25;
 
+  // First the land: surface, peat and zones.
+  const surface = new Float32Array(N);
+  const tillTops = new Float32Array(N);
+  const fenPeats = new Float32Array(N);
+  const streamBeds = new Float32Array(N).fill(Infinity);
+  const gyttjas = new Float32Array(N);
+  const eskers = new Float32Array(N);
   for (let y = 0; y < H; y++) {
     const cx = axis(y);
     for (let x = 0; x < W; x++) {
@@ -107,53 +139,134 @@ export function generatePeatland(world: World, seed: number): WetlandLayout {
       // Peat: a fen along the stream, a raised bog dome, both filling shallow basins in the till.
       const dStream = Math.abs(x - cx);
       const fen = upland < 0.05 && esker < 0.05 ? smooth((34 - dStream) / 14) : 0;
-      const r2 = ((x - bog.x) / bog.rx) ** 2 + ((y - bog.y) / bog.ry) ** 2;
-      const dome = r2 < 1 ? Math.sqrt(1 - r2) : 0;
+      const dome = domeAt(x, y);
       let fenPeat = 0.9 * fen;
       let bogPeat = 0;
       if (dome > 0) {
         // Under the dome the old fen peat lies on the till, the sphagnum peat on top of it.
         fenPeat = Math.max(fenPeat, 0.5 * Math.min(1, dome * 3));
-        bogPeat = 1.6 * dome;
-        ground = base + 1.1 * dome;
-        zone = "bog";
+        bogPeat = DOME * dome;
+        ground = base + DOME * dome;
+        zone = "drained";
+        // Drained, the peat has dried out, rotted and sunk, most beside the drains.
+        const sink = Math.min(bogPeat * 0.5, 0.15 + 0.25 * smooth((8 - toDrain(y)) / 8));
+        bogPeat -= sink;
+        ground -= sink;
+        // Ploughed before planting: furrows every 4 m running into the drains, the spruce on
+        // the ridges between.
+        if (x % 4 === 0) {
+          const furrow = Math.min(bogPeat * 0.5, 0.35 * Math.min(1, 3 * dome));
+          bogPeat -= furrow;
+          ground -= furrow;
+        }
       } else if (fen > 0.3) zone = "fen";
       let tillTop = ground - fenPeat - bogPeat;
 
       // The kettle pond: a bowl in the till, sealed by the mud (gyttja) settled on its floor.
       const dp = Math.hypot(x - pondAt.x, y - pondAt.y);
-      let gyttja = 0;
       if (dp < pondAt.r) {
         ground = Math.min(ground, pondFloor + 1.1 * (1 - smooth((pondAt.r - dp) / 5)));
         tillTop = ground - 0.3;
-        gyttja = 0.3;
-        fenPeat = bogPeat = 0;
+        gyttjas[i] = 0.3;
+        fenPeat = 0;
         pond[i] = pondSurface;
         zone = "pond";
       }
 
       // The stream: a narrow, slow channel through the fen.
-      let streamBed = Infinity;
       if (dStream < 2.2) {
-        streamBed = base - 0.7 * smooth((2.2 - dStream) / 1.5);
+        streamBeds[i] = base - 0.7 * smooth((2.2 - dStream) / 1.5);
         zone = "stream";
       }
-      // The drainage ditch: straight, a metre deep, from the bog's crown to the stream.
-      let ditchBed = Infinity;
-      if (Math.abs(y - ditchY) <= 1 && x > cx && x < bog.x) {
-        ditchBed = ground - 1;
-        zone = "ditch";
+      surface[i] = ground;
+      tillTops[i] = tillTop;
+      fenPeats[i] = fenPeat;
+      eskers[i] = esker;
+      L.zone[i] = Z(zone);
+    }
+  }
+
+  // Then the drainage, graded so every ditch falls all the way to the stream: going downstream
+  // a bed only ever steps down, whatever the ground does.
+  const ditch = new Float32Array(N).fill(Infinity);
+  const cut = (x: number, y: number, bed: number) => {
+    if (x < 0 || x >= W || y < 0 || y >= H) return;
+    const i = y * W + x;
+    const z = ZONES[L.zone[i]];
+    if (z === "stream" || z === "pond") return;
+    ditch[i] = Math.min(ditch[i], bed);
+  };
+  const DEPTH = 0.9;
+  // The drains: from a divide along the crown, down each flank to the dome's foot.
+  for (const d of drainYs) {
+    for (const dir of [-1, 1]) {
+      let bed = Infinity;
+      for (let x = Math.round(bog.x) + 2 * dir; x >= 0 && x < W; x += dir) {
+        if (radius(x, d) > 1.03 && radius(x, d + 1) > 1.03) break;
+        for (const y of [d, d + 1]) bed = Math.min(bed, surface[y * W + x] - DEPTH);
+        cut(x, d, bed);
+        cut(x, d + 1, bed);
       }
-      const top = Math.min(ground, streamBed, ditchBed);
+    }
+  }
+  // The collector round the foot of the dome, from the top drain on either side: down the west
+  // side, and round the east and south, to the south-west, where the land falls lowest.
+  const OUT = Math.PI / 4;
+  const top = Math.asin(Math.max(-1, (drainYs[0] - bog.y) / bog.ry));
+  const ends: number[] = [];
+  for (const side of [-1, 1]) {
+    const to = side < 0 ? OUT : Math.PI - OUT;
+    let bed = Infinity;
+    const steps = 3000;
+    for (let s = 0; s <= steps; s++) {
+      const a = top + ((to - top) * s) / steps;
+      for (const R of [1.0, 1.015, 1.03, 1.045]) {
+        const x = Math.round(bog.x + side * bog.rx * R * Math.cos(a));
+        const y = Math.round(bog.y + bog.ry * R * Math.sin(a));
+        if (x < 1 || x >= W - 1 || y < 1 || y >= H - 1) continue;
+        const i = y * W + x;
+        bed = Math.min(bed, surface[i] - DEPTH);
+        // Drains run in here: the collector lies no higher than any of them.
+        for (const j of [i - 1, i + 1, i - W, i + W]) if (ditch[j] < bed) bed = ditch[j];
+        cut(x, y, bed);
+      }
+    }
+    ends.push(bed);
+  }
+  // The outfall: a cut on down to the stream and through its bank, falling evenly to meet the
+  // middle of its bed.
+  const path: Array<[number, number]> = [];
+  for (let x = Math.round(bog.x - bog.rx * 1.02 * Math.cos(OUT)), y = Math.round(bog.y + bog.ry * 1.02 * Math.sin(OUT)); x > 1 && y < H - 1; x--, y++) {
+    path.push([x, y], [x - 1, y]);
+    if (Math.abs(x - 1 - axis(y)) < 0.8) break;
+  }
+  const [mx, my] = path[path.length - 1];
+  const mouth = Math.min(streamBeds[my * W + mx], surface[my * W + mx] - 0.5);
+  const start = Math.min(...ends);
+  path.forEach(([x, y], k) => {
+    const bed = start + ((Math.min(start, mouth) - start) * k) / Math.max(1, path.length - 1);
+    const i = y * W + x;
+    if (Number.isFinite(streamBeds[i])) streamBeds[i] = Math.min(streamBeds[i], bed);
+    else cut(x, y, bed);
+  });
+
+  // Last, build the columns.
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      if (ditch[i] < Infinity) L.zone[i] = Z("ditch");
+      const zone = ZONES[L.zone[i]];
+      const tillTop = tillTops[i];
+      const top = Math.min(surface[i], streamBeds[i], ditch[i]);
       const bed = tillTop - 5 - 1.5 * fbm(noise2, x / 40 + 9, y / 40, 2);
       const mineralTop = Math.min(tillTop, top);
       const s = stones(x, y);
-      const layers: Array<[number, Texture]> = [[mineralTop, esker > 0.3 ? withStones(ESKER_SAND, 0.1 + 0.5 * s) : withStones(TILL, 0.05 + 0.6 * s)]];
-      if (gyttja > 0) {
+      const layers: Array<[number, Texture]> = [[mineralTop, eskers[i] > 0.3 ? withStones(ESKER_SAND, 0.1 + 0.5 * s) : withStones(TILL, 0.05 + 0.6 * s)]];
+      if (gyttjas[i] > 0) {
         layers.push([top, GYTTJA]);
       } else if (mineralTop < top) {
-        // Peat over the till, cut through where the stream or ditch runs.
-        layers.push([Math.min(top, tillTop + fenPeat), FEN_PEAT]);
+        // Peat over the till, cut through where the stream or a ditch runs.
+        layers.push([Math.min(top, tillTop + fenPeats[i]), FEN_PEAT]);
         layers.push([top, BOG_PEAT]);
       } else if (zone === "stream") {
         layers[0][0] = top - 0.3;
@@ -163,7 +276,6 @@ export function generatePeatland(world: World, seed: number): WetlandLayout {
         layers.push([top, FOREST_SOIL]);
       }
       stack(world, i, bed, layers);
-      L.zone[i] = Z(zone);
     }
   }
   world.openEdges = { north: false, south: true, west: false, east: false };
@@ -176,8 +288,8 @@ export function generatePeatland(world: World, seed: number): WetlandLayout {
 /** Floodplain silt loam over clay: overbank deposits. */
 const ALLUVIAL_SILT: Texture = [0.2, 0.55, 0.23, 0.02, 0];
 const ALLUVIAL_CLAY: Texture = [0.1, 0.35, 0.55, 0, 0];
-/** Meadow topsoil, dark with humus. */
-const MEADOW_SOIL: Texture = [0.2, 0.52, 0.22, 0.06, 0];
+/** Drained meadow topsoil: most of its humus rotted away once the water table dropped. */
+const DRAINED_MEADOW_SOIL: Texture = [0.22, 0.54, 0.22, 0.02, 0];
 /** Marsh muck: silt and clay thick with half-rotted plants. */
 const MUCK: Texture = [0.08, 0.37, 0.25, 0.3, 0];
 const CHANNEL_GRAVEL: Texture = [0.7, 0.15, 0.05, 0, 0.1];
@@ -193,8 +305,9 @@ const TERRACE_SOIL: Texture = [0.45, 0.38, 0.13, 0.04, 0];
 
 /**
  * A temperate river floodplain, degraded: the river was straightened into a deep trench and
- * walled with spoil levees, so floods no longer spill out, and the water table has dropped
- * under the meadows. An old oxbow lake and a backswamp marsh hang on in the floodplain's low
+ * walled with spoil levees, so floods no longer spill out; drains along the levees' toes and
+ * across the fields hold the water table down, and the drained fields have sunk as their
+ * organic soil rotted. An old oxbow lake and a backswamp marsh hang on in the floodplain's low
  * spots; terraces with bottomland forest rise to either side. Breach the levees, raise the
  * bed, slow the river, and the marshes and wet meadows come back.
  */
@@ -212,7 +325,8 @@ export function generateMarsh(world: World, seed: number): WetlandLayout {
   const ox = { x: W * 0.68, y: H * 0.42, r: 32, w: 6 };
   const swamp = { x: W * 0.79, y: H * 0.74, rx: 22, ry: 40 };
   const pond = new Float32Array(world.cells).fill(-Infinity);
-  const L = layout(world, (x, y) => plain(x, y) - 1.3, pond);
+  // The drains hold the water table down under the sunken fields.
+  const L = layout(world, (x, y) => plain(x, y) - 1.6, pond);
   // Still water lies level.
   const oxbowLevel = plain(ox.x, ox.y) - 0.6;
   const swampLevel = plain(swamp.x, swamp.y) - 0.35;
@@ -252,10 +366,31 @@ export function generateMarsh(world: World, seed: number): WetlandLayout {
         if (rs < 0.5) pond[i] = swampLevel;
       }
 
-      // The trench and its spoil levees.
+      // Drained, the meadow's organic soil has rotted away and the ground has sunk, the more so
+      // the further from the levees. The levees, and the ground that stayed wet (the oxbow and
+      // backswamp, and their rims), didn't: they stand above the fields now.
       const d = Math.abs(x - cx);
+      const fromLevee = d - halfWidth - 6;
+      const oxRim = arc ? smooth((ox.w + 5 - Math.abs(dr - ox.r)) / 5) : 0;
+      const stayedWet = Math.max(oxRim, smooth((1.3 - rs) / 0.3));
+      ground -= (0.3 + 0.5 * smooth(fromLevee / 40)) * smooth(fromLevee / 6) * (1 - terrace) * (1 - stayedWet);
+      // Drains: a collector ditch along each levee's toe, running out the south edge, and on the
+      // west side field drains across the meadow into it.
+      let drained = false;
+      if (zone === "meadow" && stayedWet < 0.05) {
+        if (Math.abs(fromLevee - 2) < 1) {
+          ground -= 1.3;
+          drained = true;
+        } else if (x < cx && fromLevee > 2 && terrace < 0.3 && y % 48 >= 20 && y % 48 < 22) {
+          ground -= 1;
+          drained = true;
+        }
+      }
+      if (drained) zone = "ditch";
+
+      // The trench and its spoil levees.
       let top = ground;
-      let surface: Texture = surfaceOrganic ? MUCK : terrace > 0.5 ? TERRACE_SOIL : MEADOW_SOIL;
+      let surface: Texture = surfaceOrganic ? MUCK : terrace > 0.5 ? TERRACE_SOIL : DRAINED_MEADOW_SOIL;
       if (d < halfWidth + 1.5) {
         const bank = smooth((halfWidth + 1.5 - d) / 1.5);
         top = base - incision * bank;
@@ -289,8 +424,6 @@ export function generateMarsh(world: World, seed: number): WetlandLayout {
 
 /** Rows (as fractions of the map) where spurs pinch the valley floor. */
 const NARROWS = [0.2, 0.42, 0.64, 0.86];
-/** Dried-out meadow topsoil: its humus rotted away once the water table dropped. */
-const DRY_MEADOW_SOIL: Texture = [0.24, 0.53, 0.21, 0.02, 0];
 
 /**
  * A mountain valley that lost its beavers: a chain of broad meadow basins, each closed at its
@@ -335,7 +468,7 @@ export function generateBeaverValley(world: World, seed: number): WetlandLayout 
       const wall = smooth(fromMid / 40);
       let ground = z0 + 9 * wall * (0.85 + 0.3 * fbm(noise2, x / 40, y / 40, 3)) + 0.08 * fbm(noise, x / 5, y / 5, 2);
       let zone: WetZone = wall > 0.12 ? "upland" : "meadow";
-      let surface: Texture = wall > 0.12 ? FOREST_SOIL : DRY_MEADOW_SOIL;
+      let surface: Texture = wall > 0.12 ? FOREST_SOIL : DRAINED_MEADOW_SOIL;
       // The old channel, long since abandoned: a shallow swale.
       ground -= 0.3 * smooth((3 - Math.abs(x - ox)) / 2.5) * (1 - wall);
       // The trench: steep cut banks down to a gravel bed.

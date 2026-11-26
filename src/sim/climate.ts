@@ -100,9 +100,12 @@ export const BOREAL: ClimateRegime = {
       duration: 2400 + 2400 * uniform(),
     };
   },
-  petMmPerDay: (doy) => Math.max(0.3, 1.6 + 1.9 * Math.sin((2 * Math.PI * (doy - 105)) / 365)),
-  // Summer showers; snow in winter (it melts in the spring freshet).
-  drizzleMmPerDay: (doy) => (doy >= 120 && doy < 280 ? 2.5 : doy >= 90 && doy < 320 ? 1 : 0),
+  // Cool: about 480 mm a year, frozen in winter. Rain and snow outweigh it, as they must for a
+  // raised bog to grow, living on what falls on it.
+  petMmPerDay: (doy) => Math.max(0.1, 1.2 + 1.8 * Math.sin((2 * Math.PI * (doy - 105)) / 365)),
+  // Summer showers and autumn rain. The winter's snow (about 120 mm of water) lies until the thaw
+  // and soaks in as it melts.
+  drizzleMmPerDay: (doy) => (inThaw(doy) ? 4 : doy >= 140 && doy < 280 ? 2.5 : doy >= 280 && doy < 320 ? 1 : 0),
   bigStorm: { rainPeak: 30 * MM_PER_HOUR, surgePeak: 5, duration: 3600 },
 };
 

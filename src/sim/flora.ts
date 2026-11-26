@@ -49,7 +49,7 @@ export const BOREAL_FLORA: Flora = [
 
 /** Temperate river floodplain: marsh, wet meadow and bottomland forest. */
 export const MARSH_FLORA: Flora = [
-  "meadow grasses",
+  "reed canarygrass",
   "tussock sedge",
   "broadleaf cattail",
   null,

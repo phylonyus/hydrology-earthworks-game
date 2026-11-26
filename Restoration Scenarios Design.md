@@ -27,10 +27,15 @@ the earthworks themselves.
   dirt is free but slow. Faster or bigger tools, and materials, are earned by fulfilling
   time-limited contracts (say, from a government agency) whose terms steer the player toward
   the map's restoration goal. Time pressure lives in the contracts, not in the land.
-- **Status:** the story and objective tracking are scaffolded (`src/goals.ts`, the project
-  panel in the HUD). Objectives hold for 30 days before they count, and slip back if lost. The
-  measures are still map-wide stand-ins; zone-scoped and season-averaged versions come with each
-  map's rework.
+- **Status (2026-11-25):** story and objective tracking in `src/goals.ts` and the HUD's project
+  panel. Objectives hold for 30 days before they count, and slip back if lost. The beaver valley,
+  marsh and bog start degraded (see "As built" under each) and measure over a **project area**
+  (`Scenario.focus`: the meadows, the floodplain, the drained bog block) against absolute
+  targets. The desert's measures stay map-wide. Recovery is emergent only, decided 2026-11-25:
+  plants, peat and beavers respond to the water the player restores, and nothing is scripted.
+- **Rehearsals:** `test/restoration.test.ts` (opt-in, `RESTORE=<map> ARM=treated|control`)
+  applies each map's standard fix in code and runs it against the untouched map, to check the
+  fix works and that the land doesn't heal itself.
 
 Most of the needed measurements already exist in `Metrics`: woody biomass, water-table change,
 recharge, soil lost, cover, humus, peat and beaver colonies. New ones are listed per map.
@@ -75,6 +80,34 @@ are no beavers.
 - Lower meadow humus than now.
 - No beavers. They arrive on their own once a site qualifies, which the existing settlement
   logic already handles.
+
+### As built (2026-11-25)
+- A straight trench 2 m deep, 3 m wide at the bed, through the meadow silts into the outwash
+  gravel. The old winding course shows as faint swales. Water table about 2.1 m under the
+  meadows. Groundwater conductivity is raised to suit the gravel (1e-4 m/s), so the trench
+  really drains the meadows and dams really refill them.
+- Meadows of dry grass ("fescue & bluegrass") and sagebrush. Willow only at the trench lip;
+  sedge only round the two springs. No beavers.
+- Objectives: water table in the meadows within 0.6 m; sedge over 25% of the meadows; willow
+  over 10% of them (cover, not growth: from almost nothing, a doubling means nothing); beavers
+  stay a year.
+- Rehearsal without storms, two years: rock-and-wood dams across the trench every 25 m bring
+  the meadow water table up to about 0.45 m, sedge to 57%, sagebrush down to 0.45×, and four
+  beaver colonies. Untouched, the table holds at 1.4–1.7 m, sedge stays at 1%, willow under 1%,
+  and sagebrush spreads.
+- Willow roots were shortened from 2.5 to 1.5 m. Before that, willow spread across the
+  untouched dry meadow on a water table 1.5 m down.
+- (2026-11-26) Aspen, spruce, sagebrush and dry grass now need drained soil above the water
+  table (`PlantType.aeration`: trees 1.3 m, sagebrush 1 m, grass 0.3 m; wetland plants none).
+  Over a shallower table they are stunted and die back (`AIRLESS_KILL`, about two years), though
+  seedlings still take on the wet edge, as cottonwood recruits. Before, trees shaded willow out
+  of every band but the flooded one. Now the restored meadow zones by depth: cattail and sedge
+  under water, sedge at the edge, willow 0.15–1 m, aspen and spruce beyond. The willow goal is
+  then mostly limited by how much ground falls in that band: a meadow drowned by tall dams is
+  half pond.
+- (2026-11-26) Storms wash out the rehearsal's simple rock-and-wood dams within a year, and the
+  four colonies that moved in didn't keep the meadow wet. Player upkeep is acceptable; better
+  beaver dams are a later job.
 
 ### Player levers (existing tools)
 - **Wood/rock across the trench:** leaky check dams and beaver dam analogues that raise the bed
@@ -124,6 +157,20 @@ marsh hang on in the low spots.
   rim, so breaching the levee floods it deeper than marsh plants like.
 - Mark the dry-meadow grass as the invader to beat.
 
+### As built (2026-11-25)
+- The drained fields have sunk 0.3–0.8 m, more with distance from the levees. The levees, the
+  oxbow and its rim, and the backswamp didn't sink, because they stayed wet. A collector ditch
+  1.3 m deep runs along each levee toe and out the south edge. Field drains 1 m deep cross the
+  western fields into it.
+- The grass is "reed canarygrass", the invader: a dense, even sward.
+- Objectives: water table on the floodplain within 0.3 m; cattail and sedge over 40% of it;
+  reed canarygrass down to 0.3×; 50 m³ of soil trapped.
+- Rehearsal without storms, one year: plugging the drains, breaching the levees in three
+  places and putting a rock weir across the river below each breach brings the water table
+  from 0.96 to 0.28 m, marsh cover from 7% to 21%, and the canarygrass down to 0.6×. Without
+  storms the river never overtops, so the weirs stand in for floods. Untouched, beavers moved
+  into the oxbow and the table rose to about 0.4 m, but marsh cover stayed at 7%.
+
 ### Player levers
 - **Dig:** breach or lower levees; reconnect the oxbow; cut side channels.
 - **Fill:** raise the trench bed, plug drainage ditches.
@@ -162,9 +209,49 @@ moss has died back, and spruce and shrubs have moved in.
 - Peat itself grows only about a millimetre a year, so peat growth can't be the main goal in
   game time. Water table and moss cover respond within seasons.
 
+### As built (2026-11-26)
+- The whole bog is the project: a raised dome of peat 1.7 m high over a flattened basin, so it
+  stands clear of the land on every side and sheds water all round. (The first version sat on
+  a tilted plain, so water ran off its low side whatever the ditches did. It also had an intact
+  half, which players read as arbitrary: nothing on the map marks a property line.)
+- Drainage that actually drains: nine parallel drains down both flanks from a divide on the
+  crown, 0.9 m deep, into a collector round the dome's foot, which outfalls once into the
+  stream and meets its bed. Every bed falls all the way to the outfall (`test/maps.test.ts`
+  walks the network). The first version's main ditch was 0.5 m below the stream bed, and the
+  stream ran into it; its side drains were dead ends.
+- Plough furrows every 4 m between the drains, with spruce planted on the ridges. The peat has
+  sunk 0.15–0.4 m, most beside the drains. The water table starts about 0.7 m down.
+- Three fixes in the physics before dams could re-wet it:
+  - Groundwater seeped into any cell whose ground lay below the table, however much water
+    already stood in it, so a dammed ditch went on pumping the bog out over its dams. Seepage
+    now stops when the standing water reaches the table. The beaver valley rehearsal is
+    unchanged by it.
+  - The boreal climate's evaporation (about 620 mm a year) outran its rain, with a dry winter
+    and no snowmelt. Now evaporation is about 490 mm, winter snow melts in over the thaw (about
+    120 mm), and rain beats evaporation, as a raised bog needs.
+  - Peat conductivity 1e-7 m/s, realistic for deep peat and the till under it. At 1e-6 the
+    dome drained sideways about 0.1 m a month through winter.
+- Plantation spruce has 1.2 m roots, so it thrives on drained peat. It needs 0.3 m of drained
+  peat above the table (`aeration`). Dams alone don't kill it: it stands on the ridges, above
+  even a raised table, and grew to 1.3× in the dams-only rehearsal. Smoothing the ridges into the
+  furrows (the smooth tool) takes the trees with them, as felling and ground-smoothing do in
+  real restorations. The objective's hint says so.
+- The peat objective measures organic matter in the bog's soil (thickness × organic share), not
+  the thickness of peaty layers. The old measure jumped by hundreds of m³ when soil layers
+  merged.
+- Rehearsals with storms, first year:
+  - Untouched: the table falls to about 1.1 m, moss to 2%, and the peat loses about 15 m³ a
+    quarter.
+  - Dams only: the table rises to about 0.15 m by autumn and holds through winter (0.2–0.27
+    m), and moss reaches 30%. But the spruce on the ridges grows, and the peat still loses
+    about 9–13 m³ a quarter.
+  - Dams plus smoothed ridges: the table rises to 0.05 m in autumn and is 0.2 m at winter's end,
+    moss reaches 45%, spruce falls to 0.35×, and peat loss drops to 2–3 m³ a quarter.
+
 ### Player levers
 - **Fill/rock/wood:** dam the ditch in steps. Each dam only holds water back a short way on
   peat, so it takes a series.
+- **Smooth:** level the plough ridges into the furrows; it clears the planted spruce.
 - **Dig:** low peat bunds along the bog edge where water seeps out.
 - No new water. The spring tool should be unavailable here.
 

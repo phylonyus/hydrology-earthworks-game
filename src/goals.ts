@@ -57,15 +57,6 @@ function coverAtLeast(label: string, hint: string, share: number, ...types: numb
 }
 const focusRatio = (m: Metrics, types: number[]) =>
   types.reduce((a, k) => a + m.focusKg[k], 0) / Math.max(1, types.reduce((a, k) => a + m.focusKgStart[k], 0));
-/** These plant types grow to `factor` × their start in the project area. */
-function growthIn(label: string, hint: string, factor: number, ...types: number[]): Objective {
-  return {
-    label,
-    hint,
-    progress: (_s, m) => (focusRatio(m, types) - 1) / (factor - 1),
-    reading: (_s, m) => `${focusRatio(m, types).toFixed(2)}× / ${factor}×`,
-  };
-}
 /** These plant types fall to `factor` × their start in the project area. */
 function declineTo(label: string, hint: string, factor: number, ...types: number[]): Objective {
   return {
@@ -133,7 +124,8 @@ export const BRIEFS: Record<MapKind, Brief> = {
         0.25,
         SEDGE,
       ),
-      growthIn("Bring back the willows", "Willow cuttings take on wet ground; beavers eat willow and build with it.", 2, WILLOW),
+      // Cover, not growth: from a few bushes at the trench lip, doubling is nothing.
+      coverAtLeast("Bring back the willows", "Willow cuttings take on wet ground; beavers eat willow and build with it.", 0.1, WILLOW),
       {
         label: "Beavers settle and stay a year",
         hint: "Beavers move in where water lasts all year and willow or aspen grows nearby, and stay while their dam holds.",
@@ -149,9 +141,11 @@ export const BRIEFS: Record<MapKind, Brief> = {
     name: "Let the river back in",
     story:
       "The river was straightened into a deep trench and walled in with spoil levees to drain the floodplain " +
-      "for hay. Floods no longer spill out, the water table has dropped, and pasture grass has taken over the " +
-      "old wet meadows. Only an oxbow lake and a backswamp hang on. Breach the levees and slow the river so " +
-      "its floods spread out again, and the marsh will come back.",
+      "for hay, and ditches along the levees and across the fields carry the rest away. Floods no longer " +
+      "spill out, the water table has dropped, and the drained fields have sunk as their rich black soil " +
+      "rotted, leaving reed canarygrass where the wet meadows were. Only an oxbow lake and a backswamp hang " +
+      "on. Plug the drains, breach the levees and slow the river so its floods spread out again, and the " +
+      "marsh will come back: deeper than it was, where the ground has sunk.",
     objectives: [
       tableWithin("on the floodplain", 0.3, "Plug the drains, and floods spreading over the floodplain soak in and lift the water table."),
       coverAtLeast("Grow back the marsh", "Cattails and sedges take over ground that stays wet through the growing season.", 0.4, CATTAIL, SEDGE),
@@ -162,17 +156,24 @@ export const BRIEFS: Record<MapKind, Brief> = {
   peatland: {
     name: "Re-wet the bog",
     story:
-      "Decades ago a ditch was cut across this raised bog to drain it for timber. Beside the ditch the peat " +
-      "has dried and is rotting away, the sphagnum moss has died back, and spruce has moved in. A bog lives " +
-      "on rain alone: you can't bring water in, only stop it draining out. Dam the ditch and the moss will " +
-      "come back.",
+      "Decades ago this raised bog was drained for timber: drains cut down both flanks of the dome into a " +
+      "ditch round its foot that empties into the stream, the ground between ploughed and planted with rows " +
+      "of spruce. The peat has dried, rotted and sunk, the sphagnum moss has died back to bleached patches " +
+      "under the shrubs, and the water table has dropped. A bog stands above the land around it and lives " +
+      "on rain alone: you can't bring water in, only stop it draining out. Dam the drains, a series down " +
+      "each, smooth the plough ridges back into the furrows, and the moss will come back.",
     objectives: [
-      tableWithin("in the drained bog", 0.15, "Dams across the drains, a series of them down each, hold the rain in the peat."),
+      tableWithin("in the bog", 0.15, "Dams across the drains, a series of them down each, hold the rain in the peat."),
       coverAtLeast("Bring back the moss", "Sphagnum needs the water table within a hand's width of the surface.", 0.5, MOSS),
-      declineTo("Drown out the spruce", "Spruce planted on drained peat dies back once the bog stays wet.", 0.5, CONIFER),
+      declineTo(
+        "Clear the plantation spruce",
+        "The spruce stands on the plough ridges, above even a raised water table. Smooth the ridges into the furrows and the trees go with them; any left over wet peat die back.",
+        0.5,
+        CONIFER,
+      ),
       {
         label: "Stop the peat rotting away",
-        hint: "Drained peat rots and the ground sinks; re-wetted, it grows again, a millimetre or so a year. Measured over the last 90 days.",
+        hint: "Drained peat rots and the ground sinks; re-wetted, it grows again, a millimetre or so a year. The bog's peat, over the last 90 days.",
         progress: (_s, m) => (m.peatChange(90) >= 0 ? 1 : 0),
         reading: (_s, m) => {
           const change = m.peatChange(90);

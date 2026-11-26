@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildScenario } from "../src/sim/maps";
 import { Metrics } from "../src/sim/metrics";
-import { GRASS, SEDGE, SHRUB, WILLOW } from "../src/sim/vegetation";
+import { BOG_SHRUB, CATTAIL, CONIFER, GRASS, MOSS, SEDGE, SHRUB, WILLOW } from "../src/sim/vegetation";
 
 /**
  * Each restoration map starts looking like its story's problem: the project area is dry and
@@ -27,5 +27,89 @@ describe("Restoration maps start degraded", () => {
       const meadow = Math.min(w.ground(y * W + W / 2 - 15), w.ground(y * W + W / 2 + 15));
       expect(meadow - lo).toBeGreaterThan(1.5);
     }
+  });
+
+  it("marsh: sunken, drained fields of reed canarygrass below the levees and the oxbow's rim", { timeout: 60_000 }, () => {
+    const sc = buildScenario("marsh", 1);
+    const { world: w, sim, layout: L } = sc;
+    const m = new Metrics(sim, sc.focus);
+    expect(m.focusDepth).toBeGreaterThan(0.8);
+    expect(m.focusCover[GRASS]).toBeGreaterThan(0.6);
+    expect(m.focusCover[CATTAIL] + m.focusCover[SEDGE]).toBeLessThan(0.12);
+    // Drains run across the fields, and the fields lie below the levee crests beside them.
+    let ditches = 0;
+    let lower = 0;
+    let rows = 0;
+    const W = w.width;
+    for (let y = 0; y < w.height; y++) {
+      let crest = -Infinity;
+      let field = Infinity;
+      for (let x = 0; x < W; x++) {
+        const z = L!.zoneOf(y * W + x);
+        if (z === "ditch") ditches++;
+        if (z === "levee") crest = Math.max(crest, w.ground(y * W + x));
+        if (z === "meadow" && x > W * 0.15 && x < W * 0.35) field = Math.min(field, w.ground(y * W + x));
+      }
+      if (crest > -Infinity && field < Infinity) {
+        rows++;
+        if (crest - field > 1) lower++;
+      }
+    }
+    expect(ditches).toBeGreaterThan(1000);
+    expect(lower).toBeGreaterThan(0.9 * rows);
+  });
+
+  it.each([1, 2, 3, 4])("bog (seed %i): a raised dome drained for forestry: planted spruce and shrub, the moss bleached", { timeout: 60_000 }, (seed) => {
+    const sc = buildScenario("peatland", seed);
+    const { world: w, sim, layout: L } = sc;
+    const m = new Metrics(sim, sc.focus);
+    expect(m.focusDepth).toBeGreaterThan(0.4);
+    expect(m.focusCover[MOSS]).toBeLessThan(0.2);
+    expect(m.focusCover[BOG_SHRUB]).toBeGreaterThan(0.5);
+    expect(m.focusCover[CONIFER]).toBeGreaterThan(0.05); // planted rows: one cell in twelve
+    const W = w.width;
+    const H = w.height;
+    // The whole dome is the project, and it stands clear of the land all round it: its crown well
+    // above the ground just beyond its foot on every side.
+    let crown = -Infinity;
+    for (let i = 0; i < w.cells; i++) if (L!.zoneOf(i) === "drained") crown = Math.max(crown, w.ground(i));
+    const bx = W * 0.66;
+    const by = H * 0.42;
+    for (let a = 0; a < 2 * Math.PI; a += 0.2) {
+      const x = Math.round(bx + W * 0.2 * 1.15 * Math.cos(a));
+      const y = Math.round(by + H * 0.28 * 1.15 * Math.sin(a));
+      if (x < 0 || x >= W || y < 0 || y >= H) continue;
+      expect(crown - w.ground(y * W + x)).toBeGreaterThan(0.8);
+    }
+    // Every ditch drains to the stream: walking up the network from where it opens onto the
+    // stream bed, the bed never drops, and that reaches every ditch cell. (No dead-end trough
+    // below the stream for it to back up into.)
+    const isDitch = (i: number) => L!.zoneOf(i) === "ditch";
+    const seen = new Uint8Array(w.cells);
+    const queue: number[] = [];
+    let ditches = 0;
+    for (let i = 0; i < w.cells; i++) {
+      if (!isDitch(i)) continue;
+      ditches++;
+      let stream = Infinity;
+      for (const j of [i - 1, i + 1, i - W, i + W]) if (j >= 0 && j < w.cells && L!.zoneOf(j) === "stream") stream = Math.min(stream, w.ground(j));
+      // A mouth: it opens onto the stream bed at its own level.
+      if (stream > w.ground(i) + 0.02) continue;
+      queue.push(i);
+      seen[i] = 1;
+    }
+    expect(queue.length).toBeGreaterThan(0);
+    while (queue.length > 0) {
+      const i = queue.pop()!;
+      for (const j of [i - 1, i + 1, i - W, i + W]) {
+        if (j < 0 || j >= w.cells || seen[j] || !isDitch(j) || w.ground(j) < w.ground(i) - 1e-4) continue;
+        seen[j] = 1;
+        queue.push(j);
+      }
+    }
+    let reached = 0;
+    for (let i = 0; i < w.cells; i++) if (isDitch(i) && seen[i]) reached++;
+    expect(ditches).toBeGreaterThan(500);
+    expect(reached).toBe(ditches);
   });
 });
