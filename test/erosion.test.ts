@@ -309,6 +309,25 @@ describe("open map edges", () => {
     expect(drop(H - 1)).toBeLessThan(1.5 * drop(H - 11));
   });
 
+  it("a hole scoured at the outlet stays a pool behind the lip beyond the edge", { timeout: 120_000 }, () => {
+    const W = 20;
+    const H = 60;
+    const w = makeWorld(W, H, (x, y) => 0.01 * (H - y) + 0.02 * Math.abs(x - 10), {}, [0.6, 0.3, 0.1, 0, 0], 4);
+    w.openEdges = { north: false, south: true, west: false, east: false };
+    w.sources = [8, 9, 10, 11, 12].map((x) => ({ x, y: 2, rate: 0.4 }));
+    new Simulation(w); // the land beyond is set as the map was made
+    w.edgeGrades();
+    // A hole a metre deep in the last rows, as a flood might have left it.
+    for (let y = H - 3; y < H; y++) for (let x = 7; x <= 13; x++) w.soil.remove(w.index(x, y), 1, new Float64Array(5));
+    const hole = Float32Array.from({ length: w.cells }, (_, i) => w.ground(i));
+    new Simulation(w).advance(3600);
+    let deeper = 0;
+    for (let y = H - 3; y < H; y++) for (let x = 7; x <= 13; x++) deeper = Math.max(deeper, hole[w.index(x, y)] - w.ground(w.index(x, y)));
+    process.stderr.write(`hole deepened up to ${deeper.toFixed(3)} m
+`);
+    expect(deeper).toBeLessThan(0.1);
+  });
+
   it("a new outlet spilling over a ridge at the map edge still cuts itself down", { timeout: 120_000 }, () => {
     const W = 20;
     const H = 40;

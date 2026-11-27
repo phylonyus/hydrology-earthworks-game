@@ -2,7 +2,7 @@ import type { GpuFlow } from "../gpu/gpuFlow";
 import { ActiveRegion } from "./active";
 import { GRAIN_CLASSES } from "./params";
 import { Beavers } from "./beavers";
-import { ErosionSolver } from "./erosion";
+import { erodeEdgeSills, ErosionSolver } from "./erosion";
 import { FlowSolver } from "./flow";
 import { Groundwater } from "./groundwater";
 import { HydrologySolver } from "./hydrology";
@@ -125,6 +125,11 @@ export class Simulation {
     const r = await gpu.download(this.hydrology, this.epoch, (i) => this.touchSoil(i));
     if (r.substeps > 0) this.gpuDt = r.seconds / r.substeps;
     this.tallyGpuBudgets(r.seconds, r.outWater, r.outSediment);
+    if (this.erosionEnabled && r.seconds > 0) {
+      // The lips beyond the open edges wear on the CPU, from the outflow at the batch's end.
+      erodeEdgeSills(this.world, r.seconds, this.world.params.maxBedChangePerStep * Math.max(1, r.substeps));
+      gpu.writeEdgeSills();
+    }
 
     if (this.erosionEnabled) {
       this.slumpClock += r.seconds;

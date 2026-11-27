@@ -47,8 +47,9 @@ export const F = {
   SEEP_SHARE: 49, // mineral share of the held-back seepage
   EDGE_GRADE: 50, // fall of the land beyond an open edge cell (World.edgeGrades)
   SCOUR_REF: 51, // 1 + the cell whose ground (with its two neighbours across) floors the scour here (World.scourRef)
+  EDGE_SILL: 52, // lip of the land beyond an open edge cell (World.edgeSills), worn on the CPU between batches
 } as const;
-export const CELL_FIELDS = 52;
+export const CELL_FIELDS = 53;
 
 /** Indices into the state buffer (u32 words). */
 export const S = {
@@ -196,9 +197,9 @@ fn diagFlux(q: f32, qBar: f32, a: u32, b: u32, c1: u32, c2: u32) -> f32 {
   return inertialFlux(q, qBar, hf, (eb - ea) / (1.41421356 * P.dx), n, dt());
 }
 
-// Water leaves at normal depth down the grade of the land beyond the edge (FlowSolver.boundaryFlux).
+// Water leaves at normal depth down the grade of the land beyond the edge, over its lip (FlowSolver.boundaryFlux).
 fn boundaryFlux(q: f32, i: u32, sign: f32) -> f32 {
-  let hf = cf(${F.LEVEL}u, i) - cf(${F.BED}u, i);
+  let hf = cf(${F.LEVEL}u, i) - max(cf(${F.BED}u, i), cf(${F.EDGE_SILL}u, i));
   if (hf <= P.minFace) { return 0.0; }
   var n = P.manningSoil;
   if (rockTop(i) > NO_ROCK) { n = P.rockPoreN + (P.woodPoreN - P.rockPoreN) * cf(${F.WOOD}u, i); }

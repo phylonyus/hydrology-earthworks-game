@@ -1,7 +1,7 @@
 import type { ActiveRegion } from "./active";
 import { AXIS_WIDTH, DIAG_WIDTH } from "./flow";
 import { COBBLE, GRAIN_CLASSES, ORGANIC } from "./params";
-import { INLET_RISE, NO_FLOOR, type World } from "./world";
+import { INLET_RISE, NO_FLOOR, NO_SILL, type World } from "./world";
 
 const G = GRAIN_CLASSES;
 /** Rock thicker than this fully armors the soil below it. */
@@ -74,6 +74,47 @@ export function fillRock(w: World, i: number, amounts: ArrayLike<number>, total:
 }
 
 /**
+ * Wear down the lip of the land beyond each open edge (World.edgeSills) over `dt` seconds, as
+ * the water running out over it would scour a channel at the edge grade: shear from its speed
+ * over the lip, against the edge cell's own surface (its soil, stones and roots). What it takes
+ * is off the map, so it goes nowhere. The lip never drops below the edge cell's bedrock.
+ */
+export function erodeEdgeSills(w: World, dt: number, maxChange: number): void {
+  const p = w.params;
+  const sills = w.edgeSills();
+  const W = w.width;
+  const H = w.height;
+  const W1 = W + 1;
+  const rhoG = p.waterDensity * p.gravity;
+  const n2 = p.manningSoil * p.manningSoil;
+  const f = new Float64Array(G);
+  const wear = (i: number, q: number) => {
+    const sill = sills[i];
+    if (sill === NO_SILL || q <= 0) return;
+    // Only a lip the water runs over: buried under the edge cell's own deposits, it's left be.
+    if (sill < w.soilTop(i)) return;
+    const h = w.waterLevel(i) - sill;
+    if (h < p.dryDepth || w.rock[i] > ARMOR_THICKNESS || sill <= w.bedrock[i]) return;
+    const u = q / Math.max(h, 0.05);
+    const tau = (rhoG * n2 * u * u) / Math.cbrt(h);
+    if (tau <= Math.min(...p.criticalShear)) return;
+    w.soil.surfaceFracs(i, ACTIVE_DEPTH, f);
+    const tauC = w.cover[i] * p.vegCohesion + bedCriticalShear(f, p.criticalShear);
+    const e = Math.min(maxChange, p.erodibility * Math.max(0, tau - tauC) * dt);
+    if (e > 0) sills[i] = Math.max(w.bedrock[i], sill - e);
+  };
+  const o = w.openEdges;
+  for (let x = 0; x < W; x++) {
+    if (o.north) wear(x, -w.qy[x]);
+    if (o.south) wear((H - 1) * W + x, w.qy[H * W + x]);
+  }
+  for (let y = 0; y < H; y++) {
+    if (o.west) wear(y * W, -w.qx[y * W1]);
+    if (o.east) wear(y * W + W - 1, w.qx[y * W1 + W]);
+  }
+}
+
+/**
  * Bed erosion and size-selective deposition.
  *
  * Erosion removes bulk soil when bed shear exceeds the soil's critical shear (Partheniades-style),
@@ -109,6 +150,7 @@ export class ErosionSolver {
     const removed = this.removed;
     const settled = this.settled;
     w.updateInletFloors();
+    erodeEdgeSills(w, dt, maxChange);
 
     const { lo, hi } = this.region;
     for (let y = 0; y < H; y++) {

@@ -23,6 +23,8 @@ export interface WaterSource {
 /** Bounds on the grade water leaving the map runs on at (m/m). */
 export const MIN_EDGE_GRADE = 0.002;
 export const MAX_EDGE_GRADE = 0.05;
+/** World.edgeSills off the open edges. */
+export const NO_SILL = -1e30;
 /** World.scourFloor where the bed may scour freely. */
 export const NO_FLOOR = -1e30;
 /** Rows below an inlet, and cells either side of it, where the inflow can't scour a pit (World.updateInletFloors). */
@@ -125,6 +127,8 @@ export class World {
    * doesn't move when the player digs at the edge. See {@link edgeGrades}.
    */
   private edgeGrade: Float32Array | null = null;
+  /** See {@link edgeSills}. */
+  private edgeSill: Float32Array | null = null;
   /**
    * Lowest the bed may scour to (m), at the inlet cells and the strip of ground behind them to
    * the map edge; NO_FLOOR elsewhere. See {@link updateInletFloors}.
@@ -266,7 +270,22 @@ export class World {
     if (o.west) side(H, W, (s, d) => s * W + d);
     if (o.east) side(H, W, (s, d) => s * W + W - 1 - d);
     this.edgeGrade = g;
+    // The lip the water leaves over: the bed as the map was made (NO_SILL off the open edges).
+    const sill = new Float32Array(this.cells).fill(NO_SILL);
+    for (let i = 0; i < this.cells; i++) if (g[i] > 0) sill[i] = this.soilTop(i);
+    this.edgeSill = sill;
     return g;
+  }
+
+  /**
+   * Per open edge cell, the top of the ground just beyond the map edge (m) that the water leaves
+   * over; NO_SILL elsewhere. It starts at the edge's bed and wears down only as a channel at the
+   * edge grade would (erodeEdgeSills), so a hole scoured at the edge fills as a pool behind it
+   * instead of drilling on to bedrock, while a new outlet still cuts itself down over time.
+   */
+  edgeSills(): Float32Array {
+    this.edgeGrades();
+    return this.edgeSill!;
   }
 
   /**

@@ -1,5 +1,5 @@
 import { ActiveRegion } from "../sim/active";
-import { ErosionSolver } from "../sim/erosion";
+import { erodeEdgeSills, ErosionSolver } from "../sim/erosion";
 import { FlowSolver } from "../sim/flow";
 import { HydrologySolver } from "../sim/hydrology";
 import { buildScenario } from "../sim/maps";
@@ -38,6 +38,9 @@ function makeWorld(w: number, h: number, elevation: (x: number, y: number) => nu
   return world;
 }
 
+/** Substeps per GPU batch in the erosion cases (the game runs up to 400). */
+const GPU_BATCH = 100;
+
 const CASES: Case[] = [
   {
     name: "lake at rest over a bumpy bed",
@@ -66,6 +69,19 @@ const CASES: Case[] = [
       const w = makeWorld(20, 40, (x, y) => 0.005 * (40 - y) + (y < 37 ? 0 : Math.abs(x - 10) <= 1 ? 0.1 : 0.3));
       w.openEdges.south = true;
       w.sources = [8, 9, 10, 11, 12].map((x) => ({ x, y: 2, rate: 0.1 }));
+      return w;
+    },
+    substeps: 800,
+    tolerance: { maxDiff: 5e-3, totalRel: 2e-3 },
+  },
+  {
+    name: "a creek running out through a hole scoured at the map edge",
+    build: () => {
+      const w = makeWorld(20, 40, (x, y) => 0.01 * (40 - y) + 0.02 * Math.abs(x - 10));
+      w.openEdges.south = true;
+      w.sources = [8, 9, 10, 11, 12].map((x) => ({ x, y: 2, rate: 0.2 }));
+      w.edgeGrades();
+      for (let y = 37; y < 40; y++) for (let x = 7; x <= 13; x++) w.soil.remove(w.index(x, y), 1, null);
       return w;
     },
     substeps: 800,
@@ -254,8 +270,25 @@ export async function runParity(): Promise<ParityResult[]> {
     const gpuHydro = new HydrologySolver(gpuWorld);
     gpu.erosion = !!c.erosion;
     gpu.upload(gpuHydro);
-    gpu.run(c.substeps);
-    const r = await gpu.download(gpuHydro);
+    // In game-sized batches, as Simulation.advanceGpu runs them: the soil and the lips beyond
+    // the open edges are updated on the CPU between batches.
+    const r = { seconds: 0, substeps: 0, outWater: 0, outSediment: new Array<number>(5).fill(0) };
+    for (let done = 0; done < c.substeps; ) {
+      const n = Math.min(c.erosion ? GPU_BATCH : c.substeps, c.substeps - done);
+      gpu.run(n);
+      const touched: number[] = [];
+      const b = await gpu.download(gpuHydro, 0, (i) => touched.push(i));
+      r.seconds += b.seconds;
+      r.substeps += b.substeps;
+      r.outWater += b.outWater;
+      b.outSediment.forEach((v, k) => (r.outSediment[k] += v));
+      done += n;
+      if (c.erosion) {
+        erodeEdgeSills(gpuWorld, b.seconds, gpuWorld.params.maxBedChangePerStep * Math.max(1, b.substeps));
+        gpu.writeEdgeSills();
+        if (touched.length > 0) gpu.refreshSoil(gpuHydro, touched);
+      }
+    }
     gpu.destroy();
 
     let maxDiff = 0;
