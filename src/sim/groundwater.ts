@@ -43,12 +43,24 @@ export class Groundwater {
   readonly recentRecharge: Float32Array;
   /** Water perched on slow layers above the regional table, under ponds and wet ground. */
   readonly perched: PerchedWater;
+  /**
+   * Share of each block's water that has soaked in through mineral ground (0..1): the rest is
+   * rain that soaked in through deep peat and never touched the till. Only the first brings
+   * minerals up where it wells out, making a fen; a raised bog's mound is the second kind.
+   */
+  readonly mineral: Float32Array;
+  /**
+   * How much mineral water picks up soaking in at each cell (0..1): 1 through mineral soil,
+   * falling toward 0 through deep peat. The vegetation keeps it, as it reads the peat.
+   */
+  readonly soakMineral: Float32Array;
   /** Whether groundwater exchanges with the regional table across the north and south edges. */
   throughflow = true;
   /** Regional heads beyond the upstream and downstream edges (per column), from the initial state. */
   private readonly inletHead: Float32Array;
   private readonly outletHead: Float32Array;
   private readonly flux: Float32Array;
+  private readonly mineralFlux: Float32Array;
 
   constructor(private readonly world: World) {
     const F = Groundwater.FACTOR;
@@ -60,6 +72,9 @@ export class Groundwater {
     this.inletHead = new Float32Array(this.gw);
     this.outletHead = new Float32Array(this.gw);
     this.flux = new Float32Array(n);
+    this.mineralFlux = new Float32Array(n);
+    this.mineral = new Float32Array(n).fill(1);
+    this.soakMineral = new Float32Array(world.cells).fill(1);
     this.perched = new PerchedWater(world, (i) => this.headAt(i));
     this.recentRecharge = new Float32Array(world.cells);
   }
@@ -107,6 +122,16 @@ export class Groundwater {
 
   /** Water table elevation under cell i, bilinearly interpolated between block centres. */
   headAt(i: number): number {
+    return this.sample(this.head, i);
+  }
+
+  /** Share of the groundwater under cell i that came in through mineral ground (see `mineral`). */
+  mineralAt(i: number): number {
+    return this.sample(this.mineral, i);
+  }
+
+  /** A block field at cell i, bilinearly interpolated between block centres. */
+  private sample(h: Float32Array, i: number): number {
     const F = Groundwater.FACTOR;
     const x = i % this.world.width;
     const y = (i - x) / this.world.width;
@@ -118,7 +143,6 @@ export class Groundwater {
     const y1 = Math.min(this.gh - 1, y0 + 1);
     const tx = fx - x0;
     const ty = fy - y0;
-    const h = this.head;
     const a = h[y0 * this.gw + x0] + (h[y0 * this.gw + x1] - h[y0 * this.gw + x0]) * tx;
     const b = h[y1 * this.gw + x0] + (h[y1 * this.gw + x1] - h[y1 * this.gw + x0]) * tx;
     return a + (b - a) * ty;
@@ -194,6 +218,12 @@ export class Groundwater {
       const u = w.gwUptake[i];
       if (r === 0 && u === 0) continue;
       const b = this.blockOf(i);
+      if (r > 0) {
+        // Recharge mixes in with what the block holds, carrying what it picked up on the way.
+        const held = Math.max(1e-3, this.head[b] - this.base[b]) * sy * blockArea;
+        const added = r * cellArea;
+        this.mineral[b] = (this.mineral[b] * held + this.soakMineral[i] * added) / (held + added);
+      }
       this.head[b] += ((r - u) * cellArea) / (blockArea * sy);
       this.budget.recharge += r * cellArea;
       this.budget.uptake += u * cellArea;
@@ -207,7 +237,7 @@ export class Groundwater {
   /** Explicit Darcy flow between blocks, substepped for stability, plus underflow out the south edge. */
   private flowLaterally(dt: number): void {
     const p = this.world.params;
-    const { gw, gh, head, base, flux } = this;
+    const { gw, gh, head, base, flux, mineral, mineralFlux } = this;
     const L = this.blockSize;
     const sy = p.specificYield;
     let tMax = 1e-9;
@@ -220,6 +250,7 @@ export class Groundwater {
 
     for (let s = 0; s < steps; s++) {
       flux.fill(0);
+      mineralFlux.fill(0);
       for (let y = 0; y < gh; y++) {
         for (let x = 0; x < gw; x++) {
           const a = y * gw + x;
@@ -232,12 +263,20 @@ export class Groundwater {
         const n = x;
         const qIn = k * Math.max(0, head[n] - base[n]) * (this.inletHead[x] - head[n]);
         flux[n] += qIn;
+        mineralFlux[n] += qIn * (qIn > 0 ? 1 : mineral[n]); // regional groundwater is mineral
         const s = (gh - 1) * gw + x;
         const qOut = k * Math.max(0, head[s] - base[s]) * (head[s] - this.outletHead[x]);
         flux[s] -= qOut;
+        mineralFlux[s] -= qOut * (qOut > 0 ? mineral[s] : 1);
         this.budget.underflow += (qOut - qIn) * h;
       }
-      for (let b = 0; b < head.length; b++) head[b] = Math.max(base[b], head[b] + flux[b] * toHead);
+      for (let b = 0; b < head.length; b++) {
+        const held = head[b] - base[b];
+        head[b] = Math.max(base[b], head[b] + flux[b] * toHead);
+        // The water that flowed in mixes with what was there (outflow leaves the mix as it was).
+        const now = head[b] - base[b];
+        if (now > 1e-3) mineral[b] = Math.min(1, Math.max(0, (mineral[b] * held + mineralFlux[b] * toHead) / now));
+      }
     }
   }
 
@@ -252,6 +291,9 @@ export class Groundwater {
     const q = k * thick * (ha - hb);
     flux[a] -= q;
     flux[b] += q;
+    const m = q * (q > 0 ? this.mineral[a] : this.mineral[b]);
+    this.mineralFlux[a] -= m;
+    this.mineralFlux[b] += m;
   }
 
   /**

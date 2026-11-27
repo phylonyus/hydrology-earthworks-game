@@ -704,12 +704,15 @@ export class Vegetation {
       const humus = w.soil.topsoilFrac(i, ORGANIC);
       this.humus[i] = humus;
       this.capacity[i] = p.moistureCapacity * (1 + p.organicWaterHolding * humus);
-      // Fen or bog: groundwater discharging at the surface brings minerals up from below; on
-      // thick peat where the table stays under the surface (a rain-fed mound) there's only rain.
+      // Fen or bog: groundwater that came through mineral ground brings minerals up where it
+      // wells out at the surface. On thick peat fed only by rain (a raised bog's own mound of
+      // water, however high it stands) there's only rain.
       const peat = w.soil.organicDepth(i, PEAT_ORGANIC);
       this.peat[i] = peat;
-      const welling = peat > 0 ? smoothstep(0.1, -0.1, this.groundwater.regionalDepth(i)) : 1;
-      this.nutrients[i] = Math.max(Math.exp(-peat / PEAT_ISOLATION), welling);
+      const isolated = Math.exp(-peat / PEAT_ISOLATION);
+      this.groundwater.soakMineral[i] = isolated;
+      const welling = peat > 0 ? smoothstep(0.1, -0.1, this.groundwater.regionalDepth(i)) * this.groundwater.mineralAt(i) : 1;
+      this.nutrients[i] = Math.max(isolated, welling);
     }
   }
 
@@ -846,8 +849,9 @@ export class Vegetation {
       const fertility = 1 + p.organicFertility * this.humus[i] * this.nutrients[i];
       // Plants with no stem count yet (planted, restored) are taken as an even-aged stand.
       if (woody && stems[i] <= 0 && b[i] > 0) stems[i] = initialStems(k, b[i]);
-      // Nutrients: plants that need more than the ground offers grow and seed slowly.
-      const feed = t.nutrientNeed > 0 ? Math.min(1, this.nutrients[i] / t.nutrientNeed) : 1;
+      // Nutrients: plants that need more than the ground offers grow and seed slowly, and well
+      // short of it hardly at all (grass and cattails on a rain-fed bog).
+      const feed = t.nutrientNeed > 0 ? Math.min(1, this.nutrients[i] / t.nutrientNeed) ** 2 : 1;
       const vigour = water * airy * (1 - drowning) * feed;
       let growth = t.growth * vigour * occ * space * light * fertility * t.maxBiomass * dev;
       // Woody stands can grow no faster than their plants can.

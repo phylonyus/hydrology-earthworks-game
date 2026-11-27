@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { BOREAL_FLORA } from "../src/sim/flora";
 import { Groundwater } from "../src/sim/groundwater";
 import { ORGANIC } from "../src/sim/params";
-import { MOSS, SEDGE, Vegetation } from "../src/sim/vegetation";
+import { CATTAIL, GRASS, MOSS, PLANT_TYPES, SEDGE, Vegetation } from "../src/sim/vegetation";
 import type { World } from "../src/sim/world";
 import { makeWorld } from "./helpers";
 
@@ -83,5 +83,60 @@ describe("Peat", () => {
     const fen = grow(0);
     expect(bog.moss).toBeGreaterThan(2 * bog.sedge);
     expect(fen.sedge).toBeGreaterThan(fen.moss);
+  });
+
+  /**
+   * Who wins a deep-peat plot with the table held `table` m down (negative: a pool that deep),
+   * the groundwater `mineral` (1: it came through the till; 0: rain soaked into the peat).
+   */
+  const contest = (table: number, mineral: number) => {
+    const { w, gw, veg, hold } = plot(table, true);
+    gw.mineral.fill(mineral);
+    veg.initialise((k) => ([GRASS, SEDGE, CATTAIL, MOSS].includes(k) ? 0.05 : 0));
+    for (let d = 0; d < 2 * 365; d++) {
+      hold();
+      // The water table alone wets the moss, by capillary rise through the peat.
+      for (let c = 0; c < w.cells; c++) w.water[c] = Math.max(0, -table);
+      gw.capillaryRise(DAY);
+      veg.step(DAY);
+    }
+    const i = w.index(4, 4);
+    const occ = (k: number) => veg.biomass[k][i] / PLANT_TYPES[k].maxBiomass;
+    return { grass: occ(GRASS), sedge: occ(SEDGE), cattail: occ(CATTAIL), moss: occ(MOSS) };
+  };
+
+  it("a re-wetted bog stays moss from its pools down to a table 20 cm under: rain brings no nutrients", { timeout: 120_000 }, () => {
+    for (const table of [-0.05, 0, 0.1]) {
+      const r = contest(table, 0);
+      expect(r.moss, `moss, table ${table}`).toBeGreaterThan(0.7);
+      expect(Math.max(r.grass, r.sedge, r.cattail), `others, table ${table}`).toBeLessThan(0.1);
+    }
+    const edge = contest(0.2, 0);
+    expect(edge.moss).toBeGreaterThan(edge.grass);
+    // Drained further, the moss dries out and the grass takes it.
+    const dry = contest(0.3, 0);
+    expect(dry.moss).toBeLessThan(0.1);
+    expect(dry.grass).toBeGreaterThan(0.3);
+  });
+
+  it("the same pool fed by groundwater from the till turns to fen: cattails and sedge", { timeout: 60_000 }, () => {
+    const r = contest(-0.05, 1);
+    expect(r.cattail).toBeGreaterThan(0.5);
+    expect(r.cattail).toBeGreaterThan(r.moss);
+  });
+
+  it("groundwater remembers where it soaked in: through deep peat it stays rain, through mineral soil it doesn't", () => {
+    const run = (peat: boolean) => {
+      const { w, gw, veg } = plot(1, peat);
+      veg.initialise(() => 0); // reads the soil: how much the water picks up soaking in
+      gw.mineral.fill(0.5);
+      for (let d = 0; d < 200; d++) {
+        for (let c = 0; c < w.cells; c++) w.recharge[c] = 0.005;
+        gw.step(DAY);
+      }
+      return gw.mineral[0];
+    };
+    expect(run(true)).toBeLessThan(0.2);
+    expect(run(false)).toBeGreaterThan(0.8);
   });
 });

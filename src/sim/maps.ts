@@ -205,6 +205,17 @@ function settleWetland(sim: Simulation, L: WetlandLayout): void {
   const w = sim.world;
   const F = 4; // groundwater block size (cells)
   sim.groundwater.initialise((bx, by) => L.table(bx * F + F / 2, by * F + F / 2));
+  // A raised bog's mound of water is rain that soaked into its peat; everywhere else it has
+  // come through the till.
+  const gw = sim.groundwater;
+  const bogCells = new Float32Array(gw.mineral.length);
+  const cells = new Float32Array(gw.mineral.length);
+  for (let i = 0; i < w.cells; i++) {
+    const b = gw.blockOf(i);
+    cells[b]++;
+    if (L.zoneOf(i) === "bog" || L.zoneOf(i) === "drained") bogCells[b]++;
+  }
+  for (let b = 0; b < gw.mineral.length; b++) gw.mineral[b] = cells[b] > 0 ? 1 - bogCells[b] / cells[b] : 1;
   for (let i = 0; i < w.cells; i++) {
     const level = L.pondLevel(i);
     if (level > w.soilTop(i)) w.water[i] = level - w.soilTop(i);
