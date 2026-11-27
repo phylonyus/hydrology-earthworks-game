@@ -74,10 +74,12 @@ export function fillRock(w: World, i: number, amounts: ArrayLike<number>, total:
 }
 
 /**
- * Wear down the lip of the land beyond each open edge (World.edgeSills) over `dt` seconds, as
- * the water running out over it would scour a channel at the edge grade: shear from its speed
- * over the lip, against the edge cell's own surface (its soil, stones and roots). What it takes
- * is off the map, so it goes nowhere. The lip never drops below the edge cell's bedrock.
+ * Wear the lip of the land beyond each open edge (World.edgeSills) over `dt` seconds as the bed
+ * of a channel carrying on off the map would change: scoured by the water running out over it
+ * (shear from its speed there, against the lip's own material, the edge's bed as the map was
+ * made), and built back by what that water carries settling out, as on any channel cell. Its
+ * soil is off the map, so neither goes anywhere. It never drops below the edge's bedrock, nor
+ * builds above the edge cell's bed (the edge cell builds up first).
  */
 export function erodeEdgeSills(w: World, dt: number, maxChange: number): void {
   const p = w.params;
@@ -87,21 +89,27 @@ export function erodeEdgeSills(w: World, dt: number, maxChange: number): void {
   const W1 = W + 1;
   const rhoG = p.waterDensity * p.gravity;
   const n2 = p.manningSoil * p.manningSoil;
-  const f = new Float64Array(G);
+  const ws = p.settling;
   const wear = (i: number, q: number) => {
     const sill = sills[i];
-    if (sill === NO_SILL || q <= 0) return;
+    const top = w.soilTop(i);
     // Only a lip the water runs over: buried under the edge cell's own deposits, it's left be.
-    if (sill < w.soilTop(i)) return;
+    if (sill === NO_SILL || q <= 0 || sill < top - 1e-4) return;
     const h = w.waterLevel(i) - sill;
-    if (h < p.dryDepth || w.rock[i] > ARMOR_THICKNESS || sill <= w.bedrock[i]) return;
+    if (h < p.dryDepth || w.rock[i] > ARMOR_THICKNESS) return;
     const u = q / Math.max(h, 0.05);
     const tau = (rhoG * n2 * u * u) / Math.cbrt(h);
-    if (tau <= Math.min(...p.criticalShear)) return;
-    w.soil.surfaceFracs(i, ACTIVE_DEPTH, f);
-    const tauC = w.cover[i] * p.vegCohesion + bedCriticalShear(f, p.criticalShear);
-    const e = Math.min(maxChange, p.erodibility * Math.max(0, tau - tauC) * dt);
-    if (e > 0) sills[i] = Math.max(w.bedrock[i], sill - e);
+    const tauC = bedCriticalShear(w.edgeSillFrac.get(i)!, p.criticalShear);
+    let change = -p.erodibility * Math.max(0, tau - tauC) * dt;
+    // What the water over it carries settles out at its grains' speeds, less so the faster it runs.
+    const water = w.water[i];
+    if (water > p.dryDepth) {
+      let dep = 0;
+      for (let k = 0; k < G; k++) dep += (w.sediment[i * G + k] / water) * ws[k];
+      change += (dep * dt) / (1 + tau / p.depositionShear);
+    }
+    change = Math.max(-maxChange, Math.min(maxChange, change));
+    w.lowerEdgeSill(i, Math.min(Math.max(sill, top), Math.max(w.bedrock[i], sill + change)));
   };
   const o = w.openEdges;
   for (let x = 0; x < W; x++) {

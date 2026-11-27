@@ -23,6 +23,10 @@ export interface WaterSource {
 /** Bounds on the grade water leaving the map runs on at (m/m). */
 export const MIN_EDGE_GRADE = 0.002;
 export const MAX_EDGE_GRADE = 0.05;
+/** Distance (m) beyond the map edge to the fixed base level the land there falls to. */
+export const OFFMAP_REACH = 64;
+/** Grade of the land beyond an edge once its lip has worn right down to that base level. */
+export const FLAT_EDGE_GRADE = 0.0002;
 /** World.edgeSills off the open edges. */
 export const NO_SILL = -1e30;
 /** World.scourFloor where the bed may scour freely. */
@@ -129,6 +133,11 @@ export class World {
   private edgeGrade: Float32Array | null = null;
   /** See {@link edgeSills}. */
   private edgeSill: Float32Array | null = null;
+  /** The grades and lips as the map was made (see {@link lowerEdgeSill}). */
+  private edgeGrade0: Float32Array | null = null;
+  private edgeSill0: Float32Array | null = null;
+  /** Grain-class fractions of each lip's surface (the edge's bed as the map was made). */
+  readonly edgeSillFrac = new Map<number, Float64Array>();
   /**
    * Lowest the bed may scour to (m), at the inlet cells and the strip of ground behind them to
    * the map edge; NO_FLOOR elsewhere. See {@link updateInletFloors}.
@@ -271,10 +280,32 @@ export class World {
     if (o.east) side(H, W, (s, d) => s * W + W - 1 - d);
     this.edgeGrade = g;
     // The lip the water leaves over: the bed as the map was made (NO_SILL off the open edges).
+    // and what it's made of: the edge's surface as the map was made (its bed material carries on).
     const sill = new Float32Array(this.cells).fill(NO_SILL);
-    for (let i = 0; i < this.cells; i++) if (g[i] > 0) sill[i] = this.soilTop(i);
+    for (let i = 0; i < this.cells; i++) {
+      if (g[i] <= 0) continue;
+      sill[i] = this.soilTop(i);
+      const f = new Float64Array(GRAIN_CLASSES);
+      this.soil.surfaceFracs(i, 0.1, f);
+      this.edgeSillFrac.set(i, f);
+    }
     this.edgeSill = sill;
+    this.edgeGrade0 = g.slice();
+    this.edgeSill0 = sill.slice();
     return g;
+  }
+
+  /**
+   * Move cell i's lip to `sill`. The land beyond keeps a fixed base level OFFMAP_REACH beyond
+   * the edge, so as its lip wears down its grade flattens: an outlet can lower itself only so
+   * far (the edge grade × OFFMAP_REACH) before the water off the map no longer runs fast enough
+   * to cut it. Built back up, it steepens again.
+   */
+  lowerEdgeSill(i: number, sill: number): void {
+    this.edgeGrades();
+    this.edgeSill![i] = sill;
+    const drop = this.edgeSill0![i] - sill;
+    this.edgeGrade![i] = Math.max(FLAT_EDGE_GRADE, this.edgeGrade0![i] - drop / OFFMAP_REACH);
   }
 
   /**

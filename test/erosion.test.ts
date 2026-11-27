@@ -5,6 +5,7 @@ import { CLAY, COBBLE, defaultParams, GRAIN_CLASSES, type PerClass, SAND, withSt
 import { Simulation } from "../src/sim/simulation";
 import { TREE } from "../src/sim/vegetation";
 import type { World } from "../src/sim/world";
+import { inletAcross } from "../src/sim/terrain";
 import { makeWorld, relErr } from "./helpers";
 
 /** Column-centre ground profile along y. */
@@ -328,6 +329,34 @@ describe("open map edges", () => {
     expect(deeper).toBeLessThan(0.1);
   });
 
+  it("the lip beyond an outlet wears no faster than the channel running down to it", { timeout: 300_000 }, () => {
+    // A gravelly channel at 1% carrying a silty load, scouring.
+    const W = 20;
+    const H = 60;
+    const gravel = [0.4, 0.2, 0.05, 0, 0.35] as const;
+    const w = makeWorld(W, H, (x, y) => 0.01 * (H - y) + 0.05 * Math.abs(x - 10), {}, gravel, 4);
+    w.openEdges = { north: false, south: true, west: false, east: false };
+    w.sources = inletAcross(w, 10, 4, 0);
+    w.params.surgeSediment = [0.001, 0.005, 0.003, 0.001, 0];
+    w.surge = 6;
+    const sim = new Simulation(w);
+    const lip0 = Float32Array.from(w.edgeSills());
+    const z0 = Float32Array.from({ length: w.cells }, (_, i) => w.ground(i));
+    sim.advance(3 * 3600);
+    let lip = 0;
+    for (let x = 0; x < W; x++) lip = Math.max(lip, lip0[w.index(x, H - 1)] - w.edgeSills()[w.index(x, H - 1)]);
+    let reach = 0;
+    for (let y = H - 15; y < H - 5; y++) {
+      let deepest = 0;
+      for (let x = 0; x < W; x++) deepest = Math.max(deepest, z0[w.index(x, y)] - w.ground(w.index(x, y)));
+      reach += deepest / 10;
+    }
+    process.stderr.write(`lip worn ${lip.toFixed(3)} m, channel above cut ${reach.toFixed(3)} m
+`);
+    expect(reach).toBeGreaterThan(0.02); // the channel is scouring
+    expect(lip).toBeLessThan(reach);
+  });
+
   it("a new outlet spilling over a ridge at the map edge still cuts itself down", { timeout: 120_000 }, () => {
     const W = 20;
     const H = 40;
@@ -338,8 +367,13 @@ describe("open map edges", () => {
     w.sources = [8, 9, 10, 11, 12].map((x) => ({ x, y: 2, rate: 0.1 }));
     const notch = w.index(10, H - 1);
     const z0 = w.ground(notch);
-    new Simulation(w).advance(3600);
-    process.stderr.write(`notch cut ${(z0 - w.ground(notch)).toFixed(3)} m\n`);
+    const sim = new Simulation(w);
+    const lip0 = w.edgeSills()[notch];
+    sim.advance(3600);
+    const lip = lip0 - w.edgeSills()[notch];
+    process.stderr.write(`notch cut ${(z0 - w.ground(notch)).toFixed(3)} m, the lip beyond it ${lip.toFixed(3)} m\n`);
     expect(z0 - w.ground(notch)).toBeGreaterThan(0.05);
+    // The way out deepens too, not just a pool behind it.
+    expect(lip).toBeGreaterThan(0.05);
   });
 });

@@ -269,22 +269,24 @@ export class GpuFlow {
     this.device.queue.writeBuffer(this.sources, 0, src);
   }
 
-  /** Copy the edge lips (worn on the CPU between batches) to the GPU: just the open edges' rows and columns. */
+  /** Copy the edge lips and grades (worn on the CPU between batches) to the GPU: just the open edges' rows and columns. */
   writeEdgeSills(): void {
     const w = this.world;
     const N = w.cells;
     const W = w.width;
     const H = w.height;
     const c = this.mirror;
-    const base = F.EDGE_SILL * N;
-    c.set(w.edgeSills(), base);
-    const write = (from: number, count: number) => this.device.queue.writeBuffer(this.cells, (base + from) * 4, c, base + from, count);
-    const o = w.openEdges;
-    if (o.north) write(0, W);
-    if (o.south) write((H - 1) * W, W);
-    for (let y = 0; y < H; y++) {
-      if (o.west) write(y * W, 1);
-      if (o.east) write(y * W + W - 1, 1);
+    c.set(w.edgeSills(), F.EDGE_SILL * N);
+    c.set(w.edgeGrades(), F.EDGE_GRADE * N);
+    for (const base of [F.EDGE_SILL * N, F.EDGE_GRADE * N]) {
+      const write = (from: number, count: number) => this.device.queue.writeBuffer(this.cells, (base + from) * 4, c, base + from, count);
+      const o = w.openEdges;
+      if (o.north) write(0, W);
+      if (o.south) write((H - 1) * W, W);
+      for (let y = 0; y < H; y++) {
+        if (o.west) write(y * W, 1);
+        if (o.east) write(y * W + W - 1, 1);
+      }
     }
   }
 
