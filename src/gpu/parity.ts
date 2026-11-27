@@ -85,6 +85,24 @@ const CASES: Case[] = [
     tolerance: { maxDiff: 2e-3, totalRel: 2e-3 },
   },
   {
+    name: "creek water and rain soaking into a peat slope",
+    build: () => {
+      const w = makeWorld(24, 50, (x, y) => 0.02 * (50 - y) + 0.03 * Math.abs(x - 11.5));
+      w.params.infiltration = [4e-5, 1e-5, 2e-6, 6e-5, 1e-4];
+      w.openEdges.south = true;
+      w.sources = [{ x: 12, y: 1, rate: 0.2 }];
+      w.rainRate = 30 / 1000 / 3600;
+      for (let i = 0; i < w.cells; i++) {
+        w.soakMineral[i] = i % 3 === 0 ? 1 : 0.05; // patches of peat
+        w.soilMineral[i] = w.soakMineral[i];
+        w.moisture[i] = 0.5 * w.moistureCapacityAt(i);
+      }
+      return w;
+    },
+    substeps: 600,
+    tolerance: { maxDiff: 5e-3, totalRel: 2e-3 },
+  },
+  {
     name: "silt-laden inlet surge",
     build: () => {
       const w = makeWorld(16, 50, (x, y) => 0.02 * (50 - y) + 0.03 * Math.abs(x - 7.5));
@@ -224,7 +242,24 @@ export async function runParity(): Promise<ParityResult[]> {
     const sg = totalSediment(gpuWorld);
     const sedRel = sc > 0 ? Math.abs(sc - sg) / sc : 0;
     const timeRel = Math.abs(r.seconds - cpuTime) / cpuTime;
-    let ok = maxDiff <= c.tolerance.maxDiff && rel <= c.tolerance.totalRel && sedRel <= (c.sedimentRel ?? 0.02) && timeRel < 2e-3 && r.substeps === c.substeps;
+    // Mineral water: how much there is, and what it has left in the soil.
+    let mc = 0;
+    let mg = 0;
+    let soilMineralDiff = 0;
+    for (let i = 0; i < cpu.cells; i++) {
+      mc += cpu.solute[i];
+      mg += gpuWorld.solute[i];
+      soilMineralDiff = Math.max(soilMineralDiff, Math.abs(cpu.soilMineral[i] - gpuWorld.soilMineral[i]));
+    }
+    const minRel = mc > 1e-6 ? Math.abs(mc - mg) / mc : Math.abs(mc - mg);
+    let ok =
+      maxDiff <= c.tolerance.maxDiff &&
+      rel <= c.tolerance.totalRel &&
+      sedRel <= (c.sedimentRel ?? 0.02) &&
+      minRel <= 0.02 &&
+      soilMineralDiff <= 0.01 &&
+      timeRel < 2e-3 &&
+      r.substeps === c.substeps;
     let erosionDetail = "";
     if (c.erosion) {
       let soilDiff = 0;
@@ -244,7 +279,7 @@ export async function runParity(): Promise<ParityResult[]> {
       ok,
       detail:
         `max depth diff ${maxDiff.toExponential(2)} m, total water ${tc.toFixed(3)} vs ${tg.toFixed(3)} (${(rel * 100).toFixed(3)}%), ` +
-        `sediment ${(sedRel * 100).toFixed(2)}%, time ${cpuTime.toFixed(1)} vs ${r.seconds.toFixed(1)} s, out ${r.outWater.toFixed(2)} m³` +
+        `sediment ${(sedRel * 100).toFixed(2)}%, mineral water ${(minRel * 100).toFixed(2)}% (soil share diff ${soilMineralDiff.toExponential(1)}), time ${cpuTime.toFixed(1)} vs ${r.seconds.toFixed(1)} s, out ${r.outWater.toFixed(2)} m³` +
         erosionDetail,
     });
   }

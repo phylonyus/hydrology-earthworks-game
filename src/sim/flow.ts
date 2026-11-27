@@ -63,6 +63,7 @@ export class FlowSolver {
   private readonly bed: Float32Array;
   private readonly rockTop: Float32Array;
   private readonly sedDelta: Float32Array;
+  private readonly soluteDelta: Float32Array;
   private readonly qxPrev: Float32Array;
   private readonly qyPrev: Float32Array;
   private readonly qsePrev: Float32Array;
@@ -78,6 +79,7 @@ export class FlowSolver {
     this.bed = new Float32Array(n);
     this.rockTop = new Float32Array(n);
     this.sedDelta = new Float32Array(n * G);
+    this.soluteDelta = new Float32Array(n);
     this.qxPrev = new Float32Array(world.qx.length);
     this.qyPrev = new Float32Array(world.qy.length);
     this.qsePrev = new Float32Array(world.qse.length);
@@ -342,7 +344,7 @@ export class FlowSolver {
     }
   }
 
-  /** Move suspended sediment with the water leaving each donor cell (upwind, proportional). */
+  /** Move suspended sediment and mineral water with the water leaving each donor cell (upwind, proportional). */
   private advectSediment(dt: number): void {
     const w = this.world;
     const W = w.width;
@@ -350,8 +352,14 @@ export class FlowSolver {
     const W1 = W + 1;
     const sed = w.sediment;
     const d = this.sedDelta;
+    const sol = w.solute;
+    const ds = this.soluteDelta;
     const { lo, hi } = this.region;
-    for (let y = 0; y < H; y++) if (hi[y] >= lo[y]) d.fill(0, (y * W + lo[y]) * G, (y * W + hi[y] + 1) * G);
+    for (let y = 0; y < H; y++) {
+      if (hi[y] < lo[y]) continue;
+      d.fill(0, (y * W + lo[y]) * G, (y * W + hi[y] + 1) * G);
+      ds.fill(0, y * W + lo[y], y * W + hi[y] + 1);
+    }
     const k = dt / w.params.dx;
     const cellArea = w.params.dx * w.params.dx;
 
@@ -363,6 +371,11 @@ export class FlowSolver {
       const wd = w.water[donor];
       if (wd <= 0) return;
       const frac = (Math.abs(q) * k) / wd;
+      const m = sol[donor] * frac;
+      if (m !== 0) {
+        ds[donor] -= m;
+        if (recv >= 0) ds[recv] += m;
+      }
       const o = donor * G;
       for (let c = 0; c < G; c++) {
         const amt = sed[o + c] * frac;
@@ -406,6 +419,10 @@ export class FlowSolver {
       for (let j = (y * W + lo[y]) * G, end = (y * W + hi[y] + 1) * G; j < end; j++) {
         const v = sed[j] + d[j];
         sed[j] = v > 0 ? v : 0;
+      }
+      for (let i = y * W + lo[y], end = y * W + hi[y] + 1; i < end; i++) {
+        const v = sol[i] + ds[i];
+        sol[i] = v > 0 ? v : 0;
       }
     }
   }

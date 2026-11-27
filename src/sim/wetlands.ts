@@ -144,7 +144,8 @@ export function generatePeatland(world: World, seed: number): WetlandLayout {
       let bogPeat = 0;
       if (dome > 0) {
         // Under the dome the old fen peat lies on the till, the sphagnum peat on top of it.
-        fenPeat = Math.max(fenPeat, 0.5 * Math.min(1, dome * 3));
+        // Thick enough that the drains, a metre deep, stay in peat but for the dome's thin margin.
+        fenPeat = Math.max(fenPeat, 1.5 * Math.min(1, dome * 3));
         bogPeat = DOME * dome;
         ground = base + DOME * dome;
         zone = "drained";

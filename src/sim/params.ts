@@ -90,9 +90,13 @@ export interface SimParams {
 
   /**
    * Sediment carried in by storm surges at the inlet, per grain class, as a volume fraction of
-   * the inflow. Flash floods off a desert catchment run thick with sand and silt.
+   * the inflow at a surge of `surgeRef`. Each map's catchment sets its own: flash floods off a
+   * desert run thick with sand, a lowland river's floods with silt and clay, a bog stream
+   * nearly clear. Bigger floods carry more: the fraction grows as √(surge / surgeRef).
    */
   surgeSediment: PerClass;
+  /** The surge (m³/s) at which the inflow carries `surgeSediment`: a typical storm's peak. */
+  surgeRef: number;
 
   // --- Soil organic matter ---
   /** Root-zone water-holding gain per unit topsoil organic fraction (capacity × (1 + this·f)). */
@@ -202,6 +206,7 @@ export function defaultParams(): SimParams {
     slumpInterval: 0.5,
 
     surgeSediment: [0.015, 0.018, 0.007, 0.002, 0],
+    surgeRef: 1,
     organicWaterHolding: 8,
     organicFertility: 8,
     humusDensity: 600,

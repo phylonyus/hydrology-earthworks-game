@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildScenario } from "../src/sim/maps";
+import { buildScenario, type MapKind } from "../src/sim/maps";
 import { Metrics } from "../src/sim/metrics";
 import { BOG_SHRUB, CATTAIL, CONIFER, GRASS, MOSS, SEDGE, SHRUB, WILLOW } from "../src/sim/vegetation";
 
@@ -111,5 +111,29 @@ describe("Restoration maps start degraded", () => {
     for (let i = 0; i < w.cells; i++) if (isDitch(i) && seen[i]) reached++;
     expect(ditches).toBeGreaterThan(500);
     expect(reached).toBe(ditches);
+  });
+});
+
+describe("Each map's floods carry their own load", () => {
+  it("desert floods run thick with sand, the marsh river with silt and clay, the bog stream nearly clear and organic", { timeout: 120_000 }, () => {
+    const kinds = ["desert", "marsh", "creek", "beaver", "peatland"] as MapKind[];
+    const loads = Object.fromEntries(
+      kinds.map((kind) => {
+        const w = buildScenario(kind, 1).world;
+        w.surge = w.params.surgeRef;
+        const mix = [0, 1, 2, 3].map((k) => w.surgeLoad(k));
+        return [kind, { total: mix.reduce((a, b) => a + b, 0), mix, big: (() => ((w.surge *= 4), w.surgeLoad(1)))() / mix[1] }];
+      }),
+    );
+    expect(loads.desert.total).toBeGreaterThan(3 * loads.marsh.total);
+    expect(loads.marsh.total).toBeGreaterThan(loads.creek.total);
+    expect(loads.creek.total).toBeGreaterThan(loads.beaver.total);
+    expect(loads.beaver.total).toBeGreaterThan(5 * loads.peatland.total);
+    // The desert's is mostly sand; the marsh river's silt and clay; the bog's organic.
+    expect(loads.desert.mix[0]).toBeGreaterThan(loads.desert.total / 2);
+    expect(loads.marsh.mix[1] + loads.marsh.mix[2]).toBeGreaterThan(0.75 * loads.marsh.total);
+    expect(loads.peatland.mix[3]).toBeGreaterThan(loads.peatland.total / 2);
+    // A flood four times the usual carries twice as thick a load.
+    for (const kind of kinds) expect(loads[kind].big).toBeCloseTo(2, 5);
   });
 });

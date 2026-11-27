@@ -38,8 +38,14 @@ export const F = {
   STRIP_STONES: 42, // cobble share of the soil the flow washes out next (under any lag of stones)
   SEEP_LEFT: 43, // seepage still to come up (m)
   SEEP_RATE: 44, // the rate it comes up at (m/s)
+  // --- Mineral water (World.solute and friends) ---
+  SOLUTE: 45, // mineral water in the surface water (m)
+  SOLUTE_NEXT: 46, // after this substep's advection
+  SOIL_MINERAL: 47, // mineral share of the root-zone water
+  SOAK_MINERAL: 48, // what water picks up soaking in here
+  SEEP_SHARE: 49, // mineral share of the held-back seepage
 } as const;
-export const CELL_FIELDS = 45;
+export const CELL_FIELDS = 50;
 
 /** Indices into the state buffer (u32 words). */
 export const S = {
@@ -63,7 +69,7 @@ struct Params {
   minFace: f32, axisW: f32, diagW: f32, manningSoil: f32,
   rockPoreN: f32, woodPoreN: f32, rain: f32, openEvap: f32,
   maxDt: f32, courant: f32, dryDepth: f32, velMinDepth: f32,
-  maxSpeed: f32, surge: f32, pad0: f32, pad1: f32,
+  maxSpeed: f32, surge: f32, mixRate: f32, pad1: f32,
   surgeSed: array<vec4<f32>, 2>,
   rho: f32, erodibility: f32, plungeErodibility: f32, plungeMinDrop: f32,
   depositionShear: f32, vegCohesion: f32, vegTrap: f32, rockStraining: f32,
@@ -220,7 +226,9 @@ fn addSources(@builtin(global_invocation_id) id: vec3<u32>) {
   let stepDt = dt();
   let area = P.dx * P.dx;
   let surge = select(0.0, P.surge * s.share * stepDt, s.inlet != 0u);
-  setCf(${F.WATER}u, s.cell, cf(${F.WATER}u, s.cell) + (s.rate * stepDt + surge) / area);
+  let added = (s.rate * stepDt + surge) / area;
+  setCf(${F.WATER}u, s.cell, cf(${F.WATER}u, s.cell) + added);
+  setCf(${F.SOLUTE}u, s.cell, cf(${F.SOLUTE}u, s.cell) + added); // creek and spring water is mineral
   if (surge > 0.0) {
     for (var c = 0u; c < G; c++) { sed[s.cell * G + c] += surge * surgeSed(c) / area; }
   }
@@ -231,25 +239,43 @@ fn surface(@builtin(global_invocation_id) id: vec3<u32>) {
   let i = id.x;
   if (i >= P.N) { return; }
   let stepDt = dt();
-  var water = cf(${F.WATER}u, i) + P.rain * stepDt;
+  var water = cf(${F.WATER}u, i);
+  var solute = cf(${F.SOLUTE}u, i);
   let seepLeft = cf(${F.SEEP_LEFT}u, i);
   if (seepLeft > 0.0) {
     let up = min(seepLeft, cf(${F.SEEP_RATE}u, i) * stepDt);
     water += up;
+    solute += up * cf(${F.SEEP_SHARE}u, i);
     setCf(${F.SEEP_LEFT}u, i, seepLeft - up);
   }
+  setCf(${F.SOLUTE}u, i, solute);
+  water += P.rain * stepDt;
   if (water <= 0.0) { return; }
+  // Rain dilutes the mineral water; soaking in and evaporating leave the share as it is.
+  let share = select(0.0, min(1.0, solute / water), solute > 0.0);
+  let soak = cf(${F.SOAK_MINERAL}u, i);
   let infil = cf(${F.INFIL}u, i);
   if (infil > 0.0) {
     let amount = min(water, infil * stepDt);
     let moist = cf(${F.MOIST}u, i);
     let toRoots = max(0.0, min(amount, cf(${F.CAP}u, i) - moist));
     water -= amount;
+    if (toRoots > 0.0) {
+      let into = max(share, soak);
+      setCf(${F.SOIL_MINERAL}u, i, (cf(${F.SOIL_MINERAL}u, i) * moist + into * toRoots) / (moist + toRoots));
+    }
     setCf(${F.MOIST}u, i, moist + toRoots);
     setCf(${F.RECHARGE}u, i, cf(${F.RECHARGE}u, i) + amount - toRoots);
   }
   let e = min(water, P.openEvap * stepDt);
   setCf(${F.WATER}u, i, water - e);
+  if (solute > 0.0) { setCf(${F.SOLUTE}u, i, share * (water - e)); }
+  // Water on the ground mixes into the soaked soil under it, even where none soaks in.
+  if (water > 0.0) {
+    let into = max(share, soak);
+    let sm = cf(${F.SOIL_MINERAL}u, i);
+    setCf(${F.SOIL_MINERAL}u, i, sm + (into - sm) * min(1.0, stepDt * P.mixRate));
+  }
 }
 
 @compute @workgroup_size(${WORKGROUP})
@@ -443,12 +469,15 @@ fn edgeOutflow() {
 }
 
 /** Upwind exchange along one connection carrying qw (discharge × width) from a to b if positive. */
-fn exchangeSed(qw: f32, me: u32, other: u32, meIsA: bool, delta: ptr<function, array<f32, ${G}>>) {
+fn exchangeSed(qw: f32, me: u32, other: u32, meIsA: bool, delta: ptr<function, array<f32, ${G + 1}>>) {
   if (qw == 0.0) { return; }
   let fromMe = (qw > 0.0) == meIsA;
   let donor = select(other, me, fromMe);
   let frac = carried(qw, donor);
   if (frac == 0.0) { return; }
+  // Mineral water travels with the water, in the last slot (outflow off the map drops it).
+  let m = cf(${F.SOLUTE}u, donor) * frac;
+  (*delta)[G] += select(m, -m, fromMe);
   for (var c = 0u; c < G; c++) {
     let amt = sed[donor * G + c] * frac;
     (*delta)[c] += select(amt, -amt, fromMe);
@@ -464,8 +493,8 @@ fn advect(@builtin(global_invocation_id) id: vec3<u32>) {
   let x = i % W;
   let y = i / W;
   let fw = y * (W + 1u) + x;
-  var delta: array<f32, ${G}>;
-  for (var c = 0u; c < G; c++) { delta[c] = 0.0; }
+  var delta: array<f32, ${G + 1}>;
+  for (var c = 0u; c <= G; c++) { delta[c] = 0.0; }
   // Axis faces (domain-edge faces are full width; outflow there is tallied by edgeOutflow).
   if (x > 0u) { exchangeSed(faces[qxBase() + fw] * P.axisW, i, i - 1u, false, &delta); }
   else { let q = faces[qxBase() + fw]; if (q < 0.0) { exchangeSed(q, i, i, false, &delta); } }
@@ -481,6 +510,7 @@ fn advect(@builtin(global_invocation_id) id: vec3<u32>) {
   if (y > 0u && x > 0u) { exchangeSed(faces[seBase() + i - W - 1u] * P.diagW, i, i - W - 1u, false, &delta); }
   if (y > 0u && x + 1u < W) { exchangeSed(faces[swBase() + i - W + 1u] * P.diagW, i, i - W + 1u, false, &delta); }
   for (var c = 0u; c < G; c++) { sedNext[i * G + c] = max(0.0, sed[i * G + c] + delta[c]); }
+  setCf(${F.SOLUTE_NEXT}u, i, max(0.0, cf(${F.SOLUTE}u, i) + delta[G]));
 }
 
 @compute @workgroup_size(${WORKGROUP})
@@ -500,6 +530,7 @@ fn depths(@builtin(global_invocation_id) id: vec3<u32>) {
   }
   net += P.diagW * diag;
   setCf(${F.WATER}u, i, max(0.0, cf(${F.WATER}u, i) + (dt() / P.dx) * net));
+  setCf(${F.SOLUTE}u, i, cf(${F.SOLUTE_NEXT}u, i));
 }
 
 @compute @workgroup_size(${WORKGROUP})

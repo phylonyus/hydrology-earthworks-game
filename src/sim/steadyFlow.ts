@@ -55,6 +55,10 @@ export class SteadyRouter {
   private readonly sectionLeft: number[] = [];
   /** Scratch marks for gathering a pond's cells (`mark` and `queued` are in use then). */
   private readonly inPond: Uint8Array;
+  /** Mineral share of the water being poured now (see World.solute). */
+  private share = 1;
+  /** In the drain: the mineral water travelling with each cell's `loose` water (m). */
+  private looseSolute: Float32Array;
   /** In the drain: where water reaching a pond already filled to its spill point runs on (-1: none). */
   private readonly spillTo: Int32Array;
 
@@ -63,6 +67,7 @@ export class SteadyRouter {
     this.queued = new Uint8Array(world.cells);
     this.inPond = new Uint8Array(world.cells);
     this.spillTo = new Int32Array(world.cells).fill(-1);
+    this.looseSolute = new Float32Array(world.cells);
   }
 
   /** Pour `dt` seconds' worth of every steady source. */
@@ -73,6 +78,7 @@ export class SteadyRouter {
       if (s.rate <= 0 || s.x < 0 || s.y < 0 || s.x >= w.width || s.y >= w.height) continue;
       const volume = s.rate * dt;
       this.budget.routed += volume;
+      this.share = 1; // creek and spring water
       this.pour(w.index(s.x, s.y), volume / area, s.rate);
     }
   }
@@ -93,9 +99,11 @@ export class SteadyRouter {
     const queued = this.queued;
     const spillTo = this.spillTo;
     const spilled: number[] = [];
+    const sol = this.looseSolute;
     heap.clear();
-    const send = (j: number, f: number) => {
+    const send = (j: number, f: number, s: number) => {
       loose[j] += f;
+      sol[j] += s;
       if (!queued[j]) {
         queued[j] = 1;
         heap.push(j, -w.waterLevel(j));
@@ -103,6 +111,9 @@ export class SteadyRouter {
     };
     for (let i = 0; i < w.cells; i++) {
       if (loose[i] <= 0) continue;
+      // It runs off carrying the mineral water mixed into it.
+      sol[i] = loose[i] * w.mineralShare(i);
+      w.solute[i] = Math.max(0, w.solute[i] - sol[i]);
       w.water[i] -= loose[i];
       queued[i] = 1;
       heap.push(i, -w.waterLevel(i));
@@ -115,8 +126,10 @@ export class SteadyRouter {
       queued[i] = 0;
       if (++pops > MAX_DRAIN_POPS * w.cells) {
         for (const j of [i, ...heap.items()]) {
-          w.water[j] += loose[j];
+          w.addWater(j, loose[j], 0);
+          w.solute[j] += sol[j];
           loose[j] = 0;
+          sol[j] = 0;
           queued[j] = 0;
         }
         heap.clear();
@@ -124,7 +137,9 @@ export class SteadyRouter {
         break;
       }
       let f = loose[i];
+      let s = sol[i];
       loose[i] = 0;
+      sol[i] = 0;
       if (f <= 0) continue;
       if (this.offEdge(i)) {
         this.budget.outflow += f * area;
@@ -134,20 +149,25 @@ export class SteadyRouter {
       // a big pond broken up by islands arrives patch by patch: each would flood it afresh.)
       const on = this.spillTarget(i);
       if (on >= 0) {
-        send(on, f);
+        send(on, f, s);
         continue;
       }
       const { next } = this.downhill(i);
       if (next >= 0) {
-        send(next, f);
+        send(next, f, s);
         continue;
       }
       // A hollow. In standing water, everything that reached the pond fills it together.
-      if (w.surfaceDepth(i) > w.params.dryDepth) f += this.gatherPond(i, loose);
+      if (w.surfaceDepth(i) > w.params.dryDepth) {
+        const got = this.gatherPond(i, loose);
+        f += got.water;
+        s += got.solute;
+      }
+      this.share = Math.min(1, s / f);
       const out = this.fillAndSpill(i, f);
       if (out.outlet < 0) continue;
       this.markSpill(out.pond, out.outlet, spilled);
-      if (out.left > 0) send(out.outlet, out.left);
+      if (out.left > 0) send(out.outlet, out.left, out.left * this.share);
     }
     for (const c of spilled) spillTo[c] = -1;
   }
@@ -201,7 +221,7 @@ export class SteadyRouter {
    * Take up the drain's water waiting anywhere in the level standing water around cell i
    * (taken off those cells): it fills the pond together with i's.
    */
-  private gatherPond(start: number, loose: Float32Array): number {
+  private gatherPond(start: number, loose: Float32Array): { water: number; solute: number } {
     const w = this.world;
     const W = w.width;
     const seen = this.inPond;
@@ -210,11 +230,14 @@ export class SteadyRouter {
     const visited = [start];
     seen[start] = 1;
     let total = 0;
+    let solute = 0;
     while (stack.length > 0) {
       const i = stack.pop()!;
       if (i !== start) {
         total += loose[i];
+        solute += this.looseSolute[i];
         loose[i] = 0;
+        this.looseSolute[i] = 0;
       }
       const x = i % W;
       const y = (i - x) / W;
@@ -230,7 +253,7 @@ export class SteadyRouter {
       }
     }
     for (const i of visited) seen[i] = 0;
-    return total;
+    return { water: total, solute };
   }
 
   /** Follow `depth` (m of water over one cell) downhill from `start`, carrying discharge `q` (m³/s). */
@@ -354,7 +377,7 @@ export class SteadyRouter {
     const w = this.world;
     const add = Math.min(left, this.waterAt(i, level) - w.water[i]);
     if (add <= 0) return left;
-    w.water[i] += add;
+    w.addWater(i, add, this.share);
     return left - add;
   }
 

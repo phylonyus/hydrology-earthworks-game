@@ -102,6 +102,18 @@ const TREATMENTS: Partial<Record<MapKind, (sc: Scenario) => void>> = {
   },
 };
 
+/**
+ * A shortcut that shouldn't work (ARM=diverted, on top of the fix): creek water led onto the bog,
+ * here straight onto its upper flank (as a diversion that gets it over the rim, or a spring
+ * placed there, would). Creek water brings minerals: where it spreads, a fen, not a bog.
+ */
+const DIVERSIONS: Partial<Record<MapKind, (sc: Scenario) => void>> = {
+  peatland: ({ world: w }) => {
+    // The whole creek's base flow.
+    w.sources.push({ x: 150, y: 62, rate: 0.15 });
+  },
+};
+
 /** Cut three breaches through each levee down to the meadow beside it. */
 function breachLevees(w: Scenario["world"], zone: (x: number, y: number) => string, fields: (x: number, y: number, r: number) => number): void {
   const W = w.width;
@@ -149,8 +161,9 @@ describe.runIf(MAP)("Restoration rehearsal", () => {
     const kind = MAP as MapKind;
     const sc = buildScenario(kind, 1);
     const { sim, timeline: t } = sc;
-    if (ARM === "treated") {
+    if (ARM === "treated" || ARM === "diverted") {
       TREATMENTS[kind]?.(sc);
+      if (ARM === "diverted") DIVERSIONS[kind]?.(sc);
       sim.hydrology.soilChanged();
     }
     if (process.env.STORMS === "0") {
@@ -164,13 +177,24 @@ describe.runIf(MAP)("Restoration rehearsal", () => {
     const signs = SIGNS[kind] ?? [];
     const cover = (types: number[]) => types.reduce((a, k) => a + m.focusCover[k], 0);
     const kg = (types: number[]) => types.reduce((a, k) => a + m.focusKg[k], 0) / Math.max(1, types.reduce((a, k) => a + m.focusKgStart[k], 0));
+    /** Share of the project area whose roots get fen-level nutrients (enough for cattails). */
+    const fenFed = () => {
+      let n = 0;
+      let fed = 0;
+      for (let i = 0; i < sc.world.cells; i++) {
+        if (!sc.focus?.[i]) continue;
+        n++;
+        if (sim.vegetation.nutrients[i] > 0.4) fed++;
+      }
+      return n > 0 ? fed / n : 0;
+    };
     const report = () => {
       m.update();
       const goals = BRIEFS[kind].objectives.map((o) => `${o.label}: ${o.reading(sim, m)}`).join("; ");
       out(
         `${kind} ${ARM} day ${t.day.toFixed(0)} (${t.mode}, ${((performance.now() - began) / 60000).toFixed(0)} min) | table ${m.focusDepth.toFixed(2)} m down | ` +
           signs.map(([name, types]) => `${name} ${(cover(types) * 100).toFixed(0)}% (${kg(types).toFixed(2)}x)`).join(" ") +
-          ` | colonies ${sim.beavers.colonies.length} | ${goals}`,
+          ` | fen-fed ${(fenFed() * 100).toFixed(0)}% | colonies ${sim.beavers.colonies.length} | ${goals}`,
       );
     };
     const began = performance.now();
@@ -203,6 +227,11 @@ describe.runIf(MAP)("Restoration rehearsal", () => {
       }
       const label = b === 0 ? "under water" : `table ${bands[b]}-${bands[b + 1]} m`;
       out(`  ${label.padEnd(18)} ${((n / area) * 100).toFixed(0).padStart(3)}% of area | ` + shown.map(([name], s) => `${name} ${n ? ((sum[s] / n) * 100).toFixed(0) : "-"}%`).join(" "));
+    }
+    if (ARM === "diverted") {
+      // Wherever the creek water got to, it fed a fen.
+      expect(fenFed()).toBeGreaterThan(0.05);
+      return;
     }
     if (ARM !== "treated") return;
     // The water table came up, and the wetland plants are taking over from the dry-land ones.

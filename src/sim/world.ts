@@ -63,8 +63,21 @@ export class World {
   readonly vy: Float32Array;
   /** Suspended sediment per class as solid thickness equivalent (m), index i * GRAIN_CLASSES + k. */
   readonly sediment: Float32Array;
+  /**
+   * Mineral water in the surface water (m): the part of `water` that came from a creek, a
+   * spring or groundwater out of mineral ground, not rain. Carried with the water like a load
+   * of its own; the share (`mineralShare`) is what feeds plants, making a fen of a flooded bog.
+   */
+  readonly solute: Float32Array;
   /** Vadose soil moisture (m of water). */
   readonly moisture: Float32Array;
+  /** Share of the root-zone water that is mineral (0..1): what roots take their nutrients from. */
+  readonly soilMineral: Float32Array;
+  /**
+   * How much water picks up minerals soaking into each cell (0..1): 1 in mineral soil, falling
+   * toward 0 through deep peat. The vegetation keeps it as it reads the peat.
+   */
+  readonly soakMineral: Float32Array;
   /** Cumulative bed elevation change since last reset (m), for the erosion overlay. */
   readonly bedChange: Float32Array;
   /** Vegetation cover fraction (0..1), derived from biomass; drives cohesion and infiltration. */
@@ -84,6 +97,8 @@ export class World {
    */
   readonly seepLeft: Float32Array;
   readonly seepRate: Float32Array;
+  /** Mineral share of the seepage waiting to come up (that of the groundwater it came from). */
+  readonly seepShare: Float32Array;
 
   openEdges: OpenEdges = { north: false, south: true, west: false, east: false };
   sources: WaterSource[] = [];
@@ -113,7 +128,10 @@ export class World {
     this.vx = new Float32Array(n);
     this.vy = new Float32Array(n);
     this.sediment = new Float32Array(n * GRAIN_CLASSES);
+    this.solute = new Float32Array(n);
     this.moisture = new Float32Array(n);
+    this.soilMineral = new Float32Array(n).fill(1);
+    this.soakMineral = new Float32Array(n).fill(1);
     this.bedChange = new Float32Array(n);
     this.cover = new Float32Array(n);
     this.plantRoughness = new Float32Array(n);
@@ -122,6 +140,45 @@ export class World {
     this.peakShear = new Float32Array(n);
     this.seepLeft = new Float32Array(n);
     this.seepRate = new Float32Array(n);
+    this.seepShare = new Float32Array(n);
+  }
+
+  /** Sediment of class k the inlet surge carries now, as a volume fraction of the surge (a rating curve). */
+  surgeLoad(k: number): number {
+    const p = this.params;
+    return this.surge > 0 ? p.surgeSediment[k] * Math.sqrt(this.surge / p.surgeRef) : 0;
+  }
+
+  /** Mineral share of cell i's surface water (0..1; 0 where it's dry). */
+  mineralShare(i: number): number {
+    const d = this.water[i];
+    return d > 1e-9 ? Math.min(1, this.solute[i] / d) : 0;
+  }
+
+  /** Add `amount` (m) of water of mineral share `share` to cell i's surface. */
+  addWater(i: number, amount: number, share: number): void {
+    this.water[i] += amount;
+    this.solute[i] += amount * share;
+  }
+
+  /**
+   * Root-zone water gains `amount` (m) of water of mineral share `share`: as mineral as it was, or
+   * as the soil makes it, whichever is more (passing through the same peat again adds nothing).
+   */
+  soakSoil(i: number, amount: number, share: number): void {
+    if (amount <= 0) return;
+    const m = this.moisture[i];
+    const into = Math.max(share, this.soakMineral[i]);
+    this.soilMineral[i] = (this.soilMineral[i] * m + into * amount) / (m + amount);
+    this.moisture[i] = m + amount;
+  }
+
+  /** Keep each cell's mineral water within its water (other processes take water, not solute). */
+  tidySolute(): void {
+    for (let i = 0; i < this.cells; i++) {
+      const d = this.water[i];
+      if (this.solute[i] > d) this.solute[i] = d > 0 ? d : 0;
+    }
   }
 
   index(x: number, y: number): number {

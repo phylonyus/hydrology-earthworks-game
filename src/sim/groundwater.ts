@@ -49,11 +49,6 @@ export class Groundwater {
    * minerals up where it wells out, making a fen; a raised bog's mound is the second kind.
    */
   readonly mineral: Float32Array;
-  /**
-   * How much mineral water picks up soaking in at each cell (0..1): 1 through mineral soil,
-   * falling toward 0 through deep peat. The vegetation keeps it, as it reads the peat.
-   */
-  readonly soakMineral: Float32Array;
   /** Whether groundwater exchanges with the regional table across the north and south edges. */
   throughflow = true;
   /** Regional heads beyond the upstream and downstream edges (per column), from the initial state. */
@@ -61,6 +56,10 @@ export class Groundwater {
   private readonly outletHead: Float32Array;
   private readonly flux: Float32Array;
   private readonly mineralFlux: Float32Array;
+  /** Per block: recharge collected this step and its mineral water (m³), and what seeped out since (m³). */
+  private readonly rechargeIn: Float64Array;
+  private readonly rechargeMineral: Float64Array;
+  private readonly seeped: Float64Array;
 
   constructor(private readonly world: World) {
     const F = Groundwater.FACTOR;
@@ -73,8 +72,10 @@ export class Groundwater {
     this.outletHead = new Float32Array(this.gw);
     this.flux = new Float32Array(n);
     this.mineralFlux = new Float32Array(n);
+    this.rechargeIn = new Float64Array(n);
+    this.rechargeMineral = new Float64Array(n);
+    this.seeped = new Float64Array(n);
     this.mineral = new Float32Array(n).fill(1);
-    this.soakMineral = new Float32Array(world.cells).fill(1);
     this.perched = new PerchedWater(world, (i) => this.headAt(i));
     this.recentRecharge = new Float32Array(world.cells);
   }
@@ -175,7 +176,9 @@ export class Groundwater {
       const target = w.moistureCapacityAt(i) * CAPILLARY_WETNESS * Math.min(1, 1 - d / CAPILLARY_FRINGE);
       const add = (target - w.moisture[i]) * rate;
       if (add <= 0) continue;
-      w.moisture[i] += add;
+      // Wicked up through the soil, it takes on what the soil gives it: groundwater's minerals
+      // reach the roots only where it wells out at the surface (Vegetation.readSoil).
+      w.soakSoil(i, add, 0);
       this.drawRootWater(i, add);
     }
   }
@@ -213,22 +216,34 @@ export class Groundwater {
     const cellArea = p.dx * p.dx;
     const blockArea = this.blockSize * this.blockSize;
     const sy = p.specificYield;
+    const inflow = this.rechargeIn;
+    const inMineral = this.rechargeMineral;
+    inflow.fill(0);
+    inMineral.fill(0);
     for (let i = 0; i < w.cells; i++) {
       const r = w.recharge[i];
       const u = w.gwUptake[i];
       if (r === 0 && u === 0) continue;
       const b = this.blockOf(i);
       if (r > 0) {
-        // Recharge mixes in with what the block holds, carrying what it picked up on the way.
-        const held = Math.max(1e-3, this.head[b] - this.base[b]) * sy * blockArea;
-        const added = r * cellArea;
-        this.mineral[b] = (this.mineral[b] * held + this.soakMineral[i] * added) / (held + added);
+        inflow[b] += r * cellArea;
+        inMineral[b] += r * cellArea * w.soilMineral[i];
       }
       this.head[b] += ((r - u) * cellArea) / (blockArea * sy);
       this.budget.recharge += r * cellArea;
       this.budget.uptake += u * cellArea;
       w.recharge[i] = 0;
       w.gwUptake[i] = 0;
+    }
+    // Recharge mixes in with what the block holds: soil water, with what it picked up. Only new
+    // water mixes, though: what seeped out into a ditch since last time and soaked straight back
+    // in is the block's own water going round (it would otherwise swamp the rain, a hundred to one).
+    for (let b = 0; b < this.head.length; b++) {
+      const added = Math.max(0, inflow[b] - this.seeped[b]);
+      this.seeped[b] = 0;
+      if (added <= 0) continue;
+      const held = Math.max(1e-3, this.head[b] - this.base[b]) * sy * blockArea;
+      this.mineral[b] = (this.mineral[b] * held + (inMineral[b] / inflow[b]) * added) / (held + added);
     }
     // Uptake can't draw the table below the aquifer base.
     for (let b = 0; b < this.head.length; b++) if (this.head[b] < this.base[b]) this.head[b] = this.base[b];
@@ -312,7 +327,8 @@ export class Groundwater {
       const excess = this.head[b] - w.ground(i) - w.water[i] - w.seepLeft[i];
       if (excess <= 0) continue;
       const amount = Math.min(excess * sy, p.seepageRate * excess * dt);
-      w.water[i] += amount;
+      w.addWater(i, amount, this.mineral[b]);
+      this.seeped[b] += amount * cellArea;
       this.head[b] -= (amount * cellArea) / (blockArea * sy);
       this.budget.seepage += amount * cellArea;
     }

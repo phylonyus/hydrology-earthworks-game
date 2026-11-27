@@ -52,6 +52,7 @@ export class Simulation {
   private readonly loose: Float32Array;
   /** Surface water before the groundwater ran, to tell what seeped up (m). */
   private readonly preSeep: Float32Array;
+  private readonly preSolute: Float32Array;
   private touchedCells: number[] = [];
   /** Recent GPU substep length, for sizing batches (s). */
   private gpuDt = 0.1;
@@ -83,6 +84,7 @@ export class Simulation {
     this.waterBefore = new Float32Array(world.cells);
     this.loose = new Float32Array(world.cells);
     this.preSeep = new Float32Array(world.cells);
+    this.preSolute = new Float32Array(world.cells);
     this.slump.touched = (i) => this.touchSoil(i);
   }
 
@@ -156,7 +158,7 @@ export class Simulation {
     for (const s of w.sources) {
       const surge = s.inlet ? w.surge * (s.share ?? 1) * seconds : 0;
       b.sources += s.rate * seconds + surge;
-      for (let k = 0; k < GRAIN_CLASSES; k++) b.sedimentIn += surge * p.surgeSediment[k];
+      for (let k = 0; k < GRAIN_CLASSES; k++) b.sedimentIn += surge * w.surgeLoad(k);
     }
     b.rain += w.rainRate * seconds * w.cells * area;
     this.flow.outflow.water += outWater;
@@ -243,7 +245,7 @@ export class Simulation {
     for (let i = 0; i < w.cells; i++) {
       const room = Math.max(0, w.moistureCapacityAt(i) - w.moisture[i]);
       const into = w.water[i] > w.params.dryDepth ? 0 : Math.min(room, rain);
-      w.moisture[i] += into;
+      w.soakSoil(i, into, 0);
       w.water[i] += rain - into;
     }
     this.hydrology.budget.rain += rain * w.cells * w.params.dx * w.params.dx;
@@ -261,7 +263,11 @@ export class Simulation {
     for (let i = 0; i < w.cells; i++) {
       const up = w.water[i] - before[i];
       if (up > 0) {
+        // Its mineral water comes up with it, later.
+        const mineral = Math.max(0, w.solute[i] - this.preSolute[i]);
+        w.seepShare[i] = (w.seepShare[i] * w.seepLeft[i] + mineral) / (w.seepLeft[i] + up);
         w.water[i] = before[i];
+        w.solute[i] = this.preSolute[i];
         w.seepLeft[i] += up;
       }
       w.seepRate[i] = w.seepLeft[i] > 0 ? w.seepLeft[i] / interval : 0;
@@ -272,7 +278,7 @@ export class Simulation {
   /** All the held-back seepage comes up now. */
   private releaseSeepage(): void {
     const w = this.world;
-    for (let i = 0; i < w.cells; i++) w.water[i] += w.seepLeft[i];
+    for (let i = 0; i < w.cells; i++) if (w.seepLeft[i] > 0) w.addWater(i, w.seepLeft[i], w.seepShare[i]);
     w.seepLeft.fill(0);
     w.seepRate.fill(0);
     this.hydrology.seepChanged();
@@ -283,8 +289,12 @@ export class Simulation {
    * `gradual`: on the wet clock, hold the seepage back to come up over the next interval.
    */
   private stepSlow(now: number, gradual = false): void {
+    this.world.tidySolute();
     this.hydrology.soilStep();
-    if (gradual) this.preSeep.set(this.world.water);
+    if (gradual) {
+      this.preSeep.set(this.world.water);
+      this.preSolute.set(this.world.solute);
+    }
     this.groundwater.step(this.slowClock);
     if (gradual) this.holdSeepage();
     this.groundwater.capillaryRise(this.slowClock);

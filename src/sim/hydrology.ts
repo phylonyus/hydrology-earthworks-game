@@ -3,6 +3,9 @@ import type { ActiveRegion } from "./active";
 import type { World } from "./world";
 
 /** Cumulative water budget terms (m³). */
+/** Time for standing water to mix through the soaked root zone under it (s). */
+export const POREWATER_MIXING = 10 * 86400;
+
 export interface WaterBudget {
   rain: number;
   sources: number;
@@ -100,11 +103,12 @@ export class HydrologySolver {
       const surge = s.inlet ? w.surge * (s.share ?? 1) * dt : 0;
       const volume = s.rate * dt + surge;
       const i = w.index(s.x, s.y);
-      w.water[i] += volume / area;
+      // Creek and spring water has come through mineral ground.
+      w.addWater(i, volume / area, 1);
       this.budget.sources += volume;
       if (surge > 0) {
         for (let k = 0; k < GRAIN_CLASSES; k++) {
-          const solid = surge * p.surgeSediment[k];
+          const solid = surge * w.surgeLoad(k);
           w.sediment[i * GRAIN_CLASSES + k] += solid / area;
           this.budget.sedimentIn += solid;
         }
@@ -119,7 +123,7 @@ export class HydrologySolver {
     }
     for (const i of this.seeping) {
       const up = Math.min(w.seepLeft[i], w.seepRate[i] * dt);
-      w.water[i] += up;
+      w.addWater(i, up, w.seepShare[i]);
       w.seepLeft[i] -= up;
     }
 
@@ -131,11 +135,14 @@ export class HydrologySolver {
       for (let i = y * W + x0, end = y * W + x1; i <= end; i++) {
         let water = w.water[i] + rain;
         if (water <= 0) continue;
+        // Rain dilutes the mineral water; soaking in and evaporating leave the share as it is.
+        const solute = w.solute[i];
+        const share = solute > 0 ? Math.min(1, solute / water) : 0;
         if (w.soil.count[i] > 0) {
           const amount = Math.min(water, this.infiltrationCache[i] * dt);
           const toRoots = Math.max(0, Math.min(amount, this.capacityCache[i] - w.moisture[i]));
           water -= amount;
-          w.moisture[i] += toRoots;
+          w.soakSoil(i, toRoots, share);
           infiltrated += amount;
           const down = amount - toRoots; // root zone full: the rest percolates straight through
           if (down > 0) {
@@ -145,6 +152,12 @@ export class HydrologySolver {
         }
         const e = water < openEvap ? water : openEvap;
         w.water[i] = water - e;
+        if (solute > 0) w.solute[i] = share * (water - e);
+        // Water on the ground mixes into the soaked soil under it, even where none soaks in.
+        if (water > 0) {
+          const into = Math.max(share, w.soakMineral[i]);
+          w.soilMineral[i] += (into - w.soilMineral[i]) * Math.min(1, dt / POREWATER_MIXING);
+        }
         evaporated += e;
       }
     }

@@ -656,6 +656,9 @@ export class Vegetation {
     }
     this.rememberBed();
     this.readSoil();
+    // The soil water starts as rain that has picked up what the soil gives it.
+    this.world.soilMineral.set(this.world.soakMineral);
+    this.readSoil();
     this.updateCover();
   }
 
@@ -710,9 +713,10 @@ export class Vegetation {
       const peat = w.soil.organicDepth(i, PEAT_ORGANIC);
       this.peat[i] = peat;
       const isolated = Math.exp(-peat / PEAT_ISOLATION);
-      this.groundwater.soakMineral[i] = isolated;
+      w.soakMineral[i] = isolated;
       const welling = peat > 0 ? smoothstep(0.1, -0.1, this.groundwater.regionalDepth(i)) * this.groundwater.mineralAt(i) : 1;
-      this.nutrients[i] = Math.max(isolated, welling);
+      // And creek water that has flooded the peat feeds the roots it soaked down to.
+      this.nutrients[i] = Math.max(isolated, welling, w.soilMineral[i]);
     }
   }
 

@@ -1,6 +1,6 @@
 import { BOREAL, Climate, DESERT, SEMI_ARID, TEMPERATE } from "./climate";
 import { fbm, makeNoise2D } from "./noise";
-import { defaultParams } from "./params";
+import { defaultParams, type PerClass } from "./params";
 import { Simulation } from "./simulation";
 import { defaultDesert, generateDesertWash, generateValley, valleyForSeed } from "./terrain";
 import { Timeline } from "./timeline";
@@ -38,8 +38,25 @@ export interface Scenario {
 
 const MAP_SIZE = 256;
 
+/**
+ * What each map's inflow carries in a typical storm (volume fraction of the surge, at
+ * `surgeRef` m³/s, its climate's usual peak), and its mix of sand, silt, clay and organic
+ * matter. Desert flash floods really do run this thick; the others are real loads boosted about
+ * tenfold, so that deposits build within a few seasons of play.
+ */
+const INFLOW_SEDIMENT: Record<MapKind, { total: number; mix: [number, number, number, number]; surgeRef: number }> = {
+  desert: { total: 0.04, mix: [0.55, 0.3, 0.12, 0.03], surgeRef: 3.5 }, // sandy flash floods
+  beaver: { total: 0.004, mix: [0.5, 0.35, 0.08, 0.07], surgeRef: 2.5 }, // mountain snowmelt: sand and silt, leaf litter
+  marsh: { total: 0.012, mix: [0.1, 0.55, 0.28, 0.07], surgeRef: 2.5 }, // a lowland river's silt and clay
+  peatland: { total: 0.0005, mix: [0.05, 0.15, 0.1, 0.7], surgeRef: 1.5 }, // nearly clear, humic detritus
+  creek: { total: 0.01, mix: [0.35, 0.4, 0.18, 0.07], surgeRef: 1 },
+};
+
 export function buildScenario(kind: MapKind, seed: number): Scenario {
   const world = new World(MAP_SIZE, MAP_SIZE, defaultParams());
+  const load = INFLOW_SEDIMENT[kind];
+  world.params.surgeSediment = [...load.mix.map((f) => f * load.total), 0] as PerClass;
+  world.params.surgeRef = load.surgeRef;
   const sim = new Simulation(world);
   const weather = new Weather(world);
   const noise = makeNoise2D(seed + 303);
@@ -213,12 +230,12 @@ function settleWetland(sim: Simulation, L: WetlandLayout): void {
   for (let i = 0; i < w.cells; i++) {
     const b = gw.blockOf(i);
     cells[b]++;
-    if (L.zoneOf(i) === "bog" || L.zoneOf(i) === "drained") bogCells[b]++;
+    if (["bog", "drained", "ditch"].includes(L.zoneOf(i))) bogCells[b]++;
   }
   for (let b = 0; b < gw.mineral.length; b++) gw.mineral[b] = cells[b] > 0 ? 1 - bogCells[b] / cells[b] : 1;
   for (let i = 0; i < w.cells; i++) {
     const level = L.pondLevel(i);
-    if (level > w.soilTop(i)) w.water[i] = level - w.soilTop(i);
+    if (level > w.soilTop(i)) w.addWater(i, level - w.soilTop(i), gw.mineralAt(i));
     // Peat starts moist (not brim-full: the excess would all drain down and flood the lowlands).
     if (w.soil.topFrac(i, 3) > 0.4) w.moisture[i] = 0.7 * w.moistureCapacityAt(i);
   }

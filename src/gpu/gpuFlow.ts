@@ -1,5 +1,5 @@
 import { AXIS_WIDTH, DIAG_WIDTH } from "../sim/flow";
-import type { HydrologySolver } from "../sim/hydrology";
+import { type HydrologySolver, POREWATER_MIXING } from "../sim/hydrology";
 import { ACTIVE_DEPTH, ARMOR_THICKNESS, fillRock } from "../sim/erosion";
 import { COBBLE, GRAIN_CLASSES } from "../sim/params";
 import type { World } from "../sim/world";
@@ -20,6 +20,8 @@ const SOIL_FIELDS = [
   ...Array.from({ length: G }, (_, k) => F.TOP_FRAC + k),
 ];
 /** Per-download tallies, cleared after each download (PEAK through FILLED are contiguous). */
+/** Mineral water and what feeds it, sent up after the slow processes. */
+const MINERAL_FIELDS = [F.SOLUTE, F.SOIL_MINERAL, F.SOAK_MINERAL, F.SEEP_SHARE];
 const TALLY_FIRST = F.PEAK;
 const TALLY_LAST = F.FILLED + G - 1;
 
@@ -210,7 +212,11 @@ export class GpuFlow {
     c.set(w.moisture, F.MOIST * N);
     c.set(w.seepLeft, F.SEEP_LEFT * N);
     c.set(w.seepRate, F.SEEP_RATE * N);
-    for (const field of [...SOIL_FIELDS, F.WATER, F.MOIST, F.SEEP_LEFT, F.SEEP_RATE]) {
+    c.set(w.solute, F.SOLUTE * N);
+    c.set(w.soilMineral, F.SOIL_MINERAL * N);
+    c.set(w.soakMineral, F.SOAK_MINERAL * N);
+    c.set(w.seepShare, F.SEEP_SHARE * N);
+    for (const field of [...SOIL_FIELDS, F.WATER, F.MOIST, F.SEEP_LEFT, F.SEEP_RATE, ...MINERAL_FIELDS]) {
       this.device.queue.writeBuffer(this.cells, field * N * 4, this.mirror, field * N, N);
     }
   }
@@ -229,6 +235,10 @@ export class GpuFlow {
       c[F.VY * N + i] = w.vy[i];
       c[F.SEEP_LEFT * N + i] = w.seepLeft[i];
       c[F.SEEP_RATE * N + i] = w.seepRate[i];
+      c[F.SOLUTE * N + i] = w.solute[i];
+      c[F.SOIL_MINERAL * N + i] = w.soilMineral[i];
+      c[F.SOAK_MINERAL * N + i] = w.soakMineral[i];
+      c[F.SEEP_SHARE * N + i] = w.seepShare[i];
     }
     this.device.queue.writeBuffer(this.cells, 0, c);
     const f = new Float32Array(this.faceCount);
@@ -269,11 +279,11 @@ export class GpuFlow {
         MIN_FACE_DEPTH, AXIS_WIDTH, DIAG_WIDTH, p.manningSoil,
         p.manningRockPores, p.manningWoodPores, w.rainRate, w.pet * p.openWaterEvaporation,
         p.maxDt, p.courant, p.dryDepth, VELOCITY_MIN_DEPTH,
-        MAX_SPEED, w.surge, 0, 0,
+        MAX_SPEED, w.surge, 1 / POREWATER_MIXING, 0,
       ],
       8,
     );
-    f.set([...p.surgeSediment, 0, 0, 0], 28);
+    f.set([...p.surgeSediment.map((_, k) => w.surgeLoad(k)), 0, 0, 0], 28);
     f.set(
       [
         p.waterDensity, p.erodibility, p.plungeErodibility, p.plungeMinDrop,
@@ -361,6 +371,8 @@ export class GpuFlow {
       w.vx[i] = c[F.VX * N + i];
       w.vy[i] = c[F.VY * N + i];
       w.seepLeft[i] = c[F.SEEP_LEFT * N + i];
+      w.solute[i] = c[F.SOLUTE * N + i];
+      w.soilMineral[i] = c[F.SOIL_MINERAL * N + i];
       const r = c[F.RECHARGE * N + i];
       if (r > 0) {
         w.recharge[i] += r;
