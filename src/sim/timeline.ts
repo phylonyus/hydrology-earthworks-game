@@ -1,5 +1,6 @@
 import type { Climate, StormEvent } from "./climate";
 import type { Simulation } from "./simulation";
+import { makeRng } from "./noise";
 import { driftInlet } from "./terrain";
 import type { Weather } from "./weather";
 
@@ -73,7 +74,7 @@ export class Timeline {
 
   /** A storm starts: the flood finds its way in (a drifting inlet moves), then the weather turns. */
   private beginStorm(event: StormEvent): void {
-    if (driftInlet(this.sim.world)) {
+    if (driftInlet(this.sim.world, makeRng(7919 + Math.floor(this.day * 24)))) {
       this.inletMoved = true;
       this.sim.invalidateGpu();
     }

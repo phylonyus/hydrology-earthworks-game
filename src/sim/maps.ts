@@ -53,6 +53,14 @@ const INFLOW_SEDIMENT: Record<MapKind, { total: number; mix: [number, number, nu
 };
 
 export function buildScenario(kind: MapKind, seed: number): Scenario {
+  const sc = buildMap(kind, seed);
+  // The land beyond the open edges keeps the grade the map was made with, whatever the player
+  // digs there later.
+  sc.world.edgeGrades();
+  return sc;
+}
+
+function buildMap(kind: MapKind, seed: number): Scenario {
   const world = new World(MAP_SIZE, MAP_SIZE, defaultParams());
   const load = INFLOW_SEDIMENT[kind];
   world.params.surgeSediment = [...load.mix.map((f) => f * load.total), 0] as PerClass;

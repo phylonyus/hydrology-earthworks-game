@@ -35,13 +35,20 @@ export function inletAcross(world: World, cx: number, halfWidth: number, rate: n
 
 /** How much lower (m) a new way in must be before the flood leaves its old one. */
 export const INLET_SWITCH = 0.1;
+/**
+ * What happens upstream, off the map (a bar shifting, a bank caving in), as a random spread (m)
+ * on how low each way in looks to a given flood.
+ */
+export const INLET_WANDER = 0.15;
 
 /**
  * Before a storm, move a drifting inlet (World.inletDrift) to where the ground along the map edge
  * is lowest: the flood comes down the wash off the map and takes the lowest way in, so as its own
- * deposits build up at one spot it breaks out somewhere lower. Returns true if it moved.
+ * deposits build up at one spot it breaks out somewhere lower. With `rand`, each way in looks a
+ * little higher or lower to each flood (INLET_WANDER), so it also wanders among ways in that are
+ * nearly as low. Returns true if it moved.
  */
-export function driftInlet(world: World): boolean {
+export function driftInlet(world: World, rand?: () => number): boolean {
   const d = world.inletDrift;
   if (!d) return false;
   const inlets = world.sources.filter((s) => s.inlet);
@@ -63,7 +70,7 @@ export function driftInlet(world: World): boolean {
   let best = now;
   let bestZ = lowness(now) - INLET_SWITCH;
   for (let cx = Math.ceil(d.lo); cx <= Math.floor(d.hi); cx++) {
-    const z = lowness(cx);
+    const z = lowness(cx) + (rand ? INLET_WANDER * (2 * rand() - 1) : 0);
     if (z < bestZ) {
       best = cx;
       bestZ = z;
