@@ -60,6 +60,7 @@ export interface OutflowTotals {
  */
 export class FlowSolver {
   private readonly level: Float32Array;
+  private edgeGrade: Float32Array = new Float32Array(0);
   private readonly bed: Float32Array;
   private readonly rockTop: Float32Array;
   private readonly sedDelta: Float32Array;
@@ -120,6 +121,7 @@ export class FlowSolver {
   }
 
   step(dt: number): void {
+    this.edgeGrade = this.world.edgeGrades();
     this.cacheLevels();
     this.updateFaceFluxes(dt);
     this.limitOutflow(dt);
@@ -199,17 +201,22 @@ export class FlowSolver {
     return inertialFlux(q, qBar, hf, (eb - ea) / (Math.SQRT2 * p.dx), n, dt, p.gravity);
   }
 
-  /** Free-outfall boundary face: ghost cell has the same bed and no water. `sign` = +1 if outward is +axis. */
+  /**
+   * Open boundary face: the water runs on off the map at normal depth, down the grade the land
+   * beyond keeps (the ghost cell is this one, lowered by that grade, at the same depth). A free
+   * outfall here would draw the edge cell down to a shallow race that scours to bedrock.
+   * `sign` = +1 if outward is +axis.
+   */
   private boundaryFlux(q: number, i: number, sign: number, dt: number): number {
-    const p = this.world.params;
+    const w = this.world;
+    const p = w.params;
     const hf = this.level[i] - this.bed[i];
     if (hf <= MIN_FACE_DEPTH) return 0;
-    const w = this.world;
     const n =
       this.rockTop[i] === -Infinity
         ? p.manningSoil
         : p.manningRockPores + (p.manningWoodPores - p.manningRockPores) * w.woodShare[i];
-    const slope = (-hf / p.dx) * sign; // water surface drops toward the outside
+    const slope = -this.edgeGrade[i] * sign; // water surface drops toward the outside
     const qn = inertialFlux(q, q, hf, slope, n, dt, p.gravity);
     return qn * sign > 0 ? qn : 0;
   }

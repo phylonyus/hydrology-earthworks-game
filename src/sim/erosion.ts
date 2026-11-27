@@ -1,7 +1,7 @@
 import type { ActiveRegion } from "./active";
 import { AXIS_WIDTH, DIAG_WIDTH } from "./flow";
 import { COBBLE, GRAIN_CLASSES, ORGANIC } from "./params";
-import type { World } from "./world";
+import { INLET_RISE, NO_FLOOR, type World } from "./world";
 
 const G = GRAIN_CLASSES;
 /** Rock thicker than this fully armors the soil below it. */
@@ -108,6 +108,7 @@ export class ErosionSolver {
     const maxChange = p.maxBedChangePerStep * substeps;
     const removed = this.removed;
     const settled = this.settled;
+    w.updateInletFloors();
 
     const { lo, hi } = this.region;
     for (let y = 0; y < H; y++) {
@@ -159,6 +160,8 @@ export class ErosionSolver {
           const plungeResist = 1 - 0.9 * armour(f[COBBLE]);
           let e = (p.erodibility * Math.max(0, tau - tauC) + p.plungeErodibility * plunge * plungeResist) * dt;
           if (e > maxChange) e = maxChange;
+          const floor = w.scourFloor[i];
+          if (floor > NO_FLOOR) e = Math.min(e, Math.max(0, w.ground(i) - floor));
           if (e > 0) {
             removed.fill(0);
             // Stones the flow can't shift stay behind as the soil around them washes out.
@@ -169,7 +172,10 @@ export class ErosionSolver {
 
         // --- Deposition ---
         // Turbulence keeps grains suspended: deposition falls off with shear, and stops in active plunge pools.
-        if (plunge > 0 || load === 0) {
+        // Nor does it settle where the inlet pours in once that ground is up with the land just
+        // past it: what the flood brings in is carried on (World.updateInletFloors).
+        const floored = w.scourFloor[i] > NO_FLOOR && w.ground(i) >= w.scourFloor[i] + INLET_RISE;
+        if (plunge > 0 || load === 0 || floored) {
           w.bedChange[i] -= eroded;
           continue;
         }

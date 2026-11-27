@@ -61,6 +61,17 @@ const CASES: Case[] = [
     tolerance: { maxDiff: 5e-3, totalRel: 2e-3 },
   },
   {
+    name: "pond spilling off the map through a notch in an edge ridge",
+    build: () => {
+      const w = makeWorld(20, 40, (x, y) => 0.005 * (40 - y) + (y < 37 ? 0 : Math.abs(x - 10) <= 1 ? 0.1 : 0.3));
+      w.openEdges.south = true;
+      w.sources = [8, 9, 10, 11, 12].map((x) => ({ x, y: 2, rate: 0.1 }));
+      return w;
+    },
+    substeps: 800,
+    tolerance: { maxDiff: 5e-3, totalRel: 2e-3 },
+  },
+  {
     name: "porous rock dam ponding and leaking",
     build: () => {
       const w = makeWorld(12, 60, (_x, y) => 0.01 * (60 - y));
@@ -149,6 +160,20 @@ const CASES: Case[] = [
       const w = makeWorld(20, 60, (x, y) => (y < 20 ? 0.03 * (20 - y) : 0) + 0.02 * Math.abs(x - 9.5), [0.4, 0.4, 0.2, 0, 0], 3);
       w.sources = Array.from({ length: 6 }, (_, k) => ({ x: 7 + k, y: 1, rate: 0, inlet: true, share: 1 / 6 }));
       w.surge = 0.6;
+      return w;
+    },
+    substeps: 800,
+    tolerance: { maxDiff: 0.01, totalRel: 0.005 },
+    erosion: { maxSoilDiff: 0.005 },
+  },
+  {
+    name: "erosion: a big clear surge scouring below the inlet, not into it",
+    build: () => {
+      const w = makeWorld(40, 40, (x, y) => 0.01 * (40 - y) + 0.01 * Math.abs(x - 20), [0.6, 0.3, 0.1, 0, 0], 4);
+      w.openEdges.south = true;
+      w.sources = Array.from({ length: 9 }, (_, k) => ({ x: 16 + k, y: 1, rate: 0, inlet: true, share: 1 / 9 }));
+      w.params.surgeSediment = [0, 0, 0, 0, 0];
+      w.surge = 10;
       return w;
     },
     substeps: 800,

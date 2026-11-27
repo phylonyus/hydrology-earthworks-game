@@ -1,4 +1,5 @@
 import { ARMOR_FULL, ARMOR_START } from "../sim/erosion";
+import { INLET_RISE } from "../sim/world";
 /**
  * WGSL compute kernels for the wet clock: a GPU port of HydrologySolver.step (surface exchange),
  * FlowSolver (local inertial flow on axis faces and diagonals, outflow limiting, sediment
@@ -44,8 +45,10 @@ export const F = {
   SOIL_MINERAL: 47, // mineral share of the root-zone water
   SOAK_MINERAL: 48, // what water picks up soaking in here
   SEEP_SHARE: 49, // mineral share of the held-back seepage
+  EDGE_GRADE: 50, // fall of the land beyond an open edge cell (World.edgeGrades)
+  SCOUR_REF: 51, // 1 + the cell whose ground (with its two neighbours across) floors the scour here (World.scourRef)
 } as const;
-export const CELL_FIELDS = 50;
+export const CELL_FIELDS = 52;
 
 /** Indices into the state buffer (u32 words). */
 export const S = {
@@ -99,6 +102,16 @@ fn surgeSed(k: u32) -> f32 { return P.surgeSed[k / 4u][k % 4u]; }
 fn tauCrit(k: u32) -> f32 { return P.criticalShear[k / 4u][k % 4u]; }
 fn settling(k: u32) -> f32 { return P.settling[k / 4u][k % 4u]; }
 fn ground(i: u32) -> f32 { return cf(${F.BED}u, i) + cf(${F.ROCK}u, i); }
+
+/** Mean ground of cell r and its neighbours across the row (World.updateInletFloors). */
+fn scourFloor(r: u32) -> f32 {
+  let x = r % P.W;
+  var sum = ground(r);
+  var n = 1.0;
+  if (x > 0u) { sum += ground(r - 1u); n += 1.0; }
+  if (x + 1u < P.W) { sum += ground(r + 1u); n += 1.0; }
+  return sum / n;
+}
 
 // Face layout: qx ((W+1)·H), qy (W·(H+1)), qse (N), qsw (N); facesPrev holds the previous step's.
 fn qxBase() -> u32 { return 0u; }
@@ -183,12 +196,13 @@ fn diagFlux(q: f32, qBar: f32, a: u32, b: u32, c1: u32, c2: u32) -> f32 {
   return inertialFlux(q, qBar, hf, (eb - ea) / (1.41421356 * P.dx), n, dt());
 }
 
+// Water leaves at normal depth down the grade of the land beyond the edge (FlowSolver.boundaryFlux).
 fn boundaryFlux(q: f32, i: u32, sign: f32) -> f32 {
   let hf = cf(${F.LEVEL}u, i) - cf(${F.BED}u, i);
   if (hf <= P.minFace) { return 0.0; }
   var n = P.manningSoil;
   if (rockTop(i) > NO_ROCK) { n = P.rockPoreN + (P.woodPoreN - P.rockPoreN) * cf(${F.WOOD}u, i); }
-  let slope = (-hf / P.dx) * sign;
+  let slope = -cf(${F.EDGE_GRADE}u, i) * sign;
   let qn = inertialFlux(q, q, hf, slope, n, dt());
   return select(0.0, qn, qn * sign > 0.0);
 }
@@ -673,6 +687,9 @@ fn erode(@builtin(global_invocation_id) id: vec3<u32>) {
     let resist = 1.0 - 0.9 * arm;
     var e = (P.erodibility * max(0.0, tau - tauC) + P.plungeErodibility * plungeP * resist) * stepDt;
     e = min(min(e, P.maxChange), soil);
+    // The inlet scours no deeper than the ground just downstream (World.updateInletFloors).
+    let scourAt = u32(cf(${F.SCOUR_REF}u, i) + 0.5);
+    if (scourAt > 0u) { e = min(e, max(0.0, ground(i) - scourFloor(scourAt - 1u))); }
     let moveStones = tau > tauCrit(${C}u);
     if (!moveStones && fines <= 1e-6) { e = 0.0; }
     if (e > 0.0) {
@@ -702,7 +719,10 @@ fn erode(@builtin(global_invocation_id) id: vec3<u32>) {
     }
   }
 
-  if (plungeP > 0.0 || load == 0.0) {
+  // Nor where the inlet pours in, once that ground is up with the land just past it.
+  let floorAt = u32(cf(${F.SCOUR_REF}u, i) + 0.5);
+  let floored = floorAt > 0u && ground(i) >= scourFloor(floorAt - 1u) + ${INLET_RISE};
+  if (plungeP > 0.0 || load == 0.0 || floored) {
     setCf(${F.BED_CHANGE}u, i, cf(${F.BED_CHANGE}u, i) - eroded);
     return;
   }

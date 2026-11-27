@@ -75,7 +75,8 @@ export class EditHistory {
       });
       this.vegetation.litter[i] = cell.litter;
     }
-    w.sources = s.sources;
+    // The player's springs go back as they were; the map's inlet stays where the floods took it.
+    w.sources = [...s.sources.filter((x) => !x.inlet), ...w.sources.filter((x) => x.inlet)];
     this.vegetation.updateCover();
     return true;
   }

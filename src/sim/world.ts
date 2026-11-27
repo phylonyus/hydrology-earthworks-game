@@ -20,6 +20,24 @@ export interface WaterSource {
   share?: number;
 }
 
+/** Bounds on the grade water leaving the map runs on at (m/m). */
+export const MIN_EDGE_GRADE = 0.002;
+export const MAX_EDGE_GRADE = 0.05;
+/** World.scourFloor where the bed may scour freely. */
+export const NO_FLOOR = -1e30;
+/** Rows below an inlet, and cells either side of it, where the inflow can't scour a pit (World.updateInletFloors). */
+export const INLET_ENTRY = 2;
+export const INLET_MARGIN = 2;
+/** How far above that ground (m) the inlet's entry can build while the water runs. */
+export const INLET_RISE = 0.1;
+
+/** The range of row-1 positions an inlet's centre may move across, and its half width (cells). */
+export interface InletDrift {
+  lo: number;
+  hi: number;
+  halfWidth: number;
+}
+
 /**
  * All per-cell simulation state. Plain typed arrays, row-major (i = y * width + x).
  * Elevations are absolute (m). Ground surface = bedrock + soil + rock.
@@ -101,7 +119,23 @@ export class World {
   readonly seepShare: Float32Array;
 
   openEdges: OpenEdges = { north: false, south: true, west: false, east: false };
+  /**
+   * Fall of the land beyond each open edge cell (m/m), where water leaving the map runs on at
+   * normal depth. Fixed from the terrain the first time it's asked for: the off-map base level
+   * doesn't move when the player digs at the edge. See {@link edgeGrades}.
+   */
+  private edgeGrade: Float32Array | null = null;
+  /**
+   * Lowest the bed may scour to (m), at the inlet cells and the strip of ground behind them to
+   * the map edge; NO_FLOOR elsewhere. See {@link updateInletFloors}.
+   */
+  readonly scourFloor: Float32Array;
+  /** For those cells, 1 + the index of the cell just downstream of the inlet whose ground sets it (0 elsewhere). */
+  readonly scourRef: Float32Array;
+  private floored: number[] = [];
   sources: WaterSource[] = [];
+  /** Where the inlet may wander between storms (a desert wash's flood finds the lowest way in); null keeps it put. */
+  inletDrift: InletDrift | null = null;
   /** Rainfall intensity (m/s). */
   rainRate = 0;
   /** Storm surge discharge added at inlet sources (m³/s). */
@@ -128,6 +162,8 @@ export class World {
     this.vx = new Float32Array(n);
     this.vy = new Float32Array(n);
     this.sediment = new Float32Array(n * GRAIN_CLASSES);
+    this.scourFloor = new Float32Array(n).fill(NO_FLOOR);
+    this.scourRef = new Float32Array(n);
     this.solute = new Float32Array(n);
     this.moisture = new Float32Array(n);
     this.soilMineral = new Float32Array(n).fill(1);
@@ -191,6 +227,86 @@ export class World {
   }
 
   /** Solid ground surface including rock. */
+  /**
+   * Per cell, the grade the land keeps beyond the map edge (0 off the edges). The local outward
+   * fall of the ground, smoothed along the edge, but never less than the map's overall fall
+   * toward that edge (far side to this one): off the map the valley carries on, even past a
+   * ridge at its rim.
+   */
+  edgeGrades(): Float32Array {
+    if (this.edgeGrade) return this.edgeGrade;
+    const g = new Float32Array(this.cells);
+    const W = this.width;
+    const H = this.height;
+    const dx = this.params.dx;
+    const SMOOTH = 2;
+    const side = (len: number, span: number, at: (s: number, d: number) => number) => {
+      // Overall fall toward the edge: the far side's mean ground against this edge's.
+      let far = 0;
+      let edge = 0;
+      for (let s = 0; s < len; s++) {
+        far += this.ground(at(s, span - 1));
+        edge += this.ground(at(s, 0));
+      }
+      const regional = (far - edge) / len / ((span - 1) * dx);
+      for (let s = 0; s < len; s++) {
+        let fall = 0;
+        let n = 0;
+        for (let t = Math.max(0, s - SMOOTH); t <= Math.min(len - 1, s + SMOOTH); t++, n++) {
+          fall += (this.ground(at(t, 2)) - this.ground(at(t, 0))) / (2 * dx);
+        }
+        const grade = Math.min(MAX_EDGE_GRADE, Math.max(MIN_EDGE_GRADE, fall / n, regional));
+        const i = at(s, 0);
+        g[i] = Math.max(g[i], grade);
+      }
+    };
+    const o = this.openEdges;
+    if (o.north) side(W, H, (s, d) => d * W + s);
+    if (o.south) side(W, H, (s, d) => (H - 1 - d) * W + s);
+    if (o.west) side(H, W, (s, d) => s * W + d);
+    if (o.east) side(H, W, (s, d) => s * W + W - 1 - d);
+    this.edgeGrade = g;
+    return g;
+  }
+
+  /**
+   * The inlet stands for a channel coming in from off the map, in step with the bed below it.
+   * Where it pours in (its cells, a margin either side, from the map edge to INLET_ENTRY rows
+   * below it) the bed scours no deeper than the ground just past that entry: the inflow never
+   * drills a pit for itself while the land around builds up. Nor does it build more than
+   * INLET_RISE above that ground while the water runs (the erosion solver carries the load on),
+   * so it rises with the fan below it instead of choking on its own sand. An incision cutting
+   * up the valley still lowers it.
+   */
+  updateInletFloors(): void {
+    for (const i of this.floored) {
+      this.scourFloor[i] = NO_FLOOR;
+      this.scourRef[i] = 0;
+    }
+    this.floored = [];
+    const W = this.width;
+    for (const s of this.sources) {
+      if (!s.inlet) continue;
+      const below = s.y + INLET_ENTRY + 1;
+      if (below >= this.height) continue;
+      for (let x = Math.max(0, s.x - INLET_MARGIN); x <= Math.min(W - 1, s.x + INLET_MARGIN); x++) {
+        // The floor is the ground just past the entry (with its neighbours across, as on the GPU).
+        const r = below * W + x;
+        let sum = this.ground(r);
+        let n = 1;
+        if (x > 0) (sum += this.ground(r - 1)), n++;
+        if (x < W - 1) (sum += this.ground(r + 1)), n++;
+        for (let y = 0; y < below; y++) {
+          const i = y * W + x;
+          if (this.scourRef[i] !== 0) continue; // already floored from a neighbouring inlet cell
+          this.scourFloor[i] = sum / n;
+          this.scourRef[i] = 1 + r;
+          this.floored.push(i);
+        }
+      }
+    }
+  }
+
   ground(i: number): number {
     return this.bedrock[i] + this.soil.total[i] + this.rock[i];
   }

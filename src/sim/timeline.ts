@@ -1,5 +1,6 @@
 import type { Climate, StormEvent } from "./climate";
 import type { Simulation } from "./simulation";
+import { driftInlet } from "./terrain";
 import type { Weather } from "./weather";
 
 const DAY = 86400;
@@ -42,6 +43,8 @@ export class Timeline {
   skipping = false;
   private next: { day: number; event: StormEvent };
   private sinceStorm = 0;
+  /** The inlet moved since this was last cleared (the springs' markers should follow). */
+  inletMoved = false;
   /** Dry-spell time owed but not yet simulated: dry mode steps in whole days (s). */
   private dryOwed = 0;
 
@@ -68,9 +71,18 @@ export class Timeline {
     return Math.max(0, this.next.day - this.day);
   }
 
+  /** A storm starts: the flood finds its way in (a drifting inlet moves), then the weather turns. */
+  private beginStorm(event: StormEvent): void {
+    if (driftInlet(this.sim.world)) {
+      this.inletMoved = true;
+      this.sim.invalidateGpu();
+    }
+    this.weather.startStorm(event);
+  }
+
   /** Start a storm now (the player's storm button), or the given event. */
   startStorm(event: StormEvent = this.climate.regime.bigStorm): void {
-    this.weather.startStorm(event);
+    this.beginStorm(event);
     this.mode = "wet";
     this.sinceStorm = 0;
     this.skipping = false;
@@ -121,7 +133,7 @@ export class Timeline {
     while (out.seconds < seconds && performance.now() - start < budgetMs) {
       if (this.next.day <= this.day) {
         // A storm comes due even while water is still flowing (e.g. a perennial creek).
-        this.weather.startStorm(this.next.event);
+        this.beginStorm(this.next.event);
         this.next = this.climate.nextEventAfter(this.day);
         this.sinceStorm = 0;
         out.wetStarted = true;
@@ -145,7 +157,7 @@ export class Timeline {
   async advanceWetGpu(seconds: number): Promise<Advance> {
     const out: Advance = { seconds: 0, wetStarted: false, wetEnded: false };
     if (this.next.day <= this.day) {
-      this.weather.startStorm(this.next.event);
+      this.beginStorm(this.next.event);
       this.next = this.climate.nextEventAfter(this.day);
       this.sinceStorm = 0;
       out.wetStarted = true;

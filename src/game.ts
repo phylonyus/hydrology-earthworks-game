@@ -423,6 +423,11 @@ export class Game implements GameActions {
 
   private onWetStart(): void {
     this.paused = false;
+    const t = this.session.timeline;
+    if (t.inletMoved) {
+      t.inletMoved = false;
+      this.session.markers.updateSprings();
+    }
     if (this.speed > WET_SPEED_CAP) this.speed = WET_SPEED_CAP;
     this.controls.showBanner(this.session.kind === "desert" ? "Flash flood! Here comes the water." : "Storm!", 4);
     this.controls.sync();

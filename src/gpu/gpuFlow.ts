@@ -216,7 +216,8 @@ export class GpuFlow {
     c.set(w.soilMineral, F.SOIL_MINERAL * N);
     c.set(w.soakMineral, F.SOAK_MINERAL * N);
     c.set(w.seepShare, F.SEEP_SHARE * N);
-    for (const field of [...SOIL_FIELDS, F.WATER, F.MOIST, F.SEEP_LEFT, F.SEEP_RATE, ...MINERAL_FIELDS]) {
+    c.set(w.edgeGrades(), F.EDGE_GRADE * N);
+    for (const field of [...SOIL_FIELDS, F.WATER, F.MOIST, F.SEEP_LEFT, F.SEEP_RATE, ...MINERAL_FIELDS, F.EDGE_GRADE]) {
       this.device.queue.writeBuffer(this.cells, field * N * 4, this.mirror, field * N, N);
     }
   }
@@ -240,6 +241,7 @@ export class GpuFlow {
       c[F.SOAK_MINERAL * N + i] = w.soakMineral[i];
       c[F.SEEP_SHARE * N + i] = w.seepShare[i];
     }
+    c.set(w.edgeGrades(), F.EDGE_GRADE * N);
     this.device.queue.writeBuffer(this.cells, 0, c);
     const f = new Float32Array(this.faceCount);
     f.set(w.qx, 0);
@@ -302,6 +304,10 @@ export class GpuFlow {
     this.writeParams();
     const w = this.world;
     const N = w.cells;
+    // Which cells the inlet's scour floors hang on (they follow that ground as it changes).
+    w.updateInletFloors();
+    this.mirror.set(w.scourRef, F.SCOUR_REF * N);
+    this.device.queue.writeBuffer(this.cells, F.SCOUR_REF * N * 4, this.mirror, F.SCOUR_REF * N, N);
     const enc = this.device.createCommandEncoder();
     const groups = (n: number) => Math.ceil(n / WORKGROUP);
     const W1 = w.width + 1;

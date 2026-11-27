@@ -291,3 +291,36 @@ describe("erosion and deposition", () => {
     });
   });
 });
+
+describe("open map edges", () => {
+  // Water leaves at normal depth down the grade of the land beyond, not as a free outfall that
+  // drills the edge cell to bedrock.
+  it("an outlet channel scours no faster at the map edge than just upstream", { timeout: 120_000 }, () => {
+    const W = 20;
+    const H = 60;
+    const w = makeWorld(W, H, (x, y) => 0.002 * (H - y) + 0.02 * Math.abs(x - 10), {}, [0.6, 0.3, 0.1, 0, 0], 4);
+    w.openEdges = { north: false, south: true, west: false, east: false };
+    w.sources = [8, 9, 10, 11, 12].map((x) => ({ x, y: 2, rate: 0.3 }));
+    const z0 = Float32Array.from({ length: w.cells }, (_, i) => w.ground(i));
+    new Simulation(w).advance(3600);
+    const drop = (y: number) => z0[w.index(10, y)] - w.ground(w.index(10, y));
+    process.stderr.write(`edge ${drop(H - 1).toFixed(3)} m, 10 rows up ${drop(H - 11).toFixed(3)} m\n`);
+    expect(drop(H - 11)).toBeGreaterThan(0.005); // the reach is scouring
+    expect(drop(H - 1)).toBeLessThan(1.5 * drop(H - 11));
+  });
+
+  it("a new outlet spilling over a ridge at the map edge still cuts itself down", { timeout: 120_000 }, () => {
+    const W = 20;
+    const H = 40;
+    // A ridge along the open south edge with a low notch: the water ponds behind it and spills.
+    const ridge = (x: number, y: number) => (y < H - 3 ? 0 : Math.abs(x - 10) <= 1 ? 0.1 : 0.3);
+    const w = makeWorld(W, H, (x, y) => 0.005 * (H - y) + ridge(x, y), {}, [0.6, 0.3, 0.1, 0, 0], 4);
+    w.openEdges = { north: false, south: true, west: false, east: false };
+    w.sources = [8, 9, 10, 11, 12].map((x) => ({ x, y: 2, rate: 0.1 }));
+    const notch = w.index(10, H - 1);
+    const z0 = w.ground(notch);
+    new Simulation(w).advance(3600);
+    process.stderr.write(`notch cut ${(z0 - w.ground(notch)).toFixed(3)} m\n`);
+    expect(z0 - w.ground(notch)).toBeGreaterThan(0.05);
+  });
+});

@@ -33,6 +33,48 @@ export function inletAcross(world: World, cx: number, halfWidth: number, rate: n
   return cells.map(({ x, w }) => ({ x, y: 1, rate: (rate * w) / total, inlet: true, share: w / total }));
 }
 
+/** How much lower (m) a new way in must be before the flood leaves its old one. */
+export const INLET_SWITCH = 0.1;
+
+/**
+ * Before a storm, move a drifting inlet (World.inletDrift) to where the ground along the map edge
+ * is lowest: the flood comes down the wash off the map and takes the lowest way in, so as its own
+ * deposits build up at one spot it breaks out somewhere lower. Returns true if it moved.
+ */
+export function driftInlet(world: World): boolean {
+  const d = world.inletDrift;
+  if (!d) return false;
+  const inlets = world.sources.filter((s) => s.inlet);
+  if (inlets.length === 0) return false;
+  const W = world.width;
+  // Mean ground across the inlet's width, over the first rows it pours onto.
+  const lowness = (cx: number) => {
+    let sum = 0;
+    let n = 0;
+    for (let x = Math.ceil(cx - d.halfWidth); x <= Math.floor(cx + d.halfWidth); x++) {
+      if (x < 0 || x >= W) continue;
+      for (let y = 1; y <= 3; y++, n++) sum += world.ground(y * W + x);
+    }
+    return n > 0 ? sum / n : Infinity;
+  };
+  const weight = (s: WaterSource) => s.share ?? 1;
+  const total = inlets.reduce((a, s) => a + weight(s), 0);
+  const now = inlets.reduce((a, s) => a + s.x * weight(s), 0) / total;
+  let best = now;
+  let bestZ = lowness(now) - INLET_SWITCH;
+  for (let cx = Math.ceil(d.lo); cx <= Math.floor(d.hi); cx++) {
+    const z = lowness(cx);
+    if (z < bestZ) {
+      best = cx;
+      bestZ = z;
+    }
+  }
+  if (best === now) return false;
+  const rate = inlets.reduce((a, s) => a + s.rate, 0);
+  world.sources = [...world.sources.filter((s) => !s.inlet), ...inletAcross(world, best, d.halfWidth, rate)];
+  return true;
+}
+
 export interface ValleyOptions {
   seed: number;
   /** Elevation drop from upstream (north) to downstream (south) edge (m). */
@@ -276,5 +318,7 @@ export function generateDesertWash(world: World, opts: DesertOptions = defaultDe
 
   world.openEdges = { north: false, south: true, west: false, east: false };
   world.sources = inletAcross(world, axis(1), 0.8 * halfWidth(1), 0);
+  // Upstream, off the map, the flood has the whole wash and its banks to choose from.
+  world.inletDrift = { lo: axis(1) - 2 * halfWidth(1), hi: axis(1) + 2 * halfWidth(1), halfWidth: 0.8 * halfWidth(1) };
   return { axis, plain };
 }
