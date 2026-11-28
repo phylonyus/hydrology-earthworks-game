@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dropRock, ROCK_PARCEL } from "../src/sim/edits";
+import { dropRock, pickPourCell, ROCK_PARCEL } from "../src/sim/edits";
 import { makeRng } from "../src/sim/noise";
 import { makeWorld } from "./helpers";
 
@@ -40,5 +40,29 @@ describe("poured rock", () => {
     let inPool = 0;
     for (let y = 11; y <= 13; y++) for (let x = 0; x < 20; x++) inPool += w.rock[w.index(x, y)];
     expect(inPool).toBeGreaterThan(0.5 * 41 * ROCK_PARCEL);
+  });
+
+  /** Pour `n` rocks from a brush of `radius` at (cx, cy), each landing before the next. */
+  const pour = (w: ReturnType<typeof makeWorld>, cx: number, cy: number, radius: number, n: number, seed: number) => {
+    const rand = makeRng(seed);
+    for (let k = 0; k < n; k++) dropRock(w, pickPourCell(w, cx, cy, radius, () => 0, rand), rand);
+  };
+
+  it("from a wide brush, fills a channel's low spots first: an even course, one rock deep", () => {
+    // A V-shaped channel running north-south (x = 20 its middle), sides at 4%.
+    const w = makeWorld(41, 30, (x) => 0.04 * Math.abs(x - 20));
+    pour(w, 20, 15, 6, 60, 5);
+    // 60 rocks over a brush of ~110 cells: scattered at random, some cells would get two or
+    // three; poured onto the lowest ground, the low middle fills one rock deep first.
+    expect(Math.max(...w.rock)).toBeLessThanOrEqual(ROCK_PARCEL * 1.01);
+    let middle = 0;
+    for (let y = 10; y <= 20; y++) if (w.rock[w.index(20, y)] > 0 || w.rock[w.index(19, y)] > 0) middle++;
+    expect(middle).toBeGreaterThanOrEqual(9);
+  });
+
+  it("from a narrow brush, still stacks up into a tall pile", () => {
+    const w = makeWorld(41, 41, () => 0);
+    pour(w, 20, 20, 0.5, 120, 9);
+    expect(w.ground(w.index(20, 20))).toBeGreaterThan(0.5);
   });
 });

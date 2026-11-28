@@ -3,7 +3,7 @@ import type { Markers } from "../render/markers";
 import type { PlantView } from "../render/plantView";
 import { type Pick, pickTerrain } from "../render/picking";
 import { type FallingRocksView, type FlyingRock, flightTime } from "../render/fallingRocks";
-import { dig, dropRock, fill, forEachInBrush, plant, rockPath, smooth, toggleSource } from "../sim/edits";
+import { dig, dropRock, fill, forEachInBrush, pickPourCell, plant, rockPath, smooth, toggleSource } from "../sim/edits";
 import type { EditHistory } from "../sim/history";
 import type { Vegetation } from "../sim/vegetation";
 import type { World } from "../sim/world";
@@ -187,16 +187,23 @@ export class ToolController {
     this.target().history.end();
   }
 
-  /** Release rocks from the cursor at the pour rate, scattered within `radius`. */
+  /** Release rocks from the cursor at the pour rate, onto the lowest ground within `radius`. */
   private pour(t: ToolTarget, h: Pick, radius: number, dt: number, wood: boolean): void {
     const w = t.world;
     this.pourDebt += ROCKS_PER_SECOND * dt;
+    if (this.pourDebt < 1) return;
+    // Rocks still in the air count toward where they'll land.
+    const pending = new Map<number, number>();
+    for (const r of this.flying) {
+      const end = r.path[r.path.length - 1];
+      pending.set(end, (pending.get(end) ?? 0) + 1);
+    }
     for (; this.pourDebt >= 1; this.pourDebt--) {
-      const a = Math.random() * Math.PI * 2;
-      const r = radius * Math.sqrt(Math.random());
-      const x = Math.min(w.width - 1, Math.max(0, Math.round(h.x + Math.cos(a) * r)));
-      const y = Math.min(w.height - 1, Math.max(0, Math.round(h.y + Math.sin(a) * r)));
-      this.flying.push({ path: rockPath(w, y * w.width + x, Math.random, wood), age: 0, seed: Math.random(), wood });
+      const start = pickPourCell(w, h.x, h.y, radius, (i) => pending.get(i) ?? 0);
+      const path = rockPath(w, start, Math.random, wood);
+      const end = path[path.length - 1];
+      pending.set(end, (pending.get(end) ?? 0) + 1);
+      this.flying.push({ path, age: 0, seed: Math.random(), wood });
     }
   }
 

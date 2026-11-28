@@ -105,6 +105,37 @@ export function rockPath(world: World, start: number, rand: () => number = Math.
 }
 
 /**
+ * Where the next rock poured from a brush at (cx, cy) lands: at random among the lowest cells
+ * within `radius`, counting `pending(i)` rocks already on their way to each. A narrow brush
+ * still stacks rocks up; a wide one fills its low spots first, so it lays an even, low course.
+ */
+export function pickPourCell(
+  world: World,
+  cx: number,
+  cy: number,
+  radius: number,
+  pending: (i: number) => number,
+  rand: () => number = Math.random,
+): number {
+  const cells: number[] = [];
+  const height: number[] = [];
+  let low = Infinity;
+  forEachInBrush(world, cx, cy, radius, (i) => {
+    const h = world.ground(i) + pending(i) * ROCK_PARCEL;
+    cells.push(i);
+    height.push(h);
+    low = Math.min(low, h);
+  });
+  if (cells.length === 0) {
+    const x = Math.min(world.width - 1, Math.max(0, Math.round(cx)));
+    const y = Math.min(world.height - 1, Math.max(0, Math.round(cy)));
+    return y * world.width + x;
+  }
+  const lowest = cells.filter((_, k) => height[k] <= low + ROCK_PARCEL * 0.5);
+  return lowest[Math.min(lowest.length - 1, Math.floor(rand() * lowest.length))];
+}
+
+/**
  * Drop one rock on cell `start`: it tumbles downhill (see `rockPath`) and joins the rock layer
  * where it stops. `beforeRest` sees the resting cell before it changes (for undo). Returns the path.
  */
