@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Beavers } from "../src/sim/beavers";
+import { Beavers, INLET_KEEPOUT } from "../src/sim/beavers";
 import { Simulation } from "../src/sim/simulation";
 import { expectedAt, spotAt, TREE_SALT } from "../src/sim/stands";
 import { TREE, WILLOW } from "../src/sim/vegetation";
@@ -180,5 +180,60 @@ describe("Beavers", () => {
     }
     expect(changes).toBeGreaterThan(0);
     expect(changes).toBeLessThanOrEqual(6);
+  });
+
+  /** Ponds kept topped up in rectangular pits (x0, y0, x1, y1, exclusive), trees in a band beside each. */
+  const pits = (
+    W: number,
+    H: number,
+    list: Array<[number, number, number, number]>,
+    setup?: (w: ReturnType<typeof makeWorld>) => void,
+    rim: (x: number, y: number) => number = () => 10,
+  ) => {
+    const inAny = (x: number, y: number) => list.some(([x0, y0, x1, y1]) => x >= x0 && x < x1 && y >= y0 && y < y1);
+    const w = makeWorld(W, H, (x, y) => (inAny(x, y) ? 9.2 : rim(x, y)), {}, [0.5, 0.35, 0.15, 0, 0], 3);
+    setup?.(w);
+    const sim = new Simulation(w);
+    w.pet = 0;
+    sim.vegetation.initialise((k, i) => {
+      const x = i % W;
+      const y = Math.floor(i / W);
+      return k === TREE && !inAny(x, y) && list.some(([x0, y0, x1, y1]) => x >= x0 && x < x1 && y >= y0 - 6 && y < y1 + 6) ? 6 : 0;
+    });
+    const beavers = new Beavers(w, sim.vegetation, () => 0);
+    for (let d = 0; d < 80; d++) {
+      for (let i = 0; i < w.cells; i++) if (inAny(i % W, Math.floor(i / W))) w.water[i] = Math.max(w.water[i], 9.9 - w.soilTop(i));
+      beavers.step(DAY, sim.epoch);
+    }
+    return { w, beavers };
+  };
+
+  it("keep their dams and lodges off the map's edge", () => {
+    // A pond in a pit running right up to the south edge, its rim lowest at the edge: a notch in
+    // its side in the last row.
+    const { w, beavers } = pits(60, 60, [[20, 30, 40, 60]], undefined, (x, y) => (x === 19 && y === 59 ? 9.95 : 10));
+    expect(beavers.colonies).toHaveLength(1);
+    const c = beavers.colonies[0];
+    expect(c.dam.length).toBeGreaterThan(0);
+    for (const j of [...c.dam, c.lodge]) expect(Math.floor(j / w.width)).toBeLessThan(w.height - 3);
+  });
+
+  it("don't settle close to where the river flows onto the map", () => {
+    // The whole pit lies within the keep-out (its far corner 10 across and 22 down from the inlet).
+    const { beavers } = pits(60, 60, [[20, 8, 40, 24]], (w) => {
+      w.sources = [{ x: 30, y: 1, rate: 0, inlet: true, share: 1 }];
+    });
+    expect(Math.hypot(10, 22)).toBeLessThan(INLET_KEEPOUT);
+    expect(beavers.colonies).toHaveLength(0);
+  });
+
+  it("settle the pond nearest the outlet first, of two alike", () => {
+    // Inlet at the north edge, outlet the south edge; two identical ponds up and down the valley.
+    const { w, beavers } = pits(60, 160, [[20, 40, 40, 60], [20, 110, 40, 130]], (w) => {
+      w.openEdges.south = true;
+      w.sources = [{ x: 30, y: 1, rate: 0, inlet: true, share: 1 }];
+    });
+    expect(beavers.colonies.length).toBeGreaterThan(0);
+    expect(Math.floor(beavers.colonies[0].pond / w.width)).toBeGreaterThan(100);
   });
 });

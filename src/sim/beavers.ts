@@ -22,6 +22,10 @@ const ARRIVAL_PER_DAY = 0.03;
 /** Colonies keep at least this far apart (cells). */
 const TERRITORY = 50;
 const MAX_COLONIES = 4;
+/** Beavers don't settle or build within this many cells of where the map's river flows in. */
+export const INLET_KEEPOUT = 30;
+/** ...nor within this many cells of the map's edge (they'd be shoring up the player's edge works). */
+export const EDGE_MARGIN = 3;
 /** Woody biomass a beaver cuts per day (kg): bark and twigs to eat, branches to build with. */
 const CUT_PER_BEAVER = 6;
 /** Shares of what is cut: eaten, built into the dam, left lying as litter. */
@@ -255,7 +259,7 @@ export class Beavers {
     let bestScore = 0;
     let mapped = false;
     for (let i = 0; i < w.cells; i++) {
-      if (this.wetTime[i] < PERMANENT || w.surfaceDepth(i) < LODGE_DEPTH) continue;
+      if (this.wetTime[i] < PERMANENT || w.surfaceDepth(i) < LODGE_DEPTH || !this.buildable(i)) continue;
       if (!mapped) {
         this.mapFood();
         mapped = true;
@@ -264,7 +268,8 @@ export class Beavers {
       const x = i % w.width;
       const y = (i - x) / w.width;
       if (this.colonies.some((c) => Math.hypot((c.pond % w.width) - x, Math.floor(c.pond / w.width) - y) < TERRITORY)) continue;
-      const score = this.food[i] * w.surfaceDepth(i);
+      // Beavers spread up a valley from below, so the ponds nearest the outlet fill first.
+      const score = this.food[i] * w.surfaceDepth(i) * this.downstream(x, y);
       if (score > bestScore) {
         bestScore = score;
         best = i;
@@ -274,6 +279,35 @@ export class Beavers {
     const { lodge, pond } = this.buildLodge(best);
     this.colonies.push({ pond, lodge, size: 2 + Math.floor(this.rand() * 3), hardship: 0, age: 0, wood: 0, stock: 0, dam: [], damBase: [], damAxis: [1, 0], damFlow: [0, 1], leaking: true, night: 0 });
     this.events.push("🦫 A family of beavers has moved into your pond! They'll cut willows and build their own dam.");
+  }
+
+  /** Beavers may build on cell i: away from the map's edge and from where its river flows in. */
+  private buildable(i: number): boolean {
+    const w = this.world;
+    const W = w.width;
+    const x = i % W;
+    const y = (i - x) / W;
+    if (x < EDGE_MARGIN || y < EDGE_MARGIN || x >= W - EDGE_MARGIN || y >= w.height - EDGE_MARGIN) return false;
+    for (const s of w.sources) if (s.inlet && (s.x - x) ** 2 + (s.y - y) ** 2 < INLET_KEEPOUT * INLET_KEEPOUT) return false;
+    return true;
+  }
+
+  /**
+   * How far down the valley cell (x, y) lies, as a weight on a site: from about 0.06 by the inlet
+   * to 1 at the outlet (1 on a map without both).
+   */
+  private downstream(x: number, y: number): number {
+    const w = this.world;
+    const o = w.openEdges;
+    let out = Infinity;
+    if (o.north) out = Math.min(out, y);
+    if (o.south) out = Math.min(out, w.height - 1 - y);
+    if (o.west) out = Math.min(out, x);
+    if (o.east) out = Math.min(out, w.width - 1 - x);
+    let into = Infinity;
+    for (const s of w.sources) if (s.inlet) into = Math.min(into, Math.hypot(s.x - x, s.y - y));
+    if (!Number.isFinite(out) || !Number.isFinite(into)) return 1;
+    return (0.25 + (0.75 * into) / Math.max(1e-9, into + out)) ** 2;
   }
 
   /**
@@ -298,6 +332,7 @@ export class Beavers {
         const cy = y + dy;
         if (cx < 1 || cy < 1 || cx >= W - 1 || cy >= w.height - 1) continue;
         const c = cy * W + cx;
+        if (!this.buildable(c)) continue;
         // A bank: ground above the water (not the channel running out of the pond), and the whole
         // mound on it: it may reach into the pond, but not over the low ground the water runs out by.
         if (this.inPond[c] || w.ground(c) <= level || this.pondNext(c) < 0) continue;
@@ -474,7 +509,7 @@ export class Beavers {
     // that's only a puddle of level water mid-flood: the water round it isn't a spill.)
     if (work.length === 0 && pond.length >= PLUG_POND) {
       const near = (j: number) => c.dam.some((d) => dist(d, j) <= PLUG_REACH);
-      const spills = this.rim(pond, top).filter((j) => !onDam.has(j) && near(j) && this.lowestOutside(j) < w.ground(j) - 0.01);
+      const spills = this.rim(pond, top).filter((j) => !onDam.has(j) && near(j) && this.buildable(j) && this.lowestOutside(j) < w.ground(j) - 0.01);
       const plug = spills.reduce((a, j) => (a < 0 || w.ground(j) < w.ground(a) ? j : a), -1);
       if (plug >= 0) work = [plug];
     }
@@ -518,7 +553,7 @@ export class Beavers {
    */
   private siteDam(c: Colony, pond: number[], level: number): void {
     const w = this.world;
-    const rim = this.rim(pond, level + FREEBOARD);
+    const rim = this.rim(pond, level + FREEBOARD).filter((j) => this.buildable(j));
     const lowest = (cells: number[]) => cells.reduce((a, j) => (a < 0 || w.ground(j) < w.ground(a) ? j : a), -1);
     const out = lowest(rim.filter((j) => this.lowestOutside(j) < level - 0.01));
     const start = out >= 0 ? out : lowest(rim);
@@ -580,12 +615,12 @@ export class Beavers {
     // Out into the pond straight across or a step downstream (where it wraps round the end), never
     // up into it; on dry ground, never far downhill.
     const open = (j: number, s: number) => {
-      if (j < 0 || c.dam.includes(j) || w.ground(j) >= top) return false;
+      if (j < 0 || c.dam.includes(j) || w.ground(j) >= top || !this.buildable(j)) return false;
       return this.inPond[j] ? s >= 0 : w.ground(j) >= floor;
     };
     // Ground as high as the crest straight on: this end is tied into the bank, done.
     const ahead = at(ex + ax, ey + ay);
-    if (ahead < 0 || w.ground(ahead) >= top) return false;
+    if (ahead < 0 || w.ground(ahead) >= top || !this.buildable(ahead)) return false;
     let best = -1;
     let bestScore = Infinity;
     // Straight on, and the two directions 45 degrees either side (s = 1: the downstream one).
