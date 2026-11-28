@@ -305,6 +305,71 @@ function stoniness(seed: number): (x: number, y: number) => number {
 const TERRACE_SOIL: Texture = [0.45, 0.38, 0.13, 0.04, 0];
 
 /**
+ * A meandering river course traced from `start` down (dir 1) or up (dir -1) the map: a
+ * sine-generated curve, its heading swinging up to `swing` radians either side of straight
+ * downvalley over each `wavelength` cells of channel, the way real meanders bend. A gentle pull
+ * keeps its meander belt centred on x = `belt`, and it is steered back within `keep(y)` (x
+ * bounds) if it strays. Points one cell apart, until off the map.
+ */
+function meander(
+  start: [number, number],
+  dir: 1 | -1,
+  wavelength: number,
+  swing: number,
+  phase: number,
+  belt: number,
+  keep: (y: number) => [number, number],
+  H: number,
+): Array<[number, number]> {
+  const pts: Array<[number, number]> = [start];
+  let [x, y] = start;
+  let angle = phase;
+  for (let s = 0; s < 8 * H && y > -8 && y < H + 8; s++) {
+    // Bends come irregularly: some tight, some long and lazy, some swinging wider than others.
+    const wobble = Math.sin(s / 37 + phase * 3) + 0.6 * Math.sin(s / 13.3 + phase * 7);
+    angle += ((2 * Math.PI) / wavelength) * (1 + 0.22 * wobble);
+    const amp = swing * (1 + 0.25 * Math.sin(s / 53 + phase * 5));
+    let heading = amp * Math.sin(angle) + Math.max(-0.7, Math.min(0.7, 0.015 * (belt - x))) * dir;
+    const [lo, hi] = keep(y);
+    if (x < lo) heading = Math.max(heading, 0.6 * smooth((lo - x) / 6) * dir);
+    if (x > hi) heading = Math.min(heading, -0.6 * smooth((x - hi) / 6) * dir);
+    // Heading 0 runs straight down the valley (+y going down the map, -y going up it).
+    x += Math.sin(heading) * dir;
+    y += Math.cos(heading) * dir;
+    pts.push([x, y]);
+  }
+  return pts;
+}
+
+/** Lower `dist` (cells, per cell) to the distance from the polyline `pts`, within `reach` cells of it. */
+function traceDistance(dist: Float32Array, W: number, H: number, pts: Array<[number, number]>, reach: number): void {
+  for (let k = 0; k + 1 < pts.length; k++) {
+    const [ax, ay] = pts[k];
+    const [bx, by] = pts[k + 1];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy || 1e-9;
+    const x0 = Math.max(0, Math.floor(Math.min(ax, bx) - reach));
+    const x1 = Math.min(W - 1, Math.ceil(Math.max(ax, bx) + reach));
+    const y0 = Math.max(0, Math.floor(Math.min(ay, by) - reach));
+    const y1 = Math.min(H - 1, Math.ceil(Math.max(ay, by) + reach));
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len2));
+        const d = Math.hypot(x - ax - t * dx, y - ay - t * dy);
+        const i = y * W + x;
+        if (d < dist[i]) dist[i] = d;
+      }
+    }
+  }
+}
+
+/** The oxbow's open side faces this way (radians, y down: π is west)... */
+const OX_OPEN = Math.PI + 0.2;
+/** ...and its gap reaches this far either side of it. */
+const OX_GAP = 1.1;
+
+/**
  * A temperate river floodplain, degraded: the river was straightened into a deep trench and
  * walled with spoil levees, so floods no longer spill out; drains along the levees' toes and
  * across the fields hold the water table down, and the drained fields have sunk as their
@@ -331,6 +396,20 @@ export function generateMarsh(world: World, seed: number): WetlandLayout {
   // Still water lies level.
   const oxbowLevel = plain(ox.x, ox.y) - 0.6;
   const swampLevel = plain(swamp.x, swamp.y) - 0.35;
+  // The oxbow is a loop of the river's old course, cut off at its neck (open on the west side,
+  // centred on OX_OPEN). The old channel came down from the north into the loop's upper end and
+  // left from its lower end, and after the cut-off ran straight across the neck; its scar winds
+  // on up and down the floodplain from there. An older course still wanders past the backswamp.
+  const end = (a: number): [number, number] => [ox.x + ox.r * Math.cos(a), ox.y + ox.r * Math.sin(a)];
+  const up = end(OX_OPEN + OX_GAP);
+  const low = end(OX_OPEN - OX_GAP);
+  const keep = (y: number): [number, number] => [axis(y) + 18, W * 0.9 - 12];
+  const scar = new Float32Array(world.cells).fill(Infinity);
+  const older = new Float32Array(world.cells).fill(Infinity);
+  traceDistance(scar, W, H, [up, low], 6); // the cut-off across the neck
+  traceDistance(scar, W, H, meander(up, -1, 120, 1.5, 0.3, W * 0.66, keep, H), 6);
+  traceDistance(scar, W, H, meander(low, 1, 120, 1.5, 2.6, W * 0.66, keep, H), 6);
+  traceDistance(older, W, H, meander([W * 0.76, -8], 1, 90, 1.4, 4.0, W * 0.76, keep, H), 5);
 
   for (let y = 0; y < H; y++) {
     const cx = axis(y);
@@ -342,17 +421,18 @@ export function generateMarsh(world: World, seed: number): WetlandLayout {
       const terrace = Math.max(smooth((W * 0.1 - x) / 8), smooth((x - W * 0.9) / 8));
       let ground = base + 2.8 * terrace + 0.06 * fbm(noise, x / 4, y / 4, 2);
       // Old meander scars: faint swales winding across the floodplain.
-      const scar = Math.abs(x - (W * 0.55 + W * 0.18 * Math.sin(y / 31 + 1)));
-      ground -= 0.25 * smooth((5 - scar) / 4) * (1 - terrace);
+      ground -= Math.max(0.25 * smooth((5 - scar[i]) / 4), 0.15 * smooth((4 - older[i]) / 3.5)) * (1 - terrace);
       if (terrace > 0.5) zone = "terrace";
 
       // The oxbow: a crescent of open water, cut off from the river long ago.
       const dr = Math.hypot(x - ox.x, y - ox.y);
       const ang = Math.atan2(y - ox.y, x - ox.x);
-      const arc = Math.cos(ang - 0.2) > -0.45; // open on the river's side
+      // Open on the river's side, the ends silted up: shoaling and narrowing into the old channel's scar.
+      const arc = smooth((Math.cos(ang - OX_OPEN - Math.PI) + Math.cos(OX_GAP)) / 0.45);
+      const width = ox.w * (0.45 + 0.55 * arc);
       let surfaceOrganic = false;
-      if (arc && Math.abs(dr - ox.r) < ox.w) {
-        const t = 1 - ((dr - ox.r) / ox.w) ** 2;
+      if (arc > 0 && Math.abs(dr - ox.r) < width) {
+        const t = (1 - ((dr - ox.r) / width) ** 2) * arc;
         ground -= 1.5 * t;
         surfaceOrganic = true;
         zone = "oxbow";
@@ -372,7 +452,7 @@ export function generateMarsh(world: World, seed: number): WetlandLayout {
       // backswamp, and their rims), didn't: they stand above the fields now.
       const d = Math.abs(x - cx);
       const fromLevee = d - halfWidth - 6;
-      const oxRim = arc ? smooth((ox.w + 5 - Math.abs(dr - ox.r)) / 5) : 0;
+      const oxRim = arc * smooth((ox.w + 5 - Math.abs(dr - ox.r)) / 5);
       const stayedWet = Math.max(oxRim, smooth((1.3 - rs) / 0.3));
       ground -= (0.3 + 0.5 * smooth(fromLevee / 40)) * smooth(fromLevee / 6) * (1 - terrace) * (1 - stayedWet);
       // Drains: a collector ditch along each levee's toe, running out the south edge, and on the
