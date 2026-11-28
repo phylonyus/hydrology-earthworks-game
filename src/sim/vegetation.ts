@@ -475,7 +475,7 @@ export const BOG_SHRUB = 8;
 export const CONIFER = 9;
 /** The share of the ground an herb can hold under shade `sh` (0..1) from the layers above. */
 export function herbRoom(sh: number, shadeTolerance: number): number {
-  return Math.max(0, Math.min(1, 1 - HERB_SHADE * sh * (1 - shadeTolerance)));
+  return Math.max(0, Math.min(1, 1 - HERB_SHADE * sh * (1 - shadeTolerance) ** 2));
 }
 
 /** Types in each layer. */
@@ -528,11 +528,11 @@ const SUCKER = 10;
 const SHADE_KILL = 0.003;
 /**
  * Herbs hold only the ground the plants above leave them light for: a stand above casting
- * shade `s` leaves room for 1 − HERB_SHADE·s·(1 − shadeTolerance) of a sward beneath, and the
+ * shade `s` leaves room for 1 − HERB_SHADE·s·(1 − shadeTolerance)² of a sward beneath, and the
  * rest dies back at SHADE_OUT a day (a season). A dense cattail stand or willow thicket shades
  * out the grass under it; shade-tolerant herbs hang on.
  */
-const HERB_SHADE = 2;
+const HERB_SHADE = 3;
 const SHADE_OUT = 1 / 30;
 /**
  * Die-off per day of upland plants whose roots stand in airless soil over a high water table

@@ -231,12 +231,21 @@ describe.runIf(MAP)("Restoration rehearsal", () => {
     // How much of the project area's canarygrass hides under other plants on the plants map.
     let grassKg = 0;
     let hiddenKg = 0;
+    const hiddenBy = new Map<string, number>();
     for (let i = 0; i < sc.world.cells; i++) {
       if (!sc.focus?.[i]) continue;
       grassKg += sim.vegetation.biomass[GRASS][i];
-      if (sim.vegetation.seenFromAbove(i) !== GRASS) hiddenKg += sim.vegetation.biomass[GRASS][i];
+      const seen = sim.vegetation.seenFromAbove(i);
+      if (seen === GRASS) continue;
+      hiddenKg += sim.vegetation.biomass[GRASS][i];
+      const name = seen < 0 ? "sparse" : PLANT_TYPES[seen].name;
+      hiddenBy.set(name, (hiddenBy.get(name) ?? 0) + sim.vegetation.biomass[GRASS][i]);
     }
-    out(`  grass hidden under other plants on the map: ${grassKg > 0 ? ((hiddenKg / grassKg) * 100).toFixed(0) : "-"}%`);
+    out(
+      `  grass hidden on the plants map: ${grassKg > 0 ? ((hiddenKg / grassKg) * 100).toFixed(0) : "-"}% (` +
+        [...hiddenBy].map(([name, kg]) => `${name} ${((kg / grassKg) * 100).toFixed(0)}%`).join(", ") +
+        ")",
+    );
     if (ARM === "diverted") {
       // Wherever the creek water got to, it fed a fen.
       expect(fenFed()).toBeGreaterThan(0.05);
