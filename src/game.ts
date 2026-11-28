@@ -66,6 +66,8 @@ class Session implements ToolTarget {
   readonly section: CrossSectionPanel;
   readonly history: EditHistory;
   readonly metrics: Metrics;
+  /** The project area the goals measure (null: the whole map). */
+  readonly focus: Uint8Array | null;
   milestones: Milestones;
   goals: Goals;
   rockDirty = true;
@@ -98,6 +100,7 @@ class Session implements ToolTarget {
     this.section = new CrossSectionPanel(this.world, this.sim.groundwater, onSectionClosed);
     this.history = new EditHistory(this.world, this.sim.vegetation);
     this.metrics = new Metrics(this.sim, scenario.focus);
+    this.focus = scenario.focus;
     this.milestones = new Milestones(this.sim, this.metrics);
     this.goals = new Goals(BRIEFS[kind], this.sim, this.metrics);
     this.group.add(
@@ -295,6 +298,7 @@ export class Game implements GameActions {
     }
     s.terrain.overlay = this.overlay;
     s.waterTable.visible = this.overlay === "watertable";
+    s.water.setFilm(this.overlay !== "none");
     s.terrain.contours = this.contours;
     s.plants.showTrees = this.showTrees;
     s.timeline.fastDry = this.fastDry;
@@ -353,8 +357,16 @@ export class Game implements GameActions {
     this.overlay = overlay;
     this.session.terrain.overlay = overlay;
     this.session.waterTable.visible = overlay === "watertable";
+    this.session.water.setFilm(overlay !== "none");
     this.session.surfaceDirty = true;
     this.controls.sync();
+  }
+  highlightProject(on: boolean): void {
+    const s = this.session;
+    const area = on ? s.focus : null;
+    if (s.terrain.highlight === area) return;
+    s.terrain.highlight = area;
+    s.surfaceDirty = true;
   }
   toggleContours(): void {
     this.contours = !this.contours;
@@ -479,6 +491,10 @@ export class Game implements GameActions {
       grass: m.grass,
       biomassChange: m.biomassChange,
       waterTableChange: m.waterTableChange,
+      tableDepth: m.hasFocus ? m.focusDepth : NaN,
+      tableDepthStart: m.hasFocus ? m.focusDepthStart : NaN,
+      plantCover: m.focusCover,
+      plantCoverStart: m.focusCoverStart,
       recharge: m.recharge,
       soilLost: m.soilLost,
       cover: m.cover,

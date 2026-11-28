@@ -336,11 +336,12 @@ button.active kbd {
   margin-bottom: 6px;
 }
 
-#stat-biomass.up {
+/* Measures moving the healthy way, or the other. */
+.stats .up {
   color: #9ccc65;
 }
 
-#stat-biomass.down {
+.stats .down {
   color: #ef8a62;
 }
 
@@ -373,6 +374,29 @@ button.active kbd {
   border-radius: 2px;
   margin-right: 6px;
   vertical-align: baseline;
+}
+
+table.plants {
+  border-collapse: collapse;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+table.plants th {
+  color: var(--muted);
+  font-weight: normal;
+  font-size: 11px;
+  text-align: right;
+}
+
+table.plants td {
+  padding: 1px 0;
+}
+
+table.plants td + td {
+  text-align: right;
+  white-space: nowrap;
+  padding-left: 8px;
 }
 
 .plants .kind {
@@ -435,24 +459,49 @@ button.active kbd {
   white-space: nowrap;
 }
 
-.objectives .bar {
-  height: 4px;
-  margin-top: 2px;
+/* A goal's gauge: worse on the left, better on the right. Shaded: the target band. Tick: where
+   it started. Needle: where it is now. */
+.objectives .gauge {
+  position: relative;
+  height: 6px;
+  margin: 4px 0 2px;
   border-radius: 2px;
   background: var(--button);
-  overflow: hidden;
 }
 
-.objectives .bar > i {
-  display: block;
-  height: 100%;
+.objectives .gauge > b {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  border-radius: 0 2px 2px 0;
+  background: rgba(124, 196, 122, 0.4);
+}
+
+.objectives .gauge > s {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--muted);
+}
+
+.objectives .gauge > i {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 4px;
+  margin-left: -2px;
+  border-radius: 2px;
   background: var(--water);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
 }
 
-.objectives li.holding .bar > i {
+.objectives li.holding .gauge > i {
   background: var(--accent);
 }
 
-.objectives li.met .bar > i {
+.objectives li.met .gauge > i {
   background: #7cc47a;
 }

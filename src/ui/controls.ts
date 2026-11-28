@@ -1,4 +1,5 @@
-import { type Brief, HOLD, type ObjectiveView } from "../goals";
+import { type Brief, type Gauge, HOLD, type ObjectiveView } from "../goals";
+import { VIVID_CSS } from "../render/palette";
 import type { Overlay } from "../render/terrainView";
 import type { MapKind } from "../sim/maps";
 import type { RainLevel } from "../sim/weather";
@@ -21,6 +22,8 @@ export interface GameActions {
   setTool(tool: Tool): void;
   setBrush(radius: number): void;
   undo(): void;
+  /** Light up the project area on the map (while the pointer is over the project's goals). */
+  highlightProject(on: boolean): void;
 }
 
 /** Current state the panels reflect. */
@@ -58,6 +61,9 @@ export interface Stats {
   biomassChange: number;
   /** m */
   waterTableChange: number;
+  /** Mean depth to the water table under the project area, now and at the start (m); NaN on maps without one. */
+  tableDepth: number;
+  tableDepthStart: number;
   /** m³ */
   recharge: number;
   /** m³ */
@@ -71,6 +77,9 @@ export interface Stats {
   beavers: number;
   /** Living biomass per plant type (kg), indexed like ControlState.flora. */
   plants: number[];
+  /** Cover per plant type (0..1) over the project area (the whole map without one), now and at the start. */
+  plantCover: number[];
+  plantCoverStart: number[];
   /** Peat on the map now and at the start (m³). */
   peat: number;
   peatStart: number;
@@ -81,20 +90,45 @@ const TOOLS: Tool[] = ["dig", "fill", "smooth", "rock", "wood", "plant", "spring
 
 const LEGENDS: Partial<Record<Overlay, { ramp: string; lo: string; hi: string }>> = {
   erosion: { ramp: "linear-gradient(90deg,#d9402c,#f2f2eb,#2f6fd6)", lo: "eroded", hi: "deposited" },
-  depth: { ramp: "linear-gradient(90deg,#eef2f7,#1559a0)", lo: "shallow", hi: "1.5 m+" },
-  speed: { ramp: "linear-gradient(90deg,#eef2f7,#1559a0)", lo: "still", hi: "2 m/s+" },
-  sediment: { ramp: "linear-gradient(90deg,#eef2f7,#1559a0)", lo: "clear", hi: "muddy" },
-  moisture: { ramp: "linear-gradient(90deg,#eef2f7,#1559a0)", lo: "dry", hi: "saturated" },
-  cover: { ramp: "linear-gradient(90deg,#d9e6bf,#40731f)", lo: "sparse", hi: "full cover" },
-  humus: { ramp: "linear-gradient(90deg,#e8dcc0,#3d2a1a)", lo: "bare mineral", hi: "5%+ humus" },
-  peat: { ramp: "linear-gradient(90deg,#d9b373,#401d14)", lo: "a few cm of peat", hi: "2 m+" },
-  recharge: { ramp: "linear-gradient(90deg,#eef2f7,#1559a0)", lo: "0.1 mm/day soaking down", hi: "100 mm/day" },
+  depth: { ramp: VIVID_CSS, lo: "shallow", hi: "1.5 m+" },
+  speed: { ramp: VIVID_CSS, lo: "still", hi: "2 m/s+" },
+  sediment: { ramp: VIVID_CSS, lo: "clear", hi: "muddy" },
+  moisture: { ramp: VIVID_CSS, lo: "dry", hi: "saturated" },
+  cover: { ramp: VIVID_CSS, lo: "sparse", hi: "full cover" },
+  humus: { ramp: VIVID_CSS, lo: "bare mineral", hi: "5%+ humus" },
+  peat: { ramp: VIVID_CSS, lo: "a few cm of peat", hi: "2 m+" },
+  recharge: { ramp: VIVID_CSS, lo: "0.1 mm/day soaking down", hi: "100 mm/day" },
   watertable: {
     ramp: "linear-gradient(90deg,#59f2ff 0%,#73ff8c 8%,#33cc99 40%,#4089ff 45%,#26408f 100%)",
     lo: "at surface · tree roots (4.5 m)",
     hi: "deep · aqua grid: perched",
   },
 };
+
+/**
+ * A goal's gauge: a track running from worse (left) to better (right), the target band shaded
+ * from the target on to the better end, a tick where the measure started and a needle where it
+ * is now. It spans the start, now and target, with room past the target to show the band.
+ */
+export function gaugeHtml(g: Gauge): string {
+  const values = [g.start, g.now, g.target].filter((v) => !Number.isNaN(v));
+  let lo = Math.min(...values);
+  let hi = Math.max(...values);
+  const span = hi - lo || Math.abs(g.target) || 1;
+  // Room beyond the target (or the needle, if it's past it) on the better side, and a little on the worse.
+  if (g.better > 0) {
+    hi += 0.15 * span;
+    lo -= 0.05 * span;
+  } else {
+    lo -= 0.15 * span;
+    hi += 0.05 * span;
+  }
+  const at = (v: number) => (100 * (g.better > 0 ? v - lo : hi - v)) / (hi - lo);
+  const pct = (v: number) => `${Math.max(0, Math.min(100, at(v))).toFixed(1)}%`;
+  const start = Number.isNaN(g.start) ? "" : `<s style="left:${pct(g.start)}"></s>`;
+  const needle = Number.isNaN(g.now) ? "" : `<i style="left:${pct(g.now)}"></i>`;
+  return `<div class="gauge"><b style="left:${pct(g.target)}"></b>${start}${needle}</div>`;
+}
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const MONTH_START = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
@@ -153,6 +187,8 @@ export class Controls {
     $("btn-undo").addEventListener("click", () => actions.undo());
     this.brushInput.addEventListener("input", () => actions.setBrush(Number(this.brushInput.value)));
     window.addEventListener("keydown", (e) => this.onKey(e));
+    $("project").addEventListener("mouseenter", () => actions.highlightProject(true));
+    $("project").addEventListener("mouseleave", () => actions.highlightProject(false));
     this.showWelcomeOnce();
   }
 
@@ -255,7 +291,12 @@ export class Controls {
     $("stat-biomass").classList.toggle("up", st.biomassChange > 0.005);
     $("stat-biomass").classList.toggle("down", st.biomassChange < -0.005);
     $("stat-grass").textContent = formatMass(st.grass);
-    $("stat-table").textContent = signed(st.waterTableChange, 2, " m");
+    // Where there's a project area, the depth to its water table (what its goal measures).
+    if (Number.isNaN(st.tableDepth)) $("stat-table").textContent = signed(st.waterTableChange, 2, " m");
+    else $("stat-table").textContent = `${st.tableDepth.toFixed(2)} m down (${signed(st.tableDepth - st.tableDepthStart, 2, "")})`;
+    const tableUp = Number.isNaN(st.tableDepth) ? st.waterTableChange : st.tableDepthStart - st.tableDepth;
+    $("stat-table").classList.toggle("up", tableUp > 0.005);
+    $("stat-table").classList.toggle("down", tableUp < -0.005);
     $("stat-recharge").textContent = formatVolume(st.recharge);
     // Shown as a balance: positive when the land is trapping flood sediment.
     const soil = -st.soilLost;
@@ -273,16 +314,24 @@ export class Controls {
     $("stat-peat").classList.toggle("down", peatChange < -1);
     $("stat-beavers").textContent =
       st.beaverFamilies === 0 ? "none yet" : `${st.beaverFamilies} ${st.beaverFamilies === 1 ? "family" : "families"} · ${st.beavers}`;
-    // Plants on the map: species and what they are, biggest first.
-    const rows = st.plants
-      .map((kg, k) => ({ kg, f: this.flora[k] }))
-      .filter((r) => r.f && r.f.species !== null && r.kg >= 1)
-      .sort((a, b) => b.kg - a.kg)
-      .map(
-        (r) =>
-          `<div><span class="label"><span class="swatch" style="background:${r.f.color}"></span>${r.f.species} <span class="kind">${r.f.kind}</span></span><span>${formatMass(r.kg)}</span></div>`,
-      )
-      .join("");
+    // Plants on the map: species and what they are, biggest first; their mass on the whole map,
+    // and their cover of the project area and its change since the start.
+    const head = `<tr><th></th><th>mass</th><th>cover</th></tr>`;
+    const rows =
+      head +
+      st.plants
+        .map((kg, k) => ({ kg, k, f: this.flora[k] }))
+        .filter((r) => r.f && r.f.species !== null && r.kg >= 1)
+        .sort((a, b) => b.kg - a.kg)
+        .map((r) => {
+          const cover = st.plantCover[r.k] * 100;
+          const change = cover - st.plantCoverStart[r.k] * 100;
+          return (
+            `<tr><td><span class="swatch" style="background:${r.f.color}"></span>${r.f.species} <span class="kind">${r.f.kind}</span></td>` +
+            `<td>${formatMass(r.kg)}</td><td>${cover.toFixed(0)}% (${signed(change, 0, "")})</td></tr>`
+          );
+        })
+        .join("");
     const list = $("plant-list");
     if (list.innerHTML !== rows) list.innerHTML = rows;
   }
@@ -298,7 +347,7 @@ export class Controls {
       .map((o) => {
         const state = o.met ? "met" : o.holding > 0 ? "holding" : "";
         const note = o.met ? "✓" : o.holding > 0 ? `holding ${Math.floor(o.holding / DAY)}/${HOLD / DAY} d` : o.reading;
-        return `<li class="${state}" title="${o.hint} (${o.reading})"><div class="row"><span>${o.label}</span><span class="reading">${note}</span></div><div class="bar"><i style="width:${(o.progress * 100).toFixed(0)}%"></i></div></li>`;
+        return `<li class="${state}" title="${o.hint} (${o.reading})"><div class="row"><span>${o.label}</span><span class="reading">${note}</span></div>${gaugeHtml(o.gauge)}</li>`;
       })
       .join("");
     // Compare with what was written, not innerHTML (the browser re-serialises it), so an

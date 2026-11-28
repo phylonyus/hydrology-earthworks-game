@@ -21,7 +21,7 @@ import {
   WOOD_DEBRIS_COLOR,
   FRESH_MUD_COLOR,
   type RGB,
-  sequentialColor,
+  vividColor,
   soilColor,
   VEG_DRY,
 } from "./palette";
@@ -101,6 +101,9 @@ export type Overlay =
   | "peat"
   | "humus";
 
+/** The project area's outline while it's highlighted: bright gold. */
+const HIGHLIGHT_EDGE: RGB = [1, 0.84, 0.25];
+
 /** Strength of the overlay tint over the natural colours. */
 const OVERLAY_MIX = 0.82;
 
@@ -113,6 +116,8 @@ export class TerrainView {
   /** Ground heights as rendered; other views use this to sit on the same smoothed surface. */
   readonly heights: HeightTexture;
   overlay: Overlay = "none";
+  /** Cells of the project area to pick out (the rest dimmed, its border drawn), or null. */
+  highlight: Uint8Array | null = null;
 
   /** Draw contour lines (every 25 cm, heavier every metre) on top of everything else. */
   get contours(): boolean {
@@ -157,6 +162,15 @@ export class TerrainView {
     const w = this.world;
     this.heights.update((i) => w.ground(i));
     this.updateColors();
+  }
+
+  /** Cell i of area `a` touches a cell outside it (or the map's edge). */
+  private onBorder(a: Uint8Array, i: number): boolean {
+    const W = this.world.width;
+    const x = i % W;
+    const y = (i - x) / W;
+    if (x === 0 || y === 0 || x === W - 1 || y === this.world.height - 1) return true;
+    return !a[i - 1] || !a[i + 1] || !a[i - W] || !a[i + W];
   }
 
   /** Rendered ground height at the centre of cell i, as of the last update. */
@@ -242,6 +256,20 @@ export class TerrainView {
         green += (over[1] - green) * strength;
         blue += (over[2] - blue) * strength;
       }
+      const hl = this.highlight;
+      if (hl) {
+        if (!hl[i]) {
+          // Outside the project area: greyed and darkened.
+          const grey = (red + green + blue) / 3;
+          red = (0.4 * red + 0.6 * grey) * 0.55;
+          green = (0.4 * green + 0.6 * grey) * 0.55;
+          blue = (0.4 * blue + 0.6 * grey) * 0.55;
+        } else if (this.onBorder(hl, i)) {
+          red = HIGHLIGHT_EDGE[0];
+          green = HIGHLIGHT_EDGE[1];
+          blue = HIGHLIGHT_EDGE[2];
+        }
+      }
       c[i * 4] = red * 255;
       c[i * 4 + 1] = green * 255;
       c[i * 4 + 2] = blue * 255;
@@ -265,20 +293,18 @@ export class TerrainView {
       case "depth": {
         const h = w.surfaceDepth(i);
         if (h < w.params.dryDepth) return 0;
-        sequentialColor(Math.sqrt(h / 1.5), out);
+        vividColor(Math.sqrt(h / 1.5), out);
         return 1;
       }
       case "speed": {
         const v = Math.hypot(w.vx[i], w.vy[i]);
         if (v < 0.01) return 0;
-        sequentialColor(Math.min(1, v / 2), out);
+        vividColor(Math.min(1, v / 2), out);
         return 1;
       }
       case "cover":
         if (w.cover[i] < 0.02) return 0;
-        out[0] = 0.85 - 0.6 * w.cover[i];
-        out[1] = 0.9 - 0.35 * w.cover[i];
-        out[2] = 0.75 - 0.6 * w.cover[i];
+        vividColor(w.cover[i], out);
         return 1;
       case "plants": {
         const veg = this.sim.vegetation;
@@ -295,37 +321,31 @@ export class TerrainView {
         // Peat depth: tan where thin, dark brown 2 m and deeper.
         const d = this.sim.vegetation.peat[i];
         if (d < 0.02) return 0;
-        const t = Math.min(1, d / 2);
-        out[0] = 0.85 - 0.6 * t;
-        out[1] = 0.7 - 0.55 * t;
-        out[2] = 0.45 - 0.37 * t;
+        vividColor(Math.min(1, d / 2), out);
         return 1;
       }
       case "humus": {
         if (w.soil.count[i] === 0) return 0;
-        const t = Math.min(1, w.soil.topsoilFrac(i, ORGANIC) / 0.05);
-        out[0] = 0.91 - 0.67 * t;
-        out[1] = 0.86 - 0.7 * t;
-        out[2] = 0.75 - 0.65 * t;
+        vividColor(Math.min(1, w.soil.topsoilFrac(i, ORGANIC) / 0.05), out);
         return 1;
       }
       case "recharge": {
         // Recent percolation below the root zone, log scale from 0.1 to 100 mm/day.
         const mmPerDay = (this.sim.groundwater.recentRecharge[i] / RECHARGE_MEMORY) * 86400 * 1000;
         if (mmPerDay < 0.1) return 0;
-        sequentialColor(Math.log10(mmPerDay / 0.1) / 3, out);
+        vividColor(Math.log10(mmPerDay / 0.1) / 3, out);
         return 1;
       }
       case "watertable":
         // Drawn in 3D under the ground by WaterTableView; the surface keeps its natural colour.
         return 0;
       case "moisture":
-        sequentialColor(w.moisture[i] / w.moistureCapacityAt(i), out);
+        vividColor(w.moisture[i] / w.moistureCapacityAt(i), out);
         return 1;
       case "sediment": {
         const water = w.water[i];
         if (water < w.params.dryDepth) return 0;
-        sequentialColor(Math.min(1, Math.sqrt(w.suspendedLoad(i) / water / 0.05)), out);
+        vividColor(Math.min(1, Math.sqrt(w.suspendedLoad(i) / water / 0.05)), out);
         return 1;
       }
       default:

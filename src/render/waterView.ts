@@ -26,6 +26,8 @@ const vertexShader = /* glsl */ `
 const fragmentShader = /* glsl */ `
   uniform float uTime;
   uniform float uLight;
+  /** 1 while an overlay is on: the water draws as a faint film so the ground's colours show. */
+  uniform float uOverlay;
   uniform vec3 uSunDir;
   uniform vec3 uSunColor;
   uniform vec3 uSkyColor;
@@ -98,6 +100,11 @@ const fragmentShader = /* glsl */ `
     float edge = smoothstep(0.0005, 0.04, vDepth);
     float alpha = edge * mix(0.62, 0.95, max(depthT, clamp(vTurbidity * 10.0, 0.0, 1.0)));
     alpha = max(alpha, foam * edge);
+    // Overlay on: a faint clear film, with a brighter line along the shore so it still reads.
+    float shore = edge * (1.0 - smoothstep(0.04, 0.12, vDepth));
+    vec3 film = mix(uSkyColor, vec3(1.0), 0.3) * uLight + uSunColor * spec;
+    lit = mix(lit, film, uOverlay);
+    alpha = mix(alpha, max(0.1 * edge + 0.3 * spec, 0.45 * shore), uOverlay);
     gl_FragColor = vec4(lit, alpha);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -139,6 +146,7 @@ export class WaterView {
         uInfoTex: { value: this.infoTex },
         uTime: { value: 0 },
         uLight: { value: 1 },
+        uOverlay: { value: 0 },
         uSunDir: { value: sunDir.clone().normalize() },
         uSunColor: { value: new THREE.Color(1.0, 0.96, 0.88) },
         uSkyColor: { value: new THREE.Color(0.7, 0.82, 0.92) },
@@ -152,6 +160,11 @@ export class WaterView {
   animate(time: number, light: number): void {
     this.material.uniforms.uTime.value = time;
     this.material.uniforms.uLight.value = light;
+  }
+
+  /** Draw the water as a faint film (while an overlay is on), or as water. */
+  setFilm(on: boolean): void {
+    this.material.uniforms.uOverlay.value = on ? 1 : 0;
   }
 
   /** Rebuild the surface from the world state. */

@@ -17,6 +17,20 @@ export interface Objective {
   progress(sim: Simulation, metrics: Metrics): number;
   /** The measure now against its target, e.g. "+0.12 / +0.50 m". */
   reading(sim: Simulation, metrics: Metrics): string;
+  /** The measure at the start, now and its target, for the gauge. */
+  gauge(sim: Simulation, metrics: Metrics): Gauge;
+}
+
+/**
+ * A goal's measure on a gauge: where it started (NaN if it has no start), where it is now (NaN
+ * while there's nothing to show yet), and the target. `better` is the direction that's closer
+ * to healthy: +1 for more, -1 for less. The goal is met with `now` at or past `target` that way.
+ */
+export interface Gauge {
+  start: number;
+  now: number;
+  target: number;
+  better: 1 | -1;
 }
 
 export interface Brief {
@@ -45,6 +59,7 @@ function tableWithin(where: string, depth: number, hint: string): Objective {
       return (m.focusDepthStart - m.focusDepth) / span;
     },
     reading: (_s, m) => `${m.focusDepth.toFixed(2)} / ${depth.toFixed(2)} m down`,
+    gauge: (_s, m) => ({ start: m.focusDepthStart, now: m.focusDepth, target: depth, better: -1 }),
   };
 }
 /** These plant types together cover at least `share` of the project area. */
@@ -55,6 +70,7 @@ function coverAtLeast(label: string, hint: string, share: number, ...types: numb
     hint,
     progress: (_s, m) => cover(m) / share,
     reading: (_s, m) => `${(cover(m) * 100).toFixed(0)}% / ${(share * 100).toFixed(0)}%`,
+    gauge: (_s, m) => ({ start: types.reduce((a, k) => a + m.focusCoverStart[k], 0), now: cover(m), target: share, better: 1 }),
   };
 }
 const focusRatio = (m: Metrics, types: number[]) =>
@@ -66,6 +82,7 @@ function declineTo(label: string, hint: string, factor: number, ...types: number
     hint,
     progress: (_s, m) => (1 - focusRatio(m, types)) / (1 - factor),
     reading: (_s, m) => `${focusRatio(m, types).toFixed(2)}× / ${factor}×`,
+    gauge: (_s, m) => ({ start: 1, now: focusRatio(m, types), target: factor, better: -1 }),
   };
 }
 function waterTable(rise: number, hint: string): Objective {
@@ -74,6 +91,7 @@ function waterTable(rise: number, hint: string): Objective {
     hint,
     progress: (_s, m) => m.waterTableChange / rise,
     reading: (_s, m) => `${signed(m.waterTableChange, 2)} / +${rise.toFixed(2)} m`,
+    gauge: (_s, m) => ({ start: 0, now: m.waterTableChange, target: rise, better: 1 }),
   };
 }
 function soilTrapped(volume: number, hint: string): Objective {
@@ -82,6 +100,7 @@ function soilTrapped(volume: number, hint: string): Objective {
     hint,
     progress: (_s, m) => -m.soilLost / volume,
     reading: (_s, m) => `${signed(-m.soilLost, 0)} / +${volume} m³`,
+    gauge: (_s, m) => ({ start: 0, now: -m.soilLost, target: volume, better: 1 }),
   };
 }
 
@@ -100,6 +119,7 @@ export const BRIEFS: Record<MapKind, Brief> = {
         hint: "Water that soaks deep, past the roots, recharges the aquifer instead of running off.",
         progress: (_s, m) => m.recharge / 20000,
         reading: (_s, m) => `${(m.recharge / 1000).toFixed(1)}k / 20k m³`,
+        gauge: (_s, m) => ({ start: 0, now: m.recharge, target: 20000, better: 1 }),
       },
       soilTrapped(50, "Silt settling behind check dams instead of washing off the map builds new soil."),
       {
@@ -107,6 +127,7 @@ export const BRIEFS: Record<MapKind, Brief> = {
         hint: "Woody plants are the lasting sign: grass booms after every storm and cures in drought.",
         progress: (_s, m) => m.biomassChange / 1,
         reading: (_s, m) => `${signed(m.biomassChange * 100, 0)}% / +100%`,
+        gauge: (_s, m) => ({ start: 0, now: m.biomassChange, target: 1, better: 1 }),
       },
     ],
   },
@@ -136,6 +157,7 @@ export const BRIEFS: Record<MapKind, Brief> = {
           const days = Math.max(0, ...s.beavers.colonies.map((c) => c.age));
           return s.beavers.colonies.length === 0 ? "none yet" : `${days.toFixed(0)} / 365 days`;
         },
+        gauge: (s) => ({ start: 0, now: Math.max(0, ...s.beavers.colonies.map((c) => c.age)), target: 365, better: 1 }),
       },
     ],
   },
@@ -184,6 +206,7 @@ export const BRIEFS: Record<MapKind, Brief> = {
           const change = m.peatChange(90);
           return Number.isNaN(change) ? "watching 90 days" : `${signed(change, 1)} / −${PEAT_LOSS} m³ in 90 days`;
         },
+        gauge: (_s, m) => ({ start: NaN, now: m.peatChange(90), target: -PEAT_LOSS, better: 1 }),
       },
     ],
   },
@@ -198,6 +221,7 @@ export interface ObjectiveView {
   label: string;
   hint: string;
   reading: string;
+  gauge: Gauge;
   /** Progress toward the target, 0..1. */
   progress: number;
   /** Seconds the target has held, while holding (0 when not). */
@@ -254,6 +278,7 @@ export class Goals {
       label: o.label,
       hint: o.hint,
       reading: o.reading(this.sim, this.metrics),
+      gauge: o.gauge(this.sim, this.metrics),
       progress: Math.min(1, Math.max(0, o.progress(this.sim, this.metrics))),
       holding: Number.isNaN(this.since[k]) || this.met[k] ? 0 : now - this.since[k],
       met: this.met[k],

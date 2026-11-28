@@ -49,9 +49,9 @@ export class Metrics {
   /** Topsoil organic fraction at the start. */
   humusStart = 0;
   /**
-   * Over the project area (Scenario.focus), when there is one: mean depth to the water table
-   * (m, 0 where it stands at or above the ground), and per plant type the mean cover (occupancy,
-   * 0..1) and biomass (kg); now and at the start.
+   * Over the project area (Scenario.focus), or the whole map without one: mean depth to the
+   * water table (m, 0 where it stands at or above the ground), and per plant type the mean cover
+   * (occupancy, 0..1) and biomass (kg); now and at the start.
    */
   focusDepth = 0;
   focusDepthStart = 0;
@@ -60,6 +60,7 @@ export class Metrics {
   readonly focusKg: number[] = PLANT_TYPES.map(() => 0);
   readonly focusKgStart: number[] = PLANT_TYPES.map(() => 0);
   private readonly focusCells: number[] = [];
+  private readonly allCells: number[] = [];
   /** Simulation time at the baseline (s). */
   private startTime = 0;
   private headStart = 0;
@@ -139,9 +140,10 @@ export class Metrics {
   }
 
   private updateFocus(): void {
-    const cells = this.focusCells;
-    if (cells.length === 0) return;
     const { world, groundwater, vegetation } = this.sim;
+    // Without a project area, the whole map (for the plants' cover; nothing reads the depth).
+    if (this.focusCells.length === 0 && this.allCells.length === 0) for (let i = 0; i < world.cells; i++) this.allCells.push(i);
+    const cells = this.focusCells.length > 0 ? this.focusCells : this.allCells;
     const area = world.params.dx * world.params.dx;
     let depth = 0;
     for (const i of cells) depth += Math.max(0, groundwater.depthToWater(i));

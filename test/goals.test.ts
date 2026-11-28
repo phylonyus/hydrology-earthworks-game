@@ -15,7 +15,13 @@ describe("Goals", () => {
   const brief: Brief = {
     name: "Test project",
     story: "",
-    objectives: value.map((_, k) => ({ label: `Goal ${k}`, hint: "", progress: () => value[k], reading: () => `${value[k]}` })),
+    objectives: value.map((_, k) => ({
+      label: `Goal ${k}`,
+      hint: "",
+      progress: () => value[k],
+      reading: () => `${value[k]}`,
+      gauge: () => ({ start: 0, now: value[k], target: 1, better: 1 as const }),
+    })),
   };
 
   it("count an objective only once it has held for the hold time, and the land restored once all have", () => {
@@ -62,7 +68,28 @@ describe("Goals", () => {
         // Nothing is done before the player starts.
         expect(progress).toBeLessThan(1);
         expect(o.reading(sc.sim, m)).not.toBe("");
+        // The gauge shows where it started and the target, and agrees with progress on whether
+        // it's met: at the start, the needle sits on the start mark, short of the target.
+        const g = o.gauge(sc.sim, m);
+        expect(Number.isFinite(g.target)).toBe(true);
+        if (!Number.isNaN(g.now)) {
+          expect(g.better * (g.now - g.target) >= 0).toBe(progress >= 1);
+          if (!Number.isNaN(g.start)) expect(g.now).toBeCloseTo(g.start, 6);
+        }
       }
+    }
+  });
+
+  it("a water-table goal's gauge and progress agree as the table rises past its target", { timeout: 60_000 }, () => {
+    const sc = buildScenario("marsh", 1);
+    const m = new Metrics(sc.sim, sc.focus);
+    const o = BRIEFS.marsh.objectives[0];
+    const target = o.gauge(sc.sim, m).target;
+    for (const depth of [m.focusDepthStart, target + 0.01, target, target - 0.05]) {
+      m.focusDepth = depth;
+      const g = o.gauge(sc.sim, m);
+      expect(g.now).toBe(depth);
+      expect(g.better * (g.now - g.target) >= 0).toBe(o.progress(sc.sim, m) >= 1 - 1e-9);
     }
   });
 });

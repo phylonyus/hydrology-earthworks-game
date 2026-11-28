@@ -104,11 +104,25 @@ export function divergingColor(v: number, out: RGB): RGB {
   return out;
 }
 
-/** Sequential light-to-dark blue ramp for v in [0, 1]. */
-export function sequentialColor(v: number, out: RGB): RGB {
-  const t = Math.max(0, Math.min(1, v));
-  out[0] = 0.93 - 0.85 * t;
-  out[1] = 0.95 - 0.6 * t;
-  out[2] = 0.97 - 0.35 * t;
+/** Stops of the overlays' ramp, low to high: yellow, orange, magenta, purple, indigo (plasma-like). */
+const VIVID: readonly RGB[] = [
+  [0.94, 0.98, 0.13],
+  [0.97, 0.58, 0.25],
+  [0.8, 0.28, 0.47],
+  [0.49, 0.01, 0.66],
+  [0.05, 0.03, 0.53],
+];
+/** The same stops as a CSS gradient, for the legend. */
+export const VIVID_CSS = "linear-gradient(90deg,#f0fa21,#f89440,#cc4778,#7d03a8,#0d0887)";
+
+/**
+ * Sequential ramp for overlays, v in [0, 1]: saturated hues nothing in the natural view shares
+ * (water is blue, soil and peat brown, plants green), so the overlay reads at a glance.
+ */
+export function vividColor(v: number, out: RGB): RGB {
+  const t = Math.max(0, Math.min(1, v)) * (VIVID.length - 1);
+  const k = Math.min(VIVID.length - 2, Math.floor(t));
+  const f = t - k;
+  for (let c = 0; c < 3; c++) out[c] = VIVID[k][c] + (VIVID[k + 1][c] - VIVID[k][c]) * f;
   return out;
 }
