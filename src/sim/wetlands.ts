@@ -1,4 +1,4 @@
-import { fbm, makeNoise2D } from "./noise";
+import { fbm, makeNoise2D, makeRng } from "./noise";
 import { type PerClass, withStones } from "./params";
 import { inletAcross } from "./terrain";
 import type { World } from "./world";
@@ -521,14 +521,32 @@ export function generateBeaverValley(world: World, seed: number): WetlandLayout 
   const noise = makeNoise2D(seed);
   const noise2 = makeNoise2D(seed + 53);
   const stones = stoniness(seed);
-  const pinch = (y: number) => NARROWS.reduce((a, f) => a + Math.exp(-(((y - f * H) / 9) ** 2)), 0);
+  const rand = makeRng(seed * 31 + 5);
+  const between = (lo: number, hi: number) => lo + (hi - lo) * rand();
+  // Each narrows is a spur off each wall, the two a little apart and unalike: one reaching
+  // further, one broader. Rows, reach (cells) and half-length (rows), per side.
+  const narrows = NARROWS.map((f) => Math.round((f + between(-0.025, 0.025)) * H));
+  const spurs = [-1, 1].map(() =>
+    narrows.map((row) => ({ row: row + between(4, 12) * (rand() < 0.5 ? -1 : 1), reach: W * between(0.09, 0.16), len: between(9, 17) })),
+  );
   // The floor: flat basins, stepping down at each narrows.
-  const floor = (y: number) =>
-    0.6 * (1 - y / (H - 1)) + NARROWS.reduce((a, f) => a + 0.8 * (1 - smooth((y - f * H) / 16 + 0.5)), 0);
-  const halfFloor = (y: number) => W * (0.22 - 0.15 * Math.min(1, pinch(y)));
+  const floor = (y: number) => 0.6 * (1 - y / (H - 1)) + narrows.reduce((a, row) => a + 0.8 * (1 - smooth((y - row) / 16 + 0.5)), 0);
+  /** Half-width of the valley floor on one side (0: west, 1: east): wandering walls, pinched by its spurs. */
+  const halfFloor = (y: number, side: number) => {
+    const wander = W * (0.215 + 0.035 * fbm(noise2, y / 70, side * 9.3 + 1.7, 3));
+    const spur = spurs[side].reduce((a, sp) => a + sp.reach * Math.exp(-(((y - sp.row) / sp.len) ** 2)), 0);
+    return Math.max(W * 0.05, wander - spur);
+  };
   const phase = seed * 1.7;
   // Where the creek used to wind across the basins, threading the middle of each narrows.
-  const oldAxis = (y: number) => W / 2 + (halfFloor(y) - 6) * 0.6 * Math.sin(y / 19 + phase) + 3 * fbm(noise, y / 30, 2.2, 2);
+  const oldAxis = (y: number) => {
+    const west = halfFloor(y, 0);
+    const east = halfFloor(y, 1);
+    // Bends of uneven length and swing, not a regular wave.
+    const bend = Math.sin(y / 19 + phase + 2.5 * fbm(noise, y / 70, 5.5, 2));
+    const swing = 0.45 + 0.25 * fbm(noise, y / 45, 8.1, 2);
+    return W / 2 + (east - west) / 2 + (Math.min(west, east) - 6) * swing * bend + 3 * fbm(noise, y / 30, 2.2, 2);
+  };
   // The creek now: nearly straight down the middle, cut down into its trench.
   const axis = (y: number) => W / 2 + 2 * Math.sin(y / 23 + phase);
   const incision = 2;
@@ -541,13 +559,17 @@ export function generateBeaverValley(world: World, seed: number): WetlandLayout 
   for (let y = 0; y < H; y++) {
     const cx = axis(y);
     const ox = oldAxis(y);
-    const hf = halfFloor(y);
     const z0 = floor(y);
     for (let x = 0; x < W; x++) {
       const i = y * W + x;
-      const fromMid = Math.abs(x - W / 2) - hf;
-      const wall = smooth(fromMid / 40);
-      let ground = z0 + 9 * wall * (0.85 + 0.3 * fbm(noise2, x / 40, y / 40, 3)) + 0.08 * fbm(noise, x / 5, y / 5, 2);
+      // The walls drawn on warped ground, so their spurs and bays bend and bulge.
+      const wx = x + 9 * fbm(noise2, x / 45 + 11, y / 45, 2);
+      const wy = y + 12 * fbm(noise2, x / 45, y / 45 + 23, 2);
+      const side = wx < W / 2 ? 0 : 1;
+      const fromMid = Math.abs(wx - W / 2) - halfFloor(wy, side);
+      const wall = smooth(fromMid / (side === 0 ? 34 : 46));
+      const height = side === 0 ? 10 : 8;
+      let ground = z0 + height * wall * (0.8 + 0.4 * fbm(noise2, x / 40, y / 40, 3)) + 0.08 * fbm(noise, x / 5, y / 5, 2);
       let zone: WetZone = wall > 0.12 ? "upland" : "meadow";
       let surface: Texture = wall > 0.12 ? FOREST_SOIL : DRAINED_MEADOW_SOIL;
       // The old channel, long since abandoned: a shallow swale.
@@ -587,7 +609,7 @@ export function generateBeaverValley(world: World, seed: number): WetlandLayout 
     [0.75, 1],
   ] as const) {
     const y = Math.round(f * H);
-    world.sources.push({ x: Math.round(W / 2 + side * (halfFloor(y) + 4)), y, rate: 0.01 });
+    world.sources.push({ x: Math.round(W / 2 + side * (halfFloor(y, side < 0 ? 0 : 1) + 4)), y, rate: 0.01 });
   }
   return L;
 }
