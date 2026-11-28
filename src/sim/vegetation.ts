@@ -154,7 +154,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     moistureRange: [0.55, 0.9],
     establishMoisture: 0.75,
     groundwaterUse: 1,
-    shadeTolerance: 0.4,
+    shadeTolerance: 0.6,
     canopyClosure: 0,
     coverPerKg: 3,
     seedRadius: 4,
@@ -190,7 +190,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     establishMoisture: 0.95,
     groundwaterUse: 1,
     shadeTolerance: 0.1,
-    canopyClosure: 0.3,
+    canopyClosure: 0.7, // dense stems and standing litter: little light reaches the ground
     coverPerKg: 1.5,
     seedRadius: 6,
     seedRain: 0.01, // fluffy seed heads blow far
@@ -473,6 +473,11 @@ export const LATE_TREE = 6;
 export const MOSS = 7;
 export const BOG_SHRUB = 8;
 export const CONIFER = 9;
+/** The share of the ground an herb can hold under shade `sh` (0..1) from the layers above. */
+export function herbRoom(sh: number, shadeTolerance: number): number {
+  return Math.max(0, Math.min(1, 1 - HERB_SHADE * sh * (1 - shadeTolerance)));
+}
+
 /** Types in each layer. */
 const LAYER_TYPES = [HERB, SHRUB_LAYER, CANOPY].map((layer) => PLANT_TYPES.map((_, k) => k).filter((k) => PLANT_TYPES[k].layer === layer));
 
@@ -521,6 +526,14 @@ const COHORT = 20;
 const SUCKER = 10;
 /** Relative die-off per day in full shade for plants that can't stand any. */
 const SHADE_KILL = 0.003;
+/**
+ * Herbs hold only the ground the plants above leave them light for: a stand above casting
+ * shade `s` leaves room for 1 − HERB_SHADE·s·(1 − shadeTolerance) of a sward beneath, and the
+ * rest dies back at SHADE_OUT a day (a season). A dense cattail stand or willow thicket shades
+ * out the grass under it; shade-tolerant herbs hang on.
+ */
+const HERB_SHADE = 2;
+const SHADE_OUT = 1 / 30;
 /**
  * Die-off per day of upland plants whose roots stand in airless soil over a high water table
  * (see PlantType.aeration), at its worst: a stand dies back over a couple of years, on the
@@ -832,10 +845,11 @@ export class Vegetation {
         if (sj > 2 * size) shade += oj * u.canopyClosure;
         else if (sj * 2 >= size) used += oj;
       }
-      const space = Math.max(0, 1 - used);
       // In deep shade even tolerant plants grow slowly, but their seedlings take and they
       // persist; intolerant ones barely grow, rarely take, and die out.
       const sh = Math.min(1, shade);
+      const room = woody ? 1 : herbRoom(sh, tol);
+      const space = Math.max(0, room - used);
       const ssh = Math.min(1, seedShade);
       const light = 1 - sh + sh * tol * 0.4;
       const seedLight = 1 - ssh + ssh * tol;
@@ -867,7 +881,8 @@ export class Vegetation {
       const recruits = woody ? 0 : (seedlings * space + sprouts) * t.maxBiomass;
       // Drought and drowning (in real time); deep shade and, for full-grown woody plants, old age.
       const aging = oldAge > 0 ? oldAge * smoothstep(0.6, 1.2, size / t.stemMass) : 0;
-      const loss = ((t.dieback * (1 - water) + flooded + smothered) * days + (SHADE_KILL * shadeStress * shadeStress + aging) * dev) * occ;
+      const shadedOut = occ > room ? SHADE_OUT * (occ - room) * days : 0;
+      const loss = ((t.dieback * (1 - water) + flooded + smothered) * days + (SHADE_KILL * shadeStress * shadeStress + aging) * dev) * occ + shadedOut;
       // (Herbs never outgrow a full stand, even over a long step.)
       const grown = woody ? b[i] + growth : Math.min(Math.max(b[i], t.maxBiomass), b[i] + growth + recruits);
       const died = Math.min(grown, loss * t.maxBiomass);
@@ -992,6 +1007,30 @@ export class Vegetation {
   private unrootable(i: number): boolean {
     const w = this.world;
     return (w.rock[i] * (1 - w.woodShare[i]) > 0.05 && w.rockFillFraction(i) < ROOTABLE_FILL) || w.soil.count[i] === 0;
+  }
+
+  /**
+   * The plant community you'd see from above: the type showing the most ground through the
+   * layers over it (a layer covers as much as its stands fill, up to all of it). -1 for bare
+   * ground or less than `min` showing.
+   */
+  seenFromAbove(i: number, min = 0.12): number {
+    let best = -1;
+    let bestSeen = min;
+    let open = 1; // the share of the ground the layers above leave in view
+    for (let layer = CANOPY; layer >= HERB; layer--) {
+      let filled = 0;
+      for (const k of LAYER_TYPES[layer]) {
+        const o = Math.min(1, this.biomass[k][i] / PLANT_TYPES[k].maxBiomass);
+        filled += o;
+        if (o * open >= bestSeen) {
+          best = k;
+          bestSeen = o * open;
+        }
+      }
+      open *= 1 - Math.min(1, filled);
+    }
+    return best;
   }
 
   /** Wet ground: under water, waterlogged, a shallow water table, or soil near capacity. */

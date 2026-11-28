@@ -228,6 +228,15 @@ describe.runIf(MAP)("Restoration rehearsal", () => {
       const label = b === 0 ? "under water" : `table ${bands[b]}-${bands[b + 1]} m`;
       out(`  ${label.padEnd(18)} ${((n / area) * 100).toFixed(0).padStart(3)}% of area | ` + shown.map(([name], s) => `${name} ${n ? ((sum[s] / n) * 100).toFixed(0) : "-"}%`).join(" "));
     }
+    // How much of the project area's canarygrass hides under other plants on the plants map.
+    let grassKg = 0;
+    let hiddenKg = 0;
+    for (let i = 0; i < sc.world.cells; i++) {
+      if (!sc.focus?.[i]) continue;
+      grassKg += sim.vegetation.biomass[GRASS][i];
+      if (sim.vegetation.seenFromAbove(i) !== GRASS) hiddenKg += sim.vegetation.biomass[GRASS][i];
+    }
+    out(`  grass hidden under other plants on the map: ${grassKg > 0 ? ((hiddenKg / grassKg) * 100).toFixed(0) : "-"}%`);
     if (ARM === "diverted") {
       // Wherever the creek water got to, it fed a fen.
       expect(fenFed()).toBeGreaterThan(0.05);

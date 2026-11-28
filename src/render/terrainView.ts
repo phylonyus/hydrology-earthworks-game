@@ -281,21 +281,9 @@ export class TerrainView {
         out[2] = 0.75 - 0.6 * w.cover[i];
         return 1;
       case "plants": {
-        // The plant community you'd see from above: the tallest layer that's well established.
         const veg = this.sim.vegetation;
-        let best = -1;
-        let bestOcc = 0.12;
-        let bestLayer = -1;
-        for (let k = 0; k < PLANT_TYPES.length; k++) {
-          const o = veg.biomass[k][i] / PLANT_TYPES[k].maxBiomass;
-          const layer = PLANT_TYPES[k].layer;
-          if (o < 0.12) continue;
-          if (layer > bestLayer || (layer === bestLayer && o > bestOcc)) {
-            best = k;
-            bestOcc = o;
-            bestLayer = layer;
-          }
-        }
+        const best = veg.seenFromAbove(i);
+        const bestOcc = best < 0 ? 0 : Math.min(1, veg.biomass[best][i] / PLANT_TYPES[best].maxBiomass);
         if (best < 0) return 0;
         const c = PLANT_COLORS[best];
         out[0] = c[0];

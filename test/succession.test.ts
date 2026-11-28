@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Groundwater } from "../src/sim/groundwater";
-import { MOUNTAIN_FLORA } from "../src/sim/flora";
+import { MARSH_FLORA, MOUNTAIN_FLORA } from "../src/sim/flora";
 import { CATTAIL, GRASS, LATE_TREE, PLANT_TYPES, SEDGE, SHRUB, TREE, Vegetation, WILLOW } from "../src/sim/vegetation";
 import { makeWorld } from "./helpers";
 
@@ -62,12 +62,51 @@ describe("Succession", () => {
     }
     const occ = (k: number, x: number) => veg.biomass[k][w.index(x, 2)] / PLANT_TYPES[k].maxBiomass;
     for (const x of [0, 4, 8]) expect(occ(CATTAIL, x)).toBeGreaterThan(0.6); // 0.8 to 0.25 m deep
-    expect(occ(SEDGE, 9)).toBeGreaterThan(0.5); // the shallows
+    expect(occ(SEDGE, 9)).toBeGreaterThan(0.3); // the shallows, under the cattails' shade
     for (const x of [0, 4, 8]) expect(occ(GRASS, x)).toBeLessThan(0.05);
     for (const x of [16, 24]) expect(occ(CATTAIL, x)).toBeLessThan(0.01); // dry banks
     let willow = 0;
     for (let x = 12; x < 30; x++) willow += occ(WILLOW, x);
     expect(willow).toBeGreaterThan(2); // willows on the wet banks
+  });
+
+  it("cattails coming into a canarygrass sward shade it out, and the plants map shows what's left", { timeout: 120_000 }, () => {
+    // A drained marsh's canarygrass sward, the water table held 0.1 to 0.43 m down (ground rises
+    // 3 cm a column), with or without cattails coming in.
+    const sward = (cattails: boolean) => {
+      const w = makeWorld(12, 4, (x) => 10.1 + x * 0.03, {}, [0.2, 0.55, 0.2, 0.05, 0], 6);
+      w.pet = 4e-3 / DAY;
+      const gw = new Groundwater(w);
+      const veg = new Vegetation(w, gw);
+      veg.flora = MARSH_FLORA.map((name, k) => (k === CATTAIL && !cattails ? null : name));
+      veg.initialise((k) => (k === GRASS ? 0.33 : k === CATTAIL ? 0.3 : 0));
+      veg.nutrients.fill(1);
+      for (let d = 0; d < 365; d++) {
+        gw.initialise(() => 10);
+        for (let i = 0; i < w.cells; i++) w.moisture[i] = w.moistureCapacityAt(i) * Math.max(0.15, Math.min(1, 1 - gw.depthToWater(i) / 1.5));
+        veg.step(DAY);
+      }
+      return { w, veg, occ: (k: number, x: number) => veg.biomass[k][w.index(x, 2)] / PLANT_TYPES[k].maxBiomass };
+    };
+    const marsh = sward(true);
+    const open = sward(false);
+    // Where the cattails grow dense (table 0.16-0.22 m down, above where grass drowns), the
+    // grass is going; without them it stands: the shade did it, not the water.
+    for (let x = 2; x <= 4; x++) {
+      expect(marsh.occ(CATTAIL, x)).toBeGreaterThan(0.55);
+      expect(marsh.occ(GRASS, x)).toBeLessThan(0.45);
+      expect(open.occ(GRASS, x)).toBeGreaterThan(0.9);
+    }
+    // And the grass that's left mostly shows on the plants map: only the thinning sward under
+    // the edge of the cattails (a mixed stand the map paints as cattail) hides.
+    const { w, veg } = marsh;
+    let grass = 0;
+    let hidden = 0;
+    for (let i = 0; i < w.cells; i++) {
+      grass += veg.biomass[GRASS][i];
+      if (veg.seenFromAbove(i) !== GRASS) hidden += veg.biomass[GRASS][i];
+    }
+    expect(hidden / grass).toBeLessThan(0.25);
   });
 
   // A restored beaver meadow: sixty ecological years beside a pond that floods each spring.
