@@ -147,6 +147,8 @@ export class Timeline {
     if (this.fastDry && this.settled()) {
       this.mode = "dry";
       this.sim.flow.halt();
+      // Its speeds are gone with it: nothing reads the water as solved until it runs again.
+      this.sim.solvedFor = 0;
       out.wetEnded = true;
     }
   }
@@ -170,6 +172,8 @@ export class Timeline {
     if (this.fastDry && this.settled()) {
       this.mode = "dry";
       this.sim.flow.halt();
+      // Its speeds are gone with it: nothing reads the water as solved until it runs again.
+      this.sim.solvedFor = 0;
       this.sim.invalidateGpu();
       out.wetEnded = true;
     }

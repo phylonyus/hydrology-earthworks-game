@@ -68,6 +68,13 @@ describe("Restoration maps start degraded", () => {
     expect(m.salmon).toBeNull();
     sim.advance(5400);
     m.update();
+    // ...nor before a storm's high water has come and gone.
+    expect(m.salmon).toBeNull();
+    const surge = w.surge;
+    w.surge = 1;
+    m.update();
+    w.surge = surge;
+    m.update();
     const f = m.salmon!;
     // Up the lower creek to the foot of the workings, and no further.
     const toFoot = (1 - DREDGED_FOOT) * w.height;

@@ -24,8 +24,11 @@ const EVERY = Number(process.env.EVERY ?? 30);
 const out = (s: string) => process.stderr.write(s + "\n");
 
 /** The standard fix for each map. */
+/** The salmon treatment's new channel: its centreline x on each row it runs (for PROFILE). */
+const salmonCourse = new Map<number, number>();
+
 export const TREATMENTS: Partial<Record<MapKind, (sc: Scenario) => void>> = {
-  // A new creek through the tailings: a winding channel 2 m wide, cut from the creek above the
+  // A new creek through the tailings: a winding channel 4 m wide, cut from the creek above the
   // workings to the creek below them on an even grade (no drop), its banks graded down to a
   // floodplain; pools dug every 25 rows behind a log jam on one bank; the ditch blocked at its
   // head; and willow planted along the new banks.
@@ -56,6 +59,7 @@ export const TREATMENTS: Partial<Record<MapKind, (sc: Scenario) => void>> = {
       const t = (y - y0) / (y1 - y0);
       const ends = Math.sin(Math.PI * t);
       pts.push([x0 + (x1 - x0) * t + ends * (22 + 12 * Math.sin(y / 15)), y]);
+      salmonCourse.set(y, pts[pts.length - 1][0]);
     }
     const tailings = [0.22, 0.05, 0.02, 0, 0.71];
     // Cut to the distance from the centreline, so the channel keeps its width through the bends.
@@ -66,11 +70,14 @@ export const TREATMENTS: Partial<Record<MapKind, (sc: Scenario) => void>> = {
       const d = dist[i];
       if (d > 12 || y < y0 - 3 || y > y1 + 3) continue;
       const bed = z0 + ((z1 - z0) * Math.min(1, Math.max(0, (y - y0) / (y1 - y0))));
-      // Channel 2.5 m wide, banks up to a floodplain 0.7 m above its bed, sloping up beyond.
-      const want = d <= 1.25 ? bed : d <= 6 ? bed + 0.7 : bed + 0.7 + (d - 6) * 0.4;
+      // Channel 4 m wide, banks up to a floodplain 0.7 m above its bed, sloping up beyond.
+      const want = d <= 2 ? bed : d <= 7 ? bed + 0.7 : bed + 0.7 + (d - 7) * 0.4;
+      // Digging takes the ditch's boulders out with it.
+      if (d <= 7) w.rock[i] = 0;
       const h = w.ground(i) - want;
       if (h > 0) w.soil.remove(i, Math.min(h, w.soil.total[i] - 0.05), null);
-      else if (d <= 6) w.soil.deposit(i, tailings, 0, -h);
+      // Fill only between the ends: beyond them it would plug the old creek the cut joins.
+      else if (d <= 7 && y >= y0 && y <= y1) w.soil.deposit(i, tailings, 0, -h);
     }
     // Pools, each behind a log jam on alternate banks.
     for (let k = 0; k < pts.length; k += 25) {
@@ -269,6 +276,68 @@ describe.runIf(MAP)("Restoration rehearsal", () => {
           signs.map(([name, types]) => `${name} ${(cover(types) * 100).toFixed(0)}% (${kg(types).toFixed(2)}x)`).join(" ") +
           ` | fen-fed ${(fenFed() * 100).toFixed(0)}% | colonies ${sim.beavers.colonies.length} | ${goals}`,
       );
+      if (kind === "salmon" && why) out("  " + why);
+    };
+    /**
+     * Why the reachable channel isn't spawning bed, inside the project area and out of it (the
+     * intact reaches): the first test each cell fails, and the mean gravel and fines in its top
+     * 10 cm.
+     */
+    const spawnWhy = (path: Uint8Array) => {
+      const w = sc.world;
+      const fr = new Float64Array(5);
+      const tally = (inside: boolean) => {
+        const n: Record<string, number> = { shallow: 0, deep: 0, slow: 0, fast: 0, rock: 0, sandy: 0, fines: 0, ok: 0 };
+        let gravel = 0;
+        let fines = 0;
+        let cells = 0;
+        for (let i = 0; i < w.cells; i++) {
+          if (path[i] !== 1 || !!sc.focus?.[i] !== inside) continue;
+          const h = w.water[i];
+          const v = Math.hypot(w.vx[i], w.vy[i]);
+          w.soil.surfaceFracs(i, 0.1, fr);
+          cells++;
+          gravel += fr[4];
+          fines += fr[1] + fr[2] + fr[3];
+          const why =
+            h < 0.15 ? "shallow" : h > 0.6 ? "deep" : v < 0.3 ? "slow" : v > 1.2 ? "fast" : w.rock[i] > 0.05 ? "rock" : fr[4] < 0.5 ? "sandy" : fr[1] + fr[2] + fr[3] > 0.15 ? "fines" : "ok";
+          n[why]++;
+        }
+        return `${cells} cells, gravel ${(gravel / Math.max(1, cells)).toFixed(2)} fines ${(fines / Math.max(1, cells)).toFixed(2)}: ` + Object.entries(n).filter(([, c]) => c > 0).map(([k, c]) => `${k} ${c}`).join(" ");
+      };
+      return `spawn, area: ${tally(true)} | reaches: ${tally(false)}`;
+    };
+    let why = "";
+    // PROFILE=1: the creek's bed down the map (lowest ground of its channel in each row), start and end.
+    const bedRow = (y: number) => {
+      let lo = Infinity;
+      let at = 0;
+      const cx = salmonCourse.get(y);
+      for (let x = 0; x < sc.world.width; x++) {
+        const z = sc.layout?.zoneOf(y * sc.world.width + x);
+        const on = cx !== undefined ? Math.abs(x - cx) <= 2 : z === "ditch" || z === "stream";
+        if (on && sc.world.ground(y * sc.world.width + x) < lo) (lo = sc.world.ground(y * sc.world.width + x)), (at = x);
+      }
+      return [lo, at];
+    };
+    const profileStart = Array.from({ length: sc.world.height }, (_, y) => bedRow(y));
+    /** The profile with the water as the last survey saw it. */
+    let profileAtSurvey = "";
+    const profile = () => {
+      const lines: string[] = [];
+      // PROFILE=a-b,c-d: every row in those ranges; otherwise every third row.
+      const ranges = (process.env.PROFILE ?? "").split(",").map((r) => r.split("-").map(Number)).filter((r) => r.length === 2);
+      const rows = ranges.length ? ranges.flatMap(([a, b]) => Array.from({ length: b - a + 1 }, (_, k) => a + k)) : Array.from({ length: Math.ceil(sc.world.height / 3) }, (_, k) => 3 * k);
+      for (const y of rows) {
+        const [z, x] = bedRow(y);
+        const i = y * sc.world.width + x;
+        const v = Math.hypot(sc.world.vx[i], sc.world.vy[i]);
+        // Discharge down through the row (m³/s): the flow across its faces with the row above.
+        let q = 0;
+        for (let x = 0; x < sc.world.width; x++) q += sc.world.qy[y * sc.world.width + x] * sc.world.params.dx;
+        lines.push(`  row ${y} Q ${q.toFixed(2)} x ${x}: bed ${profileStart[y][0].toFixed(2)} -> ${z.toFixed(2)} (${(z - profileStart[y][0]).toFixed(2)}) water ${sc.world.water[i].toFixed(2)} at ${v.toFixed(2)} m/s, level ${(z + sc.world.water[i]).toFixed(2)} rock ${sc.world.rock[i].toFixed(2)} n+ ${sc.world.plantRoughness[i].toFixed(3)} wood ${sc.world.woodShare[i].toFixed(2)}`);
+      }
+      return lines.join("\n");
     };
     const began = performance.now();
     report();
@@ -277,7 +346,13 @@ describe.runIf(MAP)("Restoration rehearsal", () => {
     while (t.day < DAYS) {
       t.advance(120, 5);
       // The salmon survey runs in the tail of each storm (as the game updates every frame).
-      if (kind === "salmon") m.update();
+      if (kind === "salmon") {
+        const was = m.salmon;
+        m.update();
+        // Read the channel as the survey saw it, in the same step.
+        if (m.salmon !== was && m.salmon) why = `day ${t.day.toFixed(1)} surge ${sc.world.surge.toFixed(2)}: ` + spawnWhy(m.salmon.path);
+        if (m.salmon !== was && process.env.PROFILE) profileAtSurvey = `  survey on day ${t.day.toFixed(1)}:\n` + profile();
+      }
       if (t.day >= next) {
         next += EVERY;
         report();
@@ -321,6 +396,7 @@ describe.runIf(MAP)("Restoration rehearsal", () => {
         [...hiddenBy].map(([name, kg]) => `${name} ${((kg / grassKg) * 100).toFixed(0)}%`).join(", ") +
         ")",
     );
+    if (process.env.PROFILE) out(profileAtSurvey);
     // SNAP=file.png: the map as it ends, shaded, with the salmon survey on it on a salmon creek.
     if (process.env.SNAP) {
       const w = sc.world;

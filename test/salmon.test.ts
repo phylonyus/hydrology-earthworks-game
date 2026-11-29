@@ -84,10 +84,10 @@ describe("Salmon survey", () => {
   });
 
   it("counts the pools fish can reach, each patch of deep water once", () => {
-    const holes = (x: number, y: number) => channel(Math.abs(y - 20) < 3 || Math.abs(y - 40) < 3 ? 0.8 : 0.3)(x);
+    const holes = (x: number, y: number) => channel(Math.abs(y - 20) < 3 || Math.abs(y - 40) < 3 ? 1.2 : 0.3)(x);
     expect(creek({ depth: holes }).survey().pools).toBe(2);
     // A pond off to the side, out of reach, doesn't count.
-    const pond = (x: number, y: number) => (x >= 15 && x <= 18 && y >= 25 && y <= 30 ? 0.9 : holes(x, y));
+    const pond = (x: number, y: number) => (x >= 15 && x <= 18 && y >= 25 && y <= 30 ? 1.3 : holes(x, y));
     const { survey } = creek({ depth: pond, rise: (x) => (x >= 13 && x <= 14 ? 1 : 0) });
     expect(survey().pools).toBe(2);
   });

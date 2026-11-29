@@ -67,14 +67,17 @@ export class Metrics {
   /**
    * On a salmon creek, what it offers the fish (salmon.ts), now and at the start. The goals read
    * the creek at base flow, as the hydraulic solver runs it: surveyed every ten simulated minutes
-   * of a storm's tail, once its surge has fallen to SURVEY_SURGE (and the solver has run for
-   * SURVEY_SETTLE), and held from the last survey
+   * of a storm's tail, once its surge has risen above SURVEY_SURGE and fallen back to it (and
+   * the solver has run for SURVEY_SETTLE), and held from the last survey
    * through the dry spells between (the dry clock's routed water is too rough to judge by).
    * Null until the first such survey.
    */
   salmon: SalmonSurvey | null = null;
   salmonStart: SalmonSurvey | null = null;
   private salmonAt = -Infinity;
+  /** Whether the solver's current run has seen a storm's surge yet (none before it ran the creek in full). */
+  private crested = false;
+  private solvedWas = 0;
   private readonly focusCells: number[] = [];
   private readonly allCells: number[] = [];
   /** Simulation time at the baseline (s). */
@@ -135,7 +138,10 @@ export class Metrics {
     this.peat = this.peatVolume();
     this.updateFocus();
     this.organic = this.organicVolume();
-    if (this.fish && this.sim.solvedFor >= SURVEY_SETTLE && this.sim.world.surge <= SURVEY_SURGE && this.sim.time - this.salmonAt >= 600) {
+    if (this.sim.solvedFor < this.solvedWas) this.crested = false;
+    this.solvedWas = this.sim.solvedFor;
+    if (this.sim.world.surge > SURVEY_SURGE) this.crested = true;
+    if (this.fish && this.crested && this.sim.solvedFor >= SURVEY_SETTLE && this.sim.world.surge <= SURVEY_SURGE && this.sim.time - this.salmonAt >= 600) {
       this.salmon = surveySalmon(world, vegetation, this.focus);
       this.salmonAt = this.sim.time;
       this.salmonStart ??= this.salmon;

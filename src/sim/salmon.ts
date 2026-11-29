@@ -28,8 +28,8 @@ export const SPAWN_SPEED: readonly [number, number] = [0.3, 1.2];
 export const SPAWN_BED = 0.1;
 export const SPAWN_GRAVEL = 0.5;
 export const SPAWN_FINES = 0.15;
-/** A pool: water at least this deep (m), where fish rest. */
-export const POOL_DEPTH = 0.6;
+/** A pool: water at least this deep (m), where adult chinook hold and rest. */
+export const POOL_DEPTH = 1.0;
 /** Channel counts as shaded with this much canopy (0..1) within SHADE_REACH cells of it. */
 export const SHADE_CLOSURE = 0.5;
 export const SHADE_REACH = 2;

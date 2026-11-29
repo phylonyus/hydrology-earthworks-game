@@ -40,6 +40,13 @@ export const DREDGED_FOOT = 0.82;
  */
 export const DROP = 0.8;
 const SILL = 0.3;
+/**
+ * The boulders a century of floods have left lying on the ditch's clay floor, too big for it to
+ * move: what has kept the ditch from cutting down into the clay (m of rock).
+ */
+const DITCH_LAG = 0.08;
+/** The bedrock riffle the creek leaves the map over, holding its bed where it is (m of rock). */
+const OUTLET_ROCK = 0.15;
 /** The creek's own channel: half its width (cells) and how deep it runs below the floodplain (m). */
 const CREEK_HALF = 1;
 const CREEK_DEPTH = 0.7;
@@ -195,12 +202,18 @@ export function generateDredgedCreek(world: World, seed: number): WetlandLayout 
         if (d < half) surface = work ? HARDPAN : withStones(CREEK_GRAVEL, 0.1 * s);
         if (work) layers = [[z0 - 1.6, till], [bed - 0.3, HARDPAN]];
       }
+      // The bedrock riffle across the valley floor at the mouth: set into the bed, not on it.
+      const outlet = y >= H - 3 && zone !== "upland";
+      if (outlet) ground -= OUTLET_ROCK;
       // Under the surface layer (0.3 m), whatever lies beneath, cut down where the ground is lower.
       layers = layers.map(([z, t]) => [Math.min(z, ground - 0.3), t] as [number, Texture]);
       layers.push([ground, surface]);
       stack(world, i, z0 - 7 - fbm(noise2, x / 35 + 7, y / 35, 2), layers);
-      // The sill at the foot of the workings: boulders on the lip the ditch spills over.
-      if (work && foot - y <= 1 && d < DITCH_HALF + 1) world.rock[i] = SILL;
+      if (work && d < DITCH_HALF + 1) world.rock[i] = DITCH_LAG;
+      // The sill at the foot of the workings: boulders on the lip the ditch spills over, keyed
+      // into its banks so the water can't get round it.
+      if (work && foot - y <= 2 && d < DITCH_HALF + 3) world.rock[i] = SILL;
+      if (outlet) world.rock[i] = OUTLET_ROCK;
       L.zone[i] = Z(zone);
     }
   }

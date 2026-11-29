@@ -257,7 +257,7 @@ export const BRIEFS: Record<MapKind, Brief> = {
       ),
       forFish(
         "Resting pools",
-        "Pools at least 0.6 m deep, that fish can get to, let them rest on the way up and shelter the young. Log jams scour pools below them; old dredge ponds joined to the creek count too.",
+        "Pools at least 1 m deep, that fish can get to, let them rest on the way up and shelter the young. Log jams scour pools below them; old dredge ponds joined to the creek count too.",
         5,
         (f) => f.pools,
         (v) => v.toFixed(0),
