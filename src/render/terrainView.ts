@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { SalmonSurvey } from "../sim/salmon";
 import { ARMOR_THICKNESS } from "../sim/erosion";
 import { RECHARGE_MEMORY } from "../sim/groundwater";
 import { GRAIN_CLASSES, ORGANIC } from "../sim/params";
@@ -99,7 +100,16 @@ export type Overlay =
   | "cover"
   | "plants"
   | "peat"
-  | "humus";
+  | "humus"
+  | "salmon";
+
+/** The salmon overlay: where fish get to, where they're stopped, spawning gravel and pools. */
+export const SALMON_COLORS: Record<"path" | "stopped" | "spawn" | "pool", RGB> = {
+  path: [0.15, 0.8, 0.75],
+  stopped: [0.92, 0.18, 0.12],
+  spawn: [0.98, 0.78, 0.12],
+  pool: [0.32, 0.14, 0.7],
+};
 
 /** The project area's outline while it's highlighted: bright gold. */
 const HIGHLIGHT_EDGE: RGB = [1, 0.84, 0.25];
@@ -118,6 +128,8 @@ export class TerrainView {
   overlay: Overlay = "none";
   /** Cells of the project area to pick out (the rest dimmed, its border drawn), or null. */
   highlight: Uint8Array | null = null;
+  /** The latest salmon survey (Metrics.salmon), for the salmon overlay. */
+  salmon: SalmonSurvey | null = null;
 
   /** Draw contour lines (every 25 cm, heavier every metre) on top of everything else. */
   get contours(): boolean {
@@ -334,6 +346,20 @@ export class TerrainView {
         const mmPerDay = (this.sim.groundwater.recentRecharge[i] / RECHARGE_MEMORY) * 86400 * 1000;
         if (mmPerDay < 0.1) return 0;
         vividColor(Math.log10(mmPerDay / 0.1) / 3, out);
+        return 1;
+      }
+      case "salmon": {
+        const f = this.salmon;
+        if (!f) return 0;
+        let c: RGB | null = null;
+        if (f.path[i] === 1) c = SALMON_COLORS.path;
+        if (f.path[i] === 2) c = SALMON_COLORS.stopped;
+        if (f.habitat[i] === 1) c = SALMON_COLORS.spawn;
+        if (f.habitat[i] === 2 && f.path[i] === 1) c = SALMON_COLORS.pool;
+        if (!c) return 0;
+        out[0] = c[0];
+        out[1] = c[1];
+        out[2] = c[2];
         return 1;
       }
       case "watertable":

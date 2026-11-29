@@ -101,6 +101,14 @@ export class Simulation {
   }
 
   /**
+   * How long (s) the hydraulic solver has run the water since the dry clock last stepped (on the
+   * CPU or the GPU). The dry clock's steady routing fills the channels to a rough normal depth
+   * reach by reach: right in volume, too rough for a fish's eye view, until the solver has had
+   * time to run it smooth.
+   */
+  solvedFor = 0;
+
+  /**
    * Advance about `seconds` of the wet clock on the GPU: one batch of substeps, then the CPU's
    * share (applying erosion to the soil layers, slumping, the slow processes on their clock).
    * Returns the simulated time actually advanced.
@@ -124,6 +132,7 @@ export class Simulation {
     gpu.run(substeps);
     const r = await gpu.download(this.hydrology, this.epoch, (i) => this.touchSoil(i));
     if (r.substeps > 0) this.gpuDt = r.seconds / r.substeps;
+    this.solvedFor += r.seconds;
     this.tallyGpuBudgets(r.seconds, r.outWater, r.outSediment);
     if (this.erosionEnabled && r.seconds > 0) {
       // The lips beyond the open edges wear on the CPU, from the outflow at the batch's end.
@@ -193,6 +202,7 @@ export class Simulation {
   }
 
   private substep(dt: number): void {
+    this.solvedFor += dt;
     this.hydrology.step(dt, this.region);
     this.flow.step(dt);
     if (this.erosionEnabled) {
@@ -222,6 +232,7 @@ export class Simulation {
    * downhill to top up the ponds and channels it feeds.
    */
   dryStep(dt: number, drizzle = 0): void {
+    this.solvedFor = 0;
     const w = this.world;
     const before = this.waterBefore;
     const loose = this.loose;

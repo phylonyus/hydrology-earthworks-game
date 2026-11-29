@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { buildScenario, type MapKind } from "../src/sim/maps";
 import { Metrics } from "../src/sim/metrics";
-import { BOG_SHRUB, CATTAIL, CONIFER, GRASS, MOSS, SEDGE, SHRUB, WILLOW } from "../src/sim/vegetation";
+import { DREDGED_FOOT } from "../src/sim/dredged";
+import { BOG_SHRUB, CATTAIL, CONIFER, GRASS, MOSS, SEDGE, SHRUB, TREE, WILLOW } from "../src/sim/vegetation";
 
 /**
  * Each restoration map starts looking like its story's problem: the project area is dry and
@@ -57,6 +58,34 @@ describe("Restoration maps start degraded", () => {
     }
     expect(ditches).toBeGreaterThan(1000);
     expect(lower).toBeGreaterThan(0.9 * rows);
+  });
+
+  it("salmon creek: at base flow the fish get up the lower creek and stop at the drop below the dredged reach", { timeout: 600_000 }, () => {
+    const sc = buildScenario("salmon", 1);
+    const { world: w, sim, layout: L } = sc;
+    const m = new Metrics(sim, sc.focus, true);
+    // No survey until the hydraulic solver has run the creek.
+    expect(m.salmon).toBeNull();
+    sim.advance(5400);
+    m.update();
+    const f = m.salmon!;
+    // Up the lower creek to the foot of the workings, and no further.
+    const toFoot = (1 - DREDGED_FOOT) * w.height;
+    expect(f.upstream).toBeGreaterThan(toFoot - 12);
+    expect(f.upstream).toBeLessThan(toFoot + 3);
+    let ditchReached = 0;
+    let ponds = 0;
+    for (let i = 0; i < w.cells; i++) {
+      if (L!.zoneOf(i) === "ditch" && f.path[i] === 1) ditchReached++;
+      if (L!.zoneOf(i) === "dredgepond") ponds++;
+    }
+    expect(ditchReached).toBe(0);
+    // The ditch's clay floor is no spawning bed, and there are no pools the fish can reach.
+    expect(f.spawning).toBeLessThan(20);
+    expect(f.pools).toBe(0);
+    // Old dredge ponds lie between the ridges; the tailings are nearly bare.
+    expect(ponds).toBeGreaterThan(300);
+    expect(m.focusCover[WILLOW] + m.focusCover[TREE]).toBeLessThan(0.1);
   });
 
   it.each([1, 2, 3, 4])("bog (seed %i): a raised dome drained for forestry: planted spruce and shrub, the moss bleached", { timeout: 60_000 }, (seed) => {

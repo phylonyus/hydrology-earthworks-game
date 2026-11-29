@@ -286,7 +286,7 @@ moss has died back, and spruce and shrubs have moved in.
   floodplain, no pools and no spawning gravel bars. Restoration means regrading the tailings
   into a floodplain and winding channel.
 
-Both are realistic and common. **Decided: start with B**, because the fix is moving huge
+Both are realistic and common. **Decided: start with B** (built as an interior PNW dredge field, see "As built"), because the fix is moving huge
 amounts of earth, which is exactly what the tools do. A has the culvert, which is a
 satisfying, very real single fix. It could be added later as a road crossing at the bottom of
 the mined valley.
@@ -341,6 +341,31 @@ the mined valley.
 - A PNW/boreal flora: conifers and alder along the stream. Much of this can be reused from the
   boreal and mountain floras.
 - Fish visuals.
+
+### As built (2026-11-28)
+- **Map:** "Salmon creek" (`src/sim/dredged.ts`), modelled on interior Pacific Northwest dredge
+  fields (Yankee Fork, Idaho; Sumpter Valley, Oregon), which are real salmon restoration sites.
+  The user accepted either Alaska or the PNW, whichever is more realistic.
+  - **Dredged reach:** the middle 64% of the valley. Crescent tailings ridges in two or three
+    side-by-side dredge passes, with dredge ponds between them.
+  - **Ditch:** wide and shallow, with a clay floor, along the west wall.
+  - **Drop:** about 1.1 m over a boulder sill where the ditch rejoins the old creek.
+  - **Intact creek:** winding, riffle and pool, above and below the workings.
+  - **Climate and fish:** a snowmelt climate (the beaver valley's) and chinook and steelhead
+    thresholds.
+- **No gravel class.** The cobble class's critical shear (25 Pa) is about 3 cm gravel by Shields,
+  so "gravel" in the goals means a cobble-class share of at least 0.5 and fines of at most 0.15
+  in the top 10 cm of the bed.
+- **Survey** (`src/sim/salmon.ts`): a fish path from the mouth, spawning m², reachable pools and
+  shade, read off the hydraulic solver's water and speeds.
+  - It runs only in a storm's tail, once the surge is back near base flow and the solver has run
+    30 minutes. It holds between storms, because the dry clock's routed water is too rough.
+  - The goals and the salmon overlay update after high water.
+- **Passage rules:**
+  - 0.24 m depth, allowing two cells of 0.12 m skittering;
+  - speeds up to 2.5 m/s;
+  - leaps up to 0.45 m, from a pool 1.25 times the leap height deep (at least 0.3 m).
+- **Phase 2, not built yet:** fish sprites and a redd count, and the culvert.
 
 ## Creek valley
 

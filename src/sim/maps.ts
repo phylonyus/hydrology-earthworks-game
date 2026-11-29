@@ -4,13 +4,14 @@ import { defaultParams, type PerClass } from "./params";
 import { Simulation } from "./simulation";
 import { defaultDesert, generateDesertWash, generateValley, valleyForSeed } from "./terrain";
 import { Timeline } from "./timeline";
-import { BOREAL_FLORA, DESERT_FLORA, MARSH_FLORA, MOUNTAIN_FLORA } from "./flora";
+import { BOREAL_FLORA, DESERT_FLORA, MARSH_FLORA, MOUNTAIN_FLORA, PNW_FLORA } from "./flora";
+import { generateDredgedCreek } from "./dredged";
 import { BOG_SHRUB, CATTAIL, CONIFER, GRASS, LATE_TREE, MOSS, SEDGE, SHRUB, TREE, WILLOW } from "./vegetation";
 import { generateBeaverValley, generateMarsh, generatePeatland, type WetlandLayout, type WetZone } from "./wetlands";
 import { Weather } from "./weather";
 import { World } from "./world";
 
-export type MapKind = "desert" | "creek" | "peatland" | "marsh" | "beaver";
+export type MapKind = "desert" | "creek" | "peatland" | "marsh" | "beaver" | "salmon";
 
 export const MAP_TITLES: Record<MapKind, string> = {
   desert: "Desert wash",
@@ -18,6 +19,7 @@ export const MAP_TITLES: Record<MapKind, string> = {
   peatland: "Boreal peatland",
   marsh: "River marsh",
   beaver: "Beaver valley",
+  salmon: "Salmon creek",
 };
 
 /** Everything that makes up one playable scenario. */
@@ -50,6 +52,7 @@ const INFLOW_SEDIMENT: Record<MapKind, { total: number; mix: [number, number, nu
   marsh: { total: 0.012, mix: [0.1, 0.55, 0.28, 0.07], surgeRef: 2.5 }, // a lowland river's silt and clay
   peatland: { total: 0.0005, mix: [0.05, 0.15, 0.1, 0.7], surgeRef: 1.5 }, // nearly clear, humic detritus
   creek: { total: 0.01, mix: [0.35, 0.4, 0.18, 0.07], surgeRef: 1 },
+  salmon: { total: 0.004, mix: [0.6, 0.25, 0.08, 0.07], surgeRef: 2.5 }, // snowmelt freshets off granite: mostly sand
 };
 
 export function buildScenario(kind: MapKind, seed: number): Scenario {
@@ -169,6 +172,52 @@ function buildMap(kind: MapKind, seed: number): Scenario {
     });
     const timeline = new Timeline(sim, weather, new Climate(TEMPERATE, seed, 140));
     return { kind, world, sim, weather, timeline, focus: zoneMask(L, ["meadow"]), layout: L };
+  }
+
+  if (kind === "salmon") {
+    const L = generateDredgedCreek(world, seed);
+    // Tailings and outwash are open gravel: groundwater moves through them freely.
+    world.params.hydraulicConductivity = 1e-4;
+    settleWetland(sim, L);
+    sim.vegetation.flora = PNW_FLORA;
+    const near = zoneDistance(L, world.width, "stream");
+    const nearDitch = zoneDistance(L, world.width, "ditch");
+    sim.vegetation.initialise((type, i) => {
+      const zone = L.zoneOf(i);
+      const p = patch(i, 9);
+      switch (zone) {
+        case "stream":
+        case "ditch":
+          return 0;
+        case "tailings":
+          // Bare cobble: a few alders and willows where roots find water, in the troughs.
+          if (L.table(0, Math.floor(i / world.width)) > world.soilTop(i) - 1.2) {
+            if (type === TREE) return Math.max(0, p - 0.75) * 12;
+            if (type === WILLOW) return Math.max(0, p - 0.7) * 4;
+          }
+          if (type === GRASS) return 0.02 * p;
+          return 0;
+        case "dredgepond":
+          return type === CATTAIL ? Math.max(0, p - 0.5) * 1.5 : type === SEDGE ? 0.1 * p : 0;
+        case "floodplain":
+          // Along the ditch, a strip of grass; along the old creek, alder and willow.
+          if (nearDitch[i] < 4) return type === GRASS ? 0.25 : 0;
+          if (type === WILLOW) return near[i] <= 4 ? 2 + 2 * p : Math.max(0, p - 0.6) * 5;
+          if (type === TREE) return near[i] <= 10 ? Math.max(0, p - 0.3) * 18 : Math.max(0, p - 0.5) * 14;
+          if (type === SEDGE) return near[i] <= 2 ? 0.3 : 0;
+          if (type === GRASS) return 0.15;
+          return 0;
+        default:
+          // The walls: Douglas-fir and redcedar, alder low down.
+          if (type === LATE_TREE) return Math.max(0, p - 0.25) * 28;
+          if (type === TREE) return Math.max(0, 0.5 - p) * 10;
+          if (type === GRASS) return 0.1;
+          return 0;
+      }
+    });
+    // Snowmelt in spring, summer storms: the same calendar as the beaver valley's mountains.
+    const timeline = new Timeline(sim, weather, new Climate(TEMPERATE, seed, 140));
+    return { kind, world, sim, weather, timeline, focus: zoneMask(L, ["tailings", "dredgepond", "ditch"]), layout: L };
   }
 
   if (kind === "marsh") {

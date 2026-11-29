@@ -3,10 +3,12 @@ import { type PerClass, withStones } from "./params";
 import { inletAcross } from "./terrain";
 import type { World } from "./world";
 
-type Texture = Readonly<PerClass>;
+export type Texture = Readonly<PerClass>;
 
 /** What a cell is, for planting the starting vegetation. */
-export type WetZone = "upland" | "stream" | "fen" | "bog" | "drained" | "pond" | "ditch" | "meadow" | "levee" | "oxbow" | "backswamp" | "terrace";
+export type WetZone =
+  | "upland" | "stream" | "fen" | "bog" | "drained" | "pond" | "ditch" | "meadow" | "levee" | "oxbow" | "backswamp" | "terrace"
+  | "tailings" | "dredgepond" | "floodplain";
 
 export interface WetlandLayout {
   zone: Uint8Array;
@@ -17,10 +19,13 @@ export interface WetlandLayout {
   pondLevel(i: number): number;
 }
 
-const ZONES: readonly WetZone[] = ["upland", "stream", "fen", "bog", "drained", "pond", "ditch", "meadow", "levee", "oxbow", "backswamp", "terrace"];
-const Z = (z: WetZone) => ZONES.indexOf(z);
+const ZONES: readonly WetZone[] = [
+  "upland", "stream", "fen", "bog", "drained", "pond", "ditch", "meadow", "levee", "oxbow", "backswamp", "terrace",
+  "tailings", "dredgepond", "floodplain",
+];
+export const Z = (z: WetZone) => ZONES.indexOf(z);
 
-function layout(world: World, table: (x: number, y: number) => number, pond: Float32Array): WetlandLayout {
+export function layout(world: World, table: (x: number, y: number) => number, pond: Float32Array): WetlandLayout {
   const zone = new Uint8Array(world.cells);
   return {
     zone,
@@ -31,7 +36,7 @@ function layout(world: World, table: (x: number, y: number) => number, pond: Flo
 }
 
 /** Stack layers from the bedrock up: each entry is [top elevation, texture]. */
-function stack(world: World, i: number, bed: number, layers: Array<[number, Texture]>): void {
+export function stack(world: World, i: number, bed: number, layers: Array<[number, Texture]>): void {
   world.bedrock[i] = bed;
   let z = bed;
   for (const [top, tex] of layers) {
@@ -42,7 +47,7 @@ function stack(world: World, i: number, bed: number, layers: Array<[number, Text
   }
 }
 
-const smooth = (t: number) => {
+export const smooth = (t: number) => {
   const u = Math.min(1, Math.max(0, t));
   return u * u * (3 - 2 * u);
 };
@@ -50,11 +55,11 @@ const smooth = (t: number) => {
 // --- Boreal peatland ---------------------------------------------------------------------
 
 /** Glacial till: stony silty clay, slow to drain. */
-const TILL: Texture = [0.35, 0.4, 0.25, 0, 0];
+export const TILL: Texture = [0.35, 0.4, 0.25, 0, 0];
 /** Sand and gravel of an esker ridge. */
 const ESKER_SAND: Texture = [0.75, 0.18, 0.07, 0, 0];
 /** Boreal forest soil: a thin dark humus over leached sand and silt. */
-const FOREST_SOIL: Texture = [0.4, 0.4, 0.14, 0.06, 0];
+export const FOREST_SOIL: Texture = [0.4, 0.4, 0.14, 0.06, 0];
 /** Sedge peat laid down by the fen: decomposed, with silt from floods. */
 const FEN_PEAT: Texture = [0.05, 0.15, 0.08, 0.72, 0];
 /** Sphagnum peat: almost pure, barely decomposed moss. */
@@ -287,7 +292,7 @@ export function generatePeatland(world: World, seed: number): WetlandLayout {
 // --- Temperate river marsh ------------------------------------------------------------------
 
 /** Floodplain silt loam over clay: overbank deposits. */
-const ALLUVIAL_SILT: Texture = [0.2, 0.55, 0.23, 0.02, 0];
+export const ALLUVIAL_SILT: Texture = [0.2, 0.55, 0.23, 0.02, 0];
 const ALLUVIAL_CLAY: Texture = [0.1, 0.35, 0.55, 0, 0];
 /** Drained meadow topsoil: most of its humus rotted away once the water table dropped. */
 const DRAINED_MEADOW_SOIL: Texture = [0.22, 0.54, 0.22, 0.02, 0];
@@ -295,9 +300,9 @@ const DRAINED_MEADOW_SOIL: Texture = [0.22, 0.54, 0.22, 0.02, 0];
 const MUCK: Texture = [0.08, 0.37, 0.25, 0.3, 0];
 const CHANNEL_GRAVEL: Texture = [0.7, 0.15, 0.05, 0, 0.1];
 /** Outwash: sand and gravel the glaciers' meltwater spread along the valley floor. */
-const OUTWASH: Texture = [0.75, 0.18, 0.07, 0, 0];
+export const OUTWASH: Texture = [0.75, 0.18, 0.07, 0, 0];
 /** Patchy stoniness, 0 to about 0.4: where a glacier dumped boulders, an old bar left gravel. */
-function stoniness(seed: number): (x: number, y: number) => number {
+export function stoniness(seed: number): (x: number, y: number) => number {
   const noise = makeNoise2D(seed + 4111);
   return (x, y) => Math.max(0, 0.45 * fbm(noise, x / 10, y / 10, 3));
 }
@@ -342,7 +347,7 @@ function meander(
 }
 
 /** Lower `dist` (cells, per cell) to the distance from the polyline `pts`, within `reach` cells of it. */
-function traceDistance(dist: Float32Array, W: number, H: number, pts: Array<[number, number]>, reach: number): void {
+export function traceDistance(dist: Float32Array, W: number, H: number, pts: Array<[number, number]>, reach: number): void {
   for (let k = 0; k + 1 < pts.length; k++) {
     const [ax, ay] = pts[k];
     const [bx, by] = pts[k + 1];

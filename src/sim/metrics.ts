@@ -1,8 +1,13 @@
 import type { Simulation } from "./simulation";
 import { GRAIN_CLASSES, ORGANIC } from "./params";
 import { GRASS, PLANT_TYPES } from "./vegetation";
+import { type SalmonSurvey, surveySalmon } from "./salmon";
 
 const DAY = 86400;
+/** A storm's surge (m³/s) down to which a salmon creek counts as back at base flow. */
+const SURVEY_SURGE = 0.16;
+/** Solver time (s) after the dry clock before the water reads true (Simulation.solvedFor). */
+const SURVEY_SETTLE = 1800;
 
 /**
  * Restoration scoreboard, in the spirit of the design doc: how much is alive compared with
@@ -59,6 +64,17 @@ export class Metrics {
   readonly focusCoverStart: number[] = PLANT_TYPES.map(() => 0);
   readonly focusKg: number[] = PLANT_TYPES.map(() => 0);
   readonly focusKgStart: number[] = PLANT_TYPES.map(() => 0);
+  /**
+   * On a salmon creek, what it offers the fish (salmon.ts), now and at the start. The goals read
+   * the creek at base flow, as the hydraulic solver runs it: surveyed every ten simulated minutes
+   * of a storm's tail, once its surge has fallen to SURVEY_SURGE (and the solver has run for
+   * SURVEY_SETTLE), and held from the last survey
+   * through the dry spells between (the dry clock's routed water is too rough to judge by).
+   * Null until the first such survey.
+   */
+  salmon: SalmonSurvey | null = null;
+  salmonStart: SalmonSurvey | null = null;
+  private salmonAt = -Infinity;
   private readonly focusCells: number[] = [];
   private readonly allCells: number[] = [];
   /** Simulation time at the baseline (s). */
@@ -69,7 +85,8 @@ export class Metrics {
 
   constructor(
     private readonly sim: Simulation,
-    focus: Uint8Array | null = null,
+    private readonly focus: Uint8Array | null = null,
+    private readonly fish = false,
   ) {
     if (focus) for (let i = 0; i < focus.length; i++) if (focus[i]) this.focusCells.push(i);
     this.reset();
@@ -98,6 +115,8 @@ export class Metrics {
       this.focusKgStart[k] = this.focusKg[k];
     }
     this.focusDepthStart = this.focusDepth;
+    // The baseline survey is the first one made of solved water (now, or at the next storm's tail).
+    this.salmonStart = this.salmon;
   }
 
   update(): void {
@@ -116,6 +135,11 @@ export class Metrics {
     this.peat = this.peatVolume();
     this.updateFocus();
     this.organic = this.organicVolume();
+    if (this.fish && this.sim.solvedFor >= SURVEY_SETTLE && this.sim.world.surge <= SURVEY_SURGE && this.sim.time - this.salmonAt >= 600) {
+      this.salmon = surveySalmon(world, vegetation, this.focus);
+      this.salmonAt = this.sim.time;
+      this.salmonStart ??= this.salmon;
+    }
     // A sample per day (the dry clock steps a day at a time; the wet clock many times a day).
     while (this.organicDaily.length <= (this.sim.time - this.startTime) / DAY) this.organicDaily.push(this.organic);
   }

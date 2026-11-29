@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { BRIEFS } from "../src/goals";
-import { addLoose, dig, fill } from "../src/sim/edits";
+import { addLoose, dig, fill, plant } from "../src/sim/edits";
+import { DREDGED_FOOT, DREDGED_TOP } from "../src/sim/dredged";
+import { traceDistance } from "../src/sim/wetlands";
 import { buildScenario, type MapKind, type Scenario } from "../src/sim/maps";
 import { Metrics } from "../src/sim/metrics";
+import { writePng } from "./png";
 import { CATTAIL, CONIFER, GRASS, LATE_TREE, MOSS, PLANT_TYPES, SEDGE, SHRUB, TREE, WILLOW } from "../src/sim/vegetation";
 
 /**
@@ -21,7 +24,77 @@ const EVERY = Number(process.env.EVERY ?? 30);
 const out = (s: string) => process.stderr.write(s + "\n");
 
 /** The standard fix for each map. */
-const TREATMENTS: Partial<Record<MapKind, (sc: Scenario) => void>> = {
+export const TREATMENTS: Partial<Record<MapKind, (sc: Scenario) => void>> = {
+  // A new creek through the tailings: a winding channel 2 m wide, cut from the creek above the
+  // workings to the creek below them on an even grade (no drop), its banks graded down to a
+  // floodplain; pools dug every 25 rows behind a log jam on one bank; the ditch blocked at its
+  // head; and willow planted along the new banks.
+  salmon: ({ world: w, layout: L, sim }) => {
+    const W = w.width;
+    const H = w.height;
+    const centre = (y: number, zone: string) => {
+      let sum = 0;
+      let n = 0;
+      for (let x = 0; x < W; x++) if (L!.zoneOf(y * W + x) === zone) (sum += x), n++;
+      return n > 0 ? sum / n : NaN;
+    };
+    const bedOf = (y: number) => {
+      let lo = Infinity;
+      for (let x = 0; x < W; x++) if (L!.zoneOf(y * W + x) === "stream") lo = Math.min(lo, w.ground(y * W + x));
+      return lo;
+    };
+    const top = Math.round(DREDGED_TOP * H);
+    const foot = Math.round(DREDGED_FOOT * H);
+    const y0 = top - 12;
+    const y1 = foot + 14;
+    const x0 = centre(y0, "stream");
+    const x1 = centre(y1, "stream");
+    const z0 = bedOf(y0);
+    const z1 = bedOf(y1);
+    const pts: Array<[number, number]> = [];
+    for (let y = y0; y <= y1; y++) {
+      const t = (y - y0) / (y1 - y0);
+      const ends = Math.sin(Math.PI * t);
+      pts.push([x0 + (x1 - x0) * t + ends * (22 + 12 * Math.sin(y / 15)), y]);
+    }
+    const tailings = [0.22, 0.05, 0.02, 0, 0.71];
+    // Cut to the distance from the centreline, so the channel keeps its width through the bends.
+    const dist = new Float32Array(w.cells).fill(1e9);
+    traceDistance(dist, W, H, pts, 12);
+    for (let i = 0; i < w.cells; i++) {
+      const y = Math.floor(i / W);
+      const d = dist[i];
+      if (d > 12 || y < y0 - 3 || y > y1 + 3) continue;
+      const bed = z0 + ((z1 - z0) * Math.min(1, Math.max(0, (y - y0) / (y1 - y0))));
+      // Channel 2.5 m wide, banks up to a floodplain 0.7 m above its bed, sloping up beyond.
+      const want = d <= 1.25 ? bed : d <= 6 ? bed + 0.7 : bed + 0.7 + (d - 6) * 0.4;
+      const h = w.ground(i) - want;
+      if (h > 0) w.soil.remove(i, Math.min(h, w.soil.total[i] - 0.05), null);
+      else if (d <= 6) w.soil.deposit(i, tailings, 0, -h);
+    }
+    // Pools, each behind a log jam on alternate banks.
+    for (let k = 0; k < pts.length; k += 25) {
+      const [cx, y] = pts[k];
+      for (let dy = 0; dy < 4; dy++) dig(w, Math.round(cx), y + dy, 1.2, 0.7);
+      const side = (k / 25) % 2 === 0 ? -1 : 1;
+      for (let dy = -2; dy <= 0; dy++) addLoose(w, (y + dy) * W + Math.round(cx + side * 2), 0.6, true);
+    }
+    // Block the ditch where the new channel leaves it, up to the floodplain.
+    for (let y = top - 6; y < top + 10; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = y * W + x;
+        if (L!.zoneOf(i) !== "ditch") continue;
+        const h = z0 + 1.2 - w.ground(i);
+        // Cell by cell: the fill brush would spill into the new channel beside it.
+        if (h > 0 && dist[i] > 2) w.soil.deposit(i, tailings, 0, h);
+      }
+    }
+    // Willow stakes along both banks.
+    for (let k = 0; k < pts.length; k += 2) {
+      const [cx, y] = pts[k];
+      for (const side of [-1, 1]) plant(w, sim.vegetation, cx + side * 3, y, 1.5, 0.6);
+    }
+  },
   // Beaver dam analogues: leaky plugs of rock and wood across the trench every 25 rows, crests
   // a little above the meadow, so the creek backs up and spills out over it.
   beaver: ({ world: w }) => {
@@ -173,7 +246,7 @@ describe.runIf(MAP)("Restoration rehearsal", () => {
     }
     // BEAVERS=0: none move in, to see what the fix does on its own.
     if (process.env.BEAVERS === "0") (sim.beavers as unknown as { settle: () => void }).settle = () => {};
-    const m = new Metrics(sim, sc.focus);
+    const m = new Metrics(sim, sc.focus, kind === "salmon");
     const signs = SIGNS[kind] ?? [];
     const cover = (types: number[]) => types.reduce((a, k) => a + m.focusCover[k], 0);
     const kg = (types: number[]) => types.reduce((a, k) => a + m.focusKg[k], 0) / Math.max(1, types.reduce((a, k) => a + m.focusKgStart[k], 0));
@@ -203,6 +276,8 @@ describe.runIf(MAP)("Restoration rehearsal", () => {
     let next = EVERY;
     while (t.day < DAYS) {
       t.advance(120, 5);
+      // The salmon survey runs in the tail of each storm (as the game updates every frame).
+      if (kind === "salmon") m.update();
       if (t.day >= next) {
         next += EVERY;
         report();
@@ -246,12 +321,44 @@ describe.runIf(MAP)("Restoration rehearsal", () => {
         [...hiddenBy].map(([name, kg]) => `${name} ${((kg / grassKg) * 100).toFixed(0)}%`).join(", ") +
         ")",
     );
+    // SNAP=file.png: the map as it ends, shaded, with the salmon survey on it on a salmon creek.
+    if (process.env.SNAP) {
+      const w = sc.world;
+      const W = w.width;
+      const f = m.salmon;
+      // SNAP_BOX=x0,y0,x1,y1,scale: a close-up.
+      const [bx0, by0, bx1, by1, zoom] = (process.env.SNAP_BOX ?? `0,0,${W},${w.height},1`).split(",").map(Number);
+      writePng(process.env.SNAP, (bx1 - bx0) * zoom, (by1 - by0) * zoom, (px, py) => {
+        const x = bx0 + Math.floor(px / zoom);
+        const y = by0 + Math.floor(py / zoom);
+        const i = y * W + x;
+        const z = w.ground(i);
+        const slope = z - w.ground(y * W + Math.min(W - 1, x + 1)) + z - w.ground(Math.min(w.height - 1, y + 1) * W + x);
+        const light = Math.max(0.25, Math.min(1.2, 0.8 + 2.5 * slope));
+        const woody = [WILLOW, TREE, LATE_TREE, CONIFER].some((k) => sim.vegetation.biomass[k][i] > 0.3 * PLANT_TYPES[k].maxBiomass);
+        let c: readonly [number, number, number] = woody ? [70, 115, 60] : w.soil.topFrac(i, 4) > 0.5 ? [170, 165, 150] : [160, 160, 115];
+        if (w.water[i] > 0.02) c = [60, 120, 190];
+        if (f?.path[i] === 1) c = [40, 200, 190];
+        if (f?.path[i] === 2) c = [230, 50, 40];
+        if (f?.habitat[i] === 1) c = [240, 200, 40];
+        if (f?.habitat[i] === 2 && f.path[i] === 1) c = [70, 40, 160];
+        return [c[0] * light, c[1] * light, c[2] * light];
+      });
+    }
     if (ARM === "diverted") {
       // Wherever the creek water got to, it fed a fen.
       expect(fenFed()).toBeGreaterThan(0.05);
       return;
     }
     if (ARM !== "treated") return;
+    if (kind === "salmon") {
+      // The fish get up through the workings, and find gravel and pools there.
+      const goals = BRIEFS.salmon.objectives;
+      expect(goals[0].progress(sim, m)).toBeGreaterThanOrEqual(1);
+      expect(goals[1].progress(sim, m)).toBeGreaterThan(0.5);
+      expect(goals[2].progress(sim, m)).toBeGreaterThan(0.5);
+      return;
+    }
     // The water table came up, and the wetland plants are taking over from the dry-land ones.
     expect(m.focusDepth).toBeLessThan(start.depth - 0.3);
     if (kind === "beaver") {

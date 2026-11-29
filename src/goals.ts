@@ -1,5 +1,7 @@
 import type { MapKind } from "./sim/maps";
 import type { Metrics } from "./sim/metrics";
+import { DREDGED_TOP } from "./sim/dredged";
+import type { SalmonSurvey } from "./sim/salmon";
 import type { Simulation } from "./sim/simulation";
 import { CATTAIL, CONIFER, GRASS, MOSS, SEDGE, WILLOW } from "./sim/vegetation";
 
@@ -101,6 +103,22 @@ function soilTrapped(volume: number, hint: string): Objective {
     progress: (_s, m) => -m.soilLost / volume,
     reading: (_s, m) => `${signed(-m.soilLost, 0)} / +${volume} m³`,
     gauge: (_s, m) => ({ start: 0, now: -m.soilLost, target: volume, better: 1 }),
+  };
+}
+
+/**
+ * A measure of the salmon survey (Metrics.salmon) up to `target`. The creek is surveyed as each
+ * storm's high water falls back to base flow, so readings change after storms, not between.
+ */
+function forFish(label: string, hint: string, target: number | ((s: Simulation) => number), read: (f: SalmonSurvey) => number, show: (v: number) => string, unit: string): Objective {
+  const goal = typeof target === "number" ? () => target : target;
+  const now = (m: Metrics) => (m.salmon ? read(m.salmon) : 0);
+  return {
+    label,
+    hint,
+    progress: (s, m) => now(m) / goal(s),
+    reading: (s, m) => (m.salmon ? `${show(now(m))} / ${show(goal(s))}${unit}` : "surveyed after high water"),
+    gauge: (s, m) => ({ start: m.salmonStart ? read(m.salmonStart) : NaN, now: now(m), target: goal(s), better: 1 }),
   };
 }
 
@@ -208,6 +226,51 @@ export const BRIEFS: Record<MapKind, Brief> = {
         },
         gauge: (_s, m) => ({ start: NaN, now: m.peatChange(90), target: -PEAT_LOSS, better: 1 }),
       },
+    ],
+  },
+  salmon: {
+    name: "Bring the salmon home",
+    story:
+      "A century ago a gold dredge worked its way up this valley, digging the floor down to clay and " +
+      "stacking the washed cobble behind it in rows of bare tailings, with the old dredge ponds left " +
+      "between. The creek was pushed into a straight ditch along the west wall: wide, shallow and floored " +
+      "with clay, it ends in a metre-high drop over a boulder sill. Chinook and steelhead still come up the " +
+      "lower creek each spring and turn back there. Get them past the drop, give the creek a channel of " +
+      "its own through the tailings, deep enough to swim and with clean gravel to spawn in and pools to " +
+      "rest in, and shade it with willow and alder.",
+    objectives: [
+      forFish(
+        "Open the creek to salmon",
+        "Adult salmon need about 0.25 m of water, can leap a step of up to about 0.45 m from a pool below it, and can't swim up fast cascades. Step the drop down with rock, and narrow the ditch so its water runs deep. The salmon overlay shows where they stop.",
+        (s) => Math.round((1 - DREDGED_TOP) * s.world.height),
+        (f) => f.upstream,
+        (v) => v.toFixed(0),
+        " m upstream",
+      ),
+      forFish(
+        "Clean spawning gravel",
+        "Salmon spawn on clean gravel under 0.15 to 0.6 m of water running at a walking pace. The tailings are gravel: smooth them into a narrower, winding channel, and its riffles wash clean.",
+        120,
+        (f) => f.spawning,
+        (v) => v.toFixed(0),
+        " m²",
+      ),
+      forFish(
+        "Resting pools",
+        "Pools at least 0.6 m deep, that fish can get to, let them rest on the way up and shelter the young. Log jams scour pools below them; old dredge ponds joined to the creek count too.",
+        5,
+        (f) => f.pools,
+        (v) => v.toFixed(0),
+        "",
+      ),
+      forFish(
+        "Shade the creek",
+        "Salmon need cold water. Willow and alder planted along the banks shade it.",
+        0.25,
+        (f) => f.shade,
+        (v) => `${(v * 100).toFixed(0)}%`,
+        "",
+      ),
     ],
   },
   creek: {

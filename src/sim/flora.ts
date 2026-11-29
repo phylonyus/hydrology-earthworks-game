@@ -77,3 +77,20 @@ export const MOUNTAIN_FLORA: Flora = [
   null,
   null,
 ];
+
+/**
+ * Interior Pacific Northwest salmon creeks: alder and willow along the water, Douglas-fir and
+ * western redcedar on the valley walls.
+ */
+export const PNW_FLORA: Flora = [
+  "tufted hairgrass",
+  "slough sedge",
+  "cattail",
+  null,
+  "Sitka willow",
+  "red alder",
+  "Douglas-fir & redcedar",
+  null,
+  null,
+  null,
+];

@@ -59,9 +59,9 @@ describe("Goals", () => {
       expect(b.story.length).toBeGreaterThan(20);
       expect(b.objectives.length > 0).toBe(kind !== "creek");
       const sc = buildScenario(kind, 1);
-      const m = new Metrics(sc.sim, sc.focus);
+      const m = new Metrics(sc.sim, sc.focus, kind === "salmon");
       // The wetland maps measure over a project area; the desert and the sandbox map-wide.
-      expect(m.hasFocus).toBe(["beaver", "marsh", "peatland"].includes(kind));
+      expect(m.hasFocus).toBe(["beaver", "marsh", "peatland", "salmon"].includes(kind));
       for (const o of b.objectives) {
         const progress = o.progress(sc.sim, m);
         expect(Number.isFinite(progress)).toBe(true);

@@ -1,6 +1,6 @@
 import { type Brief, type Gauge, HOLD, type ObjectiveView } from "../goals";
 import { VIVID_CSS } from "../render/palette";
-import type { Overlay } from "../render/terrainView";
+import { type Overlay, SALMON_COLORS } from "../render/terrainView";
 import type { MapKind } from "../sim/maps";
 import type { RainLevel } from "../sim/weather";
 import type { Tool } from "./tools";
@@ -85,7 +85,15 @@ export interface Stats {
   peatStart: number;
 }
 
-const OVERLAYS: Overlay[] = ["none", "erosion", "depth", "speed", "sediment", "moisture", "recharge", "watertable", "cover", "plants", "peat", "humus"];
+const OVERLAYS: Overlay[] = ["none", "erosion", "depth", "speed", "sediment", "moisture", "recharge", "watertable", "cover", "plants", "peat", "humus", "salmon"];
+/** The salmon overlay's key. */
+const SALMON_KEY: Array<[keyof typeof SALMON_COLORS, string]> = [
+  ["path", "fish get here"],
+  ["stopped", "fish stopped (too shallow, fast or high)"],
+  ["spawn", "spawning gravel"],
+  ["pool", "pool they can reach"],
+];
+const css = (c: readonly number[]) => `rgb(${c.map((v) => Math.round(v * 255)).join(",")})`;
 const TOOLS: Tool[] = ["dig", "fill", "smooth", "rock", "wood", "plant", "spring", "section"];
 
 const LEGENDS: Partial<Record<Overlay, { ramp: string; lo: string; hi: string }>> = {
@@ -264,7 +272,14 @@ export class Controls {
     this.overlaySelect.value = s.overlay;
     this.brushInput.value = String(s.brush);
     const legend = LEGENDS[s.overlay];
-    if (s.overlay === "plants") {
+    // The salmon survey belongs to the salmon creek alone.
+    const fishOption = this.overlaySelect.querySelector<HTMLOptionElement>('option[value="salmon"]');
+    if (fishOption) fishOption.hidden = s.map !== "salmon";
+    if (s.overlay === "salmon") {
+      $("legend").innerHTML =
+        SALMON_KEY.map(([k, label]) => `<div class="swatch-row"><span class="swatch" style="background:${css(SALMON_COLORS[k])}"></span>${label}</div>`).join("") +
+        `<div class="swatch-row">surveyed as each storm's high water falls back</div>`;
+    } else if (s.overlay === "plants") {
       $("legend").innerHTML = s.flora
         .filter((f) => f.species !== null)
         .map((f) => `<div class="swatch-row" title="${f.kind}"><span class="swatch" style="background:${f.color}"></span>${f.species}</div>`)
