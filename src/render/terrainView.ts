@@ -104,11 +104,13 @@ export type Overlay =
   | "salmon";
 
 /** The salmon overlay: where fish get to, where they're stopped, spawning gravel and pools. */
-export const SALMON_COLORS: Record<"path" | "stopped" | "spawn" | "pool", RGB> = {
+export const SALMON_COLORS: Record<"path" | "stopped" | "spawn" | "pool" | "gravelWater" | "fineBed", RGB> = {
   path: [0.15, 0.8, 0.75],
   stopped: [0.92, 0.18, 0.12],
   spawn: [0.98, 0.78, 0.12],
   pool: [0.32, 0.14, 0.7],
+  gravelWater: [0.62, 0.6, 0.42],
+  fineBed: [0.55, 0.33, 0.16],
 };
 
 /** The project area's outline while it's highlighted: bright gold. */
@@ -354,6 +356,9 @@ export class TerrainView {
         let c: RGB | null = null;
         if (f.path[i] === 1) c = SALMON_COLORS.path;
         if (f.path[i] === 2) c = SALMON_COLORS.stopped;
+        // Where the fish are stopped matters more than what the bed's like there.
+        if (f.habitat[i] === 3 && f.path[i] !== 2) c = SALMON_COLORS.gravelWater;
+        if (f.habitat[i] === 4 && f.path[i] !== 2) c = SALMON_COLORS.fineBed;
         if (f.habitat[i] === 1) c = SALMON_COLORS.spawn;
         if (f.habitat[i] === 2 && f.path[i] === 1) c = SALMON_COLORS.pool;
         if (!c) return 0;

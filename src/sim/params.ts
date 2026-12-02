@@ -150,6 +150,13 @@ export interface SimParams {
   vegScourShear: number;
   /** Added critical shear (Pa) at full cover, from root cohesion. */
   vegCohesion: number;
+  /**
+   * Added critical shear (Pa) of a bed of old, consolidated clay (see erosion's `cohesion`): a
+   * dredge's clay false bedrock, a till, a clay lens. Fresh mud gets none.
+   */
+  clayCohesion: number;
+  /** Repose slope (rise/run) of a face of that clay: it stands near vertical. */
+  clayRepose: number;
   /** Settling speed-up among plant stems, per unit of plant Manning's n (1 + this·n). */
   vegSedimentTrap: number;
   /** Infiltration multiplier bonus at full cover (macropores, no crust). */
@@ -230,6 +237,8 @@ export function defaultParams(): SimParams {
 
     vegScourShear: 8,
     vegCohesion: 6,
+    clayCohesion: 30,
+    clayRepose: 4,
     vegSedimentTrap: 10,
     vegInfiltration: 2,
     slowInterval: 600,

@@ -1,4 +1,4 @@
-import { GRAIN_CLASSES, ORGANIC } from "./params";
+import { CLAY, GRAIN_CLASSES, ORGANIC } from "./params";
 
 const G = GRAIN_CLASSES;
 
@@ -312,6 +312,35 @@ export class SoilLayers {
     if (inside > 0) for (let k = 0; k < G; k++) out[k] /= inside;
     else out[0] = 1;
     return inside;
+  }
+
+  /**
+   * Share of the top `depth` of soil (m) that is clay laid down before the game began (epoch 0):
+   * consolidated over centuries, unlike fresh mud. Thickness-weighted, so a skin of new silt over
+   * it dilutes it until the flow strips the skin away.
+   */
+  consolidatedClay(i: number, depth: number): number {
+    let left = depth;
+    let clay = 0;
+    for (let c = this.count[i] - 1, s = i * this.maxLayers + c; c >= 0 && left > 0; c--, s--) {
+      const part = this.thick[s] < left ? this.thick[s] : left;
+      left -= part;
+      if (this.epoch[s] === 0) clay += part * this.frac[s * G + CLAY];
+    }
+    return depth > left ? clay / (depth - left) : 0;
+  }
+
+  /**
+   * Depth below the surface (m) of the first layer laid down before the game began with at least
+   * `clay` clay in it; Infinity if there is none.
+   */
+  depthToOldClay(i: number, clay: number): number {
+    let depth = 0;
+    for (let c = this.count[i] - 1, s = i * this.maxLayers + c; c >= 0; c--, s--) {
+      if (this.epoch[s] === 0 && this.frac[s * G + CLAY] >= clay) return depth;
+      depth += this.thick[s];
+    }
+    return Infinity;
   }
 
   /** Copy of one cell's layer stack, for undo. */

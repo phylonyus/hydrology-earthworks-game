@@ -6,6 +6,7 @@ import { traceDistance } from "../src/sim/wetlands";
 import { buildScenario, type MapKind, type Scenario } from "../src/sim/maps";
 import { Metrics } from "../src/sim/metrics";
 import { writePng } from "./png";
+import { Filmstrip, standardPanels } from "./film";
 import { CATTAIL, CONIFER, GRASS, LATE_TREE, MOSS, PLANT_TYPES, SEDGE, SHRUB, TREE, WILLOW } from "../src/sim/vegetation";
 
 /**
@@ -253,6 +254,11 @@ describe.runIf(MAP)("Restoration rehearsal", () => {
     }
     // BEAVERS=0: none move in, to see what the fix does on its own.
     if (process.env.BEAVERS === "0") (sim.beavers as unknown as { settle: () => void }).settle = () => {};
+    // SEDIMENT=x: scale what the creek brings onto the map (0: clear), to see where a bed's sand comes from.
+    if (process.env.SEDIMENT) {
+      const k = Number(process.env.SEDIMENT);
+      sc.world.params.surgeSediment = sc.world.params.surgeSediment.map((v) => v * k) as typeof sc.world.params.surgeSediment;
+    }
     const m = new Metrics(sim, sc.focus, kind === "salmon");
     const signs = SIGNS[kind] ?? [];
     const cover = (types: number[]) => types.reduce((a, k) => a + m.focusCover[k], 0);
@@ -328,6 +334,11 @@ describe.runIf(MAP)("Restoration rehearsal", () => {
       // PROFILE=a-b,c-d: every row in those ranges; otherwise every third row.
       const ranges = (process.env.PROFILE ?? "").split(",").map((r) => r.split("-").map(Number)).filter((r) => r.length === 2);
       const rows = ranges.length ? ranges.flatMap(([a, b]) => Array.from({ length: b - a + 1 }, (_, k) => a + k)) : Array.from({ length: Math.ceil(sc.world.height / 3) }, (_, k) => 3 * k);
+      // Which plants make up the drag: the top two by their share of plant n.
+      const drag = (i: number) => {
+        const by = PLANT_TYPES.map((t, k) => [t.roughness * Math.min(1, sim.vegetation.biomass[k][i] / t.maxBiomass), k] as const).sort((a, b) => b[0] - a[0]).slice(0, 2).filter(([n]) => n > 0.005);
+        return by.length ? " (" + by.map(([n, k]) => `${PLANT_TYPES[k].name} ${n.toFixed(3)}`).join(", ") + ")" : "";
+      };
       for (const y of rows) {
         const [z, x] = bedRow(y);
         const i = y * sc.world.width + x;
@@ -335,16 +346,27 @@ describe.runIf(MAP)("Restoration rehearsal", () => {
         // Discharge down through the row (m³/s): the flow across its faces with the row above.
         let q = 0;
         for (let x = 0; x < sc.world.width; x++) q += sc.world.qy[y * sc.world.width + x] * sc.world.params.dx;
-        lines.push(`  row ${y} Q ${q.toFixed(2)} x ${x}: bed ${profileStart[y][0].toFixed(2)} -> ${z.toFixed(2)} (${(z - profileStart[y][0]).toFixed(2)}) water ${sc.world.water[i].toFixed(2)} at ${v.toFixed(2)} m/s, level ${(z + sc.world.water[i]).toFixed(2)} rock ${sc.world.rock[i].toFixed(2)} n+ ${sc.world.plantRoughness[i].toFixed(3)} wood ${sc.world.woodShare[i].toFixed(2)}`);
+        lines.push(`  row ${y} Q ${q.toFixed(2)} x ${x}: bed ${profileStart[y][0].toFixed(2)} -> ${z.toFixed(2)} (${(z - profileStart[y][0]).toFixed(2)}) water ${sc.world.water[i].toFixed(2)} at ${v.toFixed(2)} m/s, level ${(z + sc.world.water[i]).toFixed(2)} rock ${sc.world.rock[i].toFixed(2)} n+ ${sc.world.plantRoughness[i].toFixed(3)} wood ${sc.world.woodShare[i].toFixed(2)} peak ${floodShear[i].toFixed(0)} Pa${drag(i)}`);
       }
       return lines.join("\n");
     };
+    // The highest bed shear each cell has seen (Pa), for PROFILE.
+    const floodShear = new Float32Array(sc.world.cells);
+    // FILM=file.png: a filmstrip of the grid every FILM_EVERY days (FILM_BOX=x0,y0,x1,y1,zoom to crop).
+    const filmBox = (process.env.FILM_BOX ?? `0,0,${sc.world.width},${sc.world.height},1`).split(",").map(Number);
+    const film = process.env.FILM
+      ? new Filmstrip(sc.world, standardPanels(sc.world, kind === "salmon" ? () => m.salmon : undefined), [filmBox[0], filmBox[1], filmBox[2], filmBox[3]], filmBox[4])
+      : null;
+    const FILM_EVERY = Number(process.env.FILM_EVERY ?? EVERY);
+    let nextFrame = FILM_EVERY;
+    film?.capture("day 0");
     const began = performance.now();
     report();
     const start = { depth: m.focusDepth, cover: signs.map(([, types]) => cover(types)) };
     let next = EVERY;
     while (t.day < DAYS) {
       t.advance(120, 5);
+      for (let i = 0; i < sc.world.cells; i++) if (sc.world.peakShear[i] > floodShear[i]) floodShear[i] = sc.world.peakShear[i];
       // The salmon survey runs in the tail of each storm (as the game updates every frame).
       if (kind === "salmon") {
         const was = m.salmon;
@@ -356,6 +378,10 @@ describe.runIf(MAP)("Restoration rehearsal", () => {
       if (t.day >= next) {
         next += EVERY;
         report();
+      }
+      if (film && t.day >= nextFrame) {
+        nextFrame += FILM_EVERY;
+        film.capture(`day ${t.day.toFixed(0)}`);
       }
     }
     report();
@@ -397,6 +423,11 @@ describe.runIf(MAP)("Restoration rehearsal", () => {
         ")",
     );
     if (process.env.PROFILE) out(profileAtSurvey);
+    if (film) {
+      film.capture(`day ${t.day.toFixed(0)}`);
+      film.write(process.env.FILM!);
+      out(`  film ${process.env.FILM}: columns ${film.labels.join(", ")}`);
+    }
     // SNAP=file.png: the map as it ends, shaded, with the salmon survey on it on a salmon creek.
     if (process.env.SNAP) {
       const w = sc.world;
@@ -431,8 +462,8 @@ describe.runIf(MAP)("Restoration rehearsal", () => {
       // The fish get up through the workings, and find gravel and pools there.
       const goals = BRIEFS.salmon.objectives;
       expect(goals[0].progress(sim, m)).toBeGreaterThanOrEqual(1);
-      expect(goals[1].progress(sim, m)).toBeGreaterThan(0.5);
-      expect(goals[2].progress(sim, m)).toBeGreaterThan(0.5);
+      expect(goals[1].progress(sim, m)).toBeGreaterThanOrEqual(1);
+      expect(goals[2].progress(sim, m)).toBeGreaterThanOrEqual(1);
       return;
     }
     // The water table came up, and the wetland plants are taking over from the dry-land ones.

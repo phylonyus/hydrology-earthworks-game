@@ -27,6 +27,11 @@ export const MAX_EDGE_GRADE = 0.05;
 export const OFFMAP_REACH = 64;
 /** Grade of the land beyond an edge once its lip has worn right down to that base level. */
 export const FLAT_EDGE_GRADE = 0.0002;
+/**
+ * Clay share (0..1) of a layer laid down before the game began that holds an outlet's lip: where
+ * erosion's `cohesion` is half-bound, a stiff clay, not a clayey till or loam.
+ */
+export const OLD_CLAY = 0.425;
 /** World.edgeSills off the open edges. */
 export const NO_SILL = -1e30;
 /** World.scourFloor where the bed may scour freely. */
@@ -136,6 +141,8 @@ export class World {
   /** The grades and lips as the map was made (see {@link lowerEdgeSill}). */
   private edgeGrade0: Float32Array | null = null;
   private edgeSill0: Float32Array | null = null;
+  /** How low each lip can wear (see {@link edgeSillFloor}). */
+  private edgeFloor: Float32Array | null = null;
   /** Grain-class fractions of each lip's surface (the edge's bed as the map was made). */
   readonly edgeSillFrac = new Map<number, Float64Array>();
   /**
@@ -282,9 +289,11 @@ export class World {
     // The lip the water leaves over: the bed as the map was made (NO_SILL off the open edges).
     // and what it's made of: the edge's surface as the map was made (its bed material carries on).
     const sill = new Float32Array(this.cells).fill(NO_SILL);
+    const floor = new Float32Array(this.cells).fill(-Infinity);
     for (let i = 0; i < this.cells; i++) {
       if (g[i] <= 0) continue;
       sill[i] = this.soilTop(i);
+      floor[i] = Math.max(this.bedrock[i], sill[i] - this.soil.depthToOldClay(i, OLD_CLAY));
       const f = new Float64Array(GRAIN_CLASSES);
       this.soil.surfaceFracs(i, 0.1, f);
       this.edgeSillFrac.set(i, f);
@@ -292,6 +301,7 @@ export class World {
     this.edgeSill = sill;
     this.edgeGrade0 = g.slice();
     this.edgeSill0 = sill.slice();
+    this.edgeFloor = floor;
     return g;
   }
 
@@ -306,6 +316,17 @@ export class World {
     this.edgeSill![i] = sill;
     const drop = this.edgeSill0![i] - sill;
     this.edgeGrade![i] = Math.max(FLAT_EDGE_GRADE, this.edgeGrade0![i] - drop / OFFMAP_REACH);
+  }
+
+  /**
+   * The lowest open edge cell i's lip can wear: bedrock, or the old clay under the edge as the map
+   * was made, whichever is higher. The channel off the map runs on the same clay, and holds there
+   * as a creek on hardpan does; without it, an outlet over soft ground would cut on down and
+   * send a headcut up the map.
+   */
+  edgeSillFloor(i: number): number {
+    this.edgeGrades();
+    return this.edgeFloor![i];
   }
 
   /**

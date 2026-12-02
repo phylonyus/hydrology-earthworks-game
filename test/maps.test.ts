@@ -60,13 +60,16 @@ describe("Restoration maps start degraded", () => {
     expect(lower).toBeGreaterThan(0.9 * rows);
   });
 
-  it("salmon creek: at base flow the fish get up the lower creek and stop at the drop below the dredged reach", { timeout: 600_000 }, () => {
+  it("salmon creek: at base flow the fish get up the lower creek and stop at the drop below the dredged reach", { timeout: 1_200_000 }, () => {
     const sc = buildScenario("salmon", 1);
     const { world: w, sim, layout: L } = sc;
     const m = new Metrics(sim, sc.focus, true);
     // No survey until the hydraulic solver has run the creek.
     expect(m.salmon).toBeNull();
-    sim.advance(5400);
+    // A quarter kilometre of creek has room for one beaver family.
+    expect(sim.beavers.maxColonies).toBe(1);
+    // Six hours for the creek to fill its course down to the mouth.
+    sim.advance(21600);
     m.update();
     // ...nor before a storm's high water has come and gone.
     expect(m.salmon).toBeNull();
@@ -79,17 +82,19 @@ describe("Restoration maps start degraded", () => {
     // Up the lower creek to the foot of the workings, and no further.
     const toFoot = (1 - DREDGED_FOOT) * w.height;
     expect(f.upstream).toBeGreaterThan(toFoot - 12);
-    expect(f.upstream).toBeLessThan(toFoot + 3);
+    expect(f.upstream).toBeLessThan(toFoot + 6); // the pool at the foot of the sill
     let ditchReached = 0;
     let ponds = 0;
     for (let i = 0; i < w.cells; i++) {
-      if (L!.zoneOf(i) === "ditch" && f.path[i] === 1) ditchReached++;
+      // Fish reach the plunge pool the fall has scoured into the lip, and no higher.
+      if (L!.zoneOf(i) === "ditch" && f.path[i] === 1 && Math.floor(i / w.width) < DREDGED_FOOT * w.height - 3) ditchReached++;
       if (L!.zoneOf(i) === "dredgepond") ponds++;
     }
     expect(ditchReached).toBe(0);
-    // The ditch's clay floor is no spawning bed, and there are no pools the fish can reach.
+    // The ditch's clay floor is no spawning bed, and the only pool the fish can reach is the one
+    // under the fall, where they wait.
     expect(f.spawning).toBeLessThan(20);
-    expect(f.pools).toBe(0);
+    expect(f.pools).toBeLessThanOrEqual(1);
     // Old dredge ponds lie between the ridges; the tailings are nearly bare.
     expect(ponds).toBeGreaterThan(300);
     expect(m.focusCover[WILLOW] + m.focusCover[TREE]).toBeLessThan(0.1);

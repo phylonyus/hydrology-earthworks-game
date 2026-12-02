@@ -36,25 +36,31 @@ export const DREDGED_TOP = 0.18;
 export const DREDGED_FOOT = 0.82;
 /**
  * How far the ditch's bed stands above the old creek's where it spills back into it (m); its
- * boulder sill (SILL) adds to the drop.
+ * clay sill (SILL) adds to the drop.
  */
 export const DROP = 0.8;
+/** The lip of unworked clay the ditch spills over at the foot of the workings (m above its bed). */
 const SILL = 0.3;
 /**
- * The boulders a century of floods have left lying on the ditch's clay floor, too big for it to
- * move: what has kept the ditch from cutting down into the clay (m of rock).
+ * Below the workings the creek runs on this much gravel (m) over the same old clay the dredge
+ * dug down to: it holds the lower creek's bed through floods, so the drop can't cut back up it,
+ * though a digger goes through it like any soil.
  */
-const DITCH_LAG = 0.08;
-/** The bedrock riffle the creek leaves the map over, holding its bed where it is (m of rock). */
-const OUTLET_ROCK = 0.15;
+const LOWER_ALLUVIUM = 0.5;
 /** The creek's own channel: half its width (cells) and how deep it runs below the floodplain (m). */
 const CREEK_HALF = 1;
 const CREEK_DEPTH = 0.7;
+/** Its thalweg: the deepest line down its bed, this much below the rest of it (m). */
+const THALWEG = 0.12;
 /** Its pools, every POOL_EVERY cells or so of channel, this much deeper than its riffles (m). */
 const POOL_EVERY = 17;
 const POOL_EXTRA = 0.35;
 /** The ditch: half its width (cells). */
 const DITCH_HALF = 4.5;
+/** How far its spoil bank along the wall stands above its bed (m). */
+const DITCH_BANK = 0.6;
+/** How wide the berm along its other side is at least (cells). */
+const DITCH_BERM = 3;
 
 /**
  * An interior Pacific Northwest valley worked by a bucket-line gold dredge a century ago, the way
@@ -64,7 +70,7 @@ const DITCH_HALF = 4.5;
  * few passes side by side; the fines settled to the bottoms of its ponds, some of which still
  * hold water between the ridges. The creek was pushed into a straight ditch along the west wall:
  * wide, shallow and floored with clay. At the foot of the workings the ditch spills a metre over
- * a boulder sill back into its old course, too high for salmon to leap. Above and below the
+ * a lip of old clay back into its old course, too high for salmon to leap. Above and below the
  * workings the creek still winds over clean gravel, riffle and pool, through a floodplain of
  * alder and willow between steep forested walls.
  */
@@ -191,8 +197,19 @@ export function generateDredgedCreek(world: World, seed: number): WetlandLayout 
           [ground - 0.3, withStones(TAILINGS, 0.1 * s)],
         ];
       }
-      // The creek: the ditch across the workings, its own winding channel above and below.
+      // The ditch's banks stand above its bed: between it and the wall, the spoil dug from it;
+      // on the other side, the tailings berm. No hollow beside it for the creek to leak into and
+      // run down past the drop.
       const d = toCreek[i];
+      if (work && zone !== "upland" && (x < dx || d < DITCH_HALF + 1 + DITCH_BERM) && ground < bed + DITCH_BANK) {
+        ground = bed + DITCH_BANK;
+        if (zone === "dredgepond") {
+          zone = "tailings";
+          surface = TAILINGS;
+          pond[i] = -Infinity;
+        }
+      }
+      // The creek: the ditch across the workings, its own winding channel above and below.
       const half = work ? DITCH_HALF : CREEK_HALF;
       if (d < half + 1) {
         const bank = smooth(half + 1 - d);
@@ -200,20 +217,20 @@ export function generateDredgedCreek(world: World, seed: number): WetlandLayout 
         zone = work ? "ditch" : "stream";
         pond[i] = -Infinity;
         if (d < half) surface = work ? HARDPAN : withStones(CREEK_GRAVEL, 0.1 * s);
+        if (!work && d < 1) ground -= THALWEG * (1 - d);
         if (work) layers = [[z0 - 1.6, till], [bed - 0.3, HARDPAN]];
       }
-      // The bedrock riffle across the valley floor at the mouth: set into the bed, not on it.
-      const outlet = y >= H - 3 && zone !== "upland";
-      if (outlet) ground -= OUTLET_ROCK;
+      // The sill: unworked clay at the foot of the workings, keyed into the banks either side so
+      // the water can't get round it.
+      if (work && foot - y <= 2 && d < DITCH_HALF + 3) {
+        ground = Math.max(ground, bed + SILL);
+        surface = HARDPAN;
+      }
+      if (zone !== "upland" && y > foot) layers = [[z0 - 1.6, till], [ground - LOWER_ALLUVIUM, HARDPAN]];
       // Under the surface layer (0.3 m), whatever lies beneath, cut down where the ground is lower.
       layers = layers.map(([z, t]) => [Math.min(z, ground - 0.3), t] as [number, Texture]);
       layers.push([ground, surface]);
       stack(world, i, z0 - 7 - fbm(noise2, x / 35 + 7, y / 35, 2), layers);
-      if (work && d < DITCH_HALF + 1) world.rock[i] = DITCH_LAG;
-      // The sill at the foot of the workings: boulders on the lip the ditch spills over, keyed
-      // into its banks so the water can't get round it.
-      if (work && foot - y <= 2 && d < DITCH_HALF + 3) world.rock[i] = SILL;
-      if (outlet) world.rock[i] = OUTLET_ROCK;
       L.zone[i] = Z(zone);
     }
   }

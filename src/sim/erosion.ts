@@ -15,6 +15,20 @@ export const ACTIVE_DEPTH = 0.1;
 export const ARMOR_START = 0.2;
 export const ARMOR_FULL = 0.7;
 
+/**
+ * Old clay binds: a bed of consolidated clay past about a third clay starts to hold together
+ * (its sand and silt locked in the clay), and by half it is a stiff clay that only a flood well
+ * past its grains' own threshold, or a plunging jet, can pluck at. Loams and tills stay loose.
+ */
+export const COHESION_START = 0.35;
+export const COHESION_FULL = 0.5;
+
+/** How cohesive a bed is, with consolidated clay share `fc` (0..1). */
+export function cohesion(fc: number): number {
+  const u = Math.min(1, Math.max(0, (fc - COHESION_START) / (COHESION_FULL - COHESION_START)));
+  return u * u * (3 - 2 * u);
+}
+
 /** How fully a bed surface with cobble share `fc` is armoured by its stones (0..1). */
 export function armour(fc: number): number {
   const u = Math.min(1, Math.max(0, (fc - ARMOR_START) / (ARMOR_FULL - ARMOR_START)));
@@ -78,7 +92,7 @@ export function fillRock(w: World, i: number, amounts: ArrayLike<number>, total:
  * of a channel carrying on off the map would change: scoured by the water running out over it
  * (shear from its speed there, against the lip's own material, the edge's bed as the map was
  * made), and built back by what that water carries settling out, as on any channel cell. Its
- * soil is off the map, so neither goes anywhere. It never drops below the edge's bedrock, nor
+ * soil is off the map, so neither goes anywhere. It never drops below the edge's floor (World.edgeSillFloor), nor
  * builds above the edge cell's bed (the edge cell builds up first).
  */
 export function erodeEdgeSills(w: World, dt: number, maxChange: number): void {
@@ -109,7 +123,7 @@ export function erodeEdgeSills(w: World, dt: number, maxChange: number): void {
       change += (dep * dt) / (1 + tau / p.depositionShear);
     }
     change = Math.max(-maxChange, Math.min(maxChange, change));
-    w.lowerEdgeSill(i, Math.min(Math.max(sill, top), Math.max(w.bedrock[i], sill + change)));
+    w.lowerEdgeSill(i, Math.min(Math.max(sill, top), Math.max(w.edgeSillFloor(i), sill + change)));
   };
   const o = w.openEdges;
   for (let x = 0; x < W; x++) {
@@ -205,9 +219,10 @@ export class ErosionSolver {
         if (!armored && soil.count[i] > 0 && (tau > minTauC || plunge > 0)) {
           const f = this.surface;
           soil.surfaceFracs(i, ACTIVE_DEPTH, f);
-          const tauC = w.cover[i] * p.vegCohesion + bedCriticalShear(f, tc);
-          // An armour of stones shrugs off plunge scour too.
-          const plungeResist = 1 - 0.9 * armour(f[COBBLE]);
+          const bound = cohesion(soil.consolidatedClay(i, ACTIVE_DEPTH));
+          const tauC = w.cover[i] * p.vegCohesion + bedCriticalShear(f, tc) + bound * p.clayCohesion;
+          // An armour of stones, or a stiff clay, shrugs off plunge scour too.
+          const plungeResist = (1 - 0.9 * armour(f[COBBLE])) * (1 - 0.8 * bound);
           let e = (p.erodibility * Math.max(0, tau - tauC) + p.plungeErodibility * plunge * plungeResist) * dt;
           if (e > maxChange) e = maxChange;
           const floor = w.scourFloor[i];

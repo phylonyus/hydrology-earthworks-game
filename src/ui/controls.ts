@@ -91,6 +91,8 @@ const SALMON_KEY: Array<[keyof typeof SALMON_COLORS, string]> = [
   ["path", "fish get here"],
   ["stopped", "fish stopped (too shallow, fast or high)"],
   ["spawn", "spawning gravel"],
+  ["gravelWater", "gravel, but the water's too slow, shallow or fast"],
+  ["fineBed", "right water, but the bed's sand, silt or boulders"],
   ["pool", "pool they can reach"],
 ];
 const css = (c: readonly number[]) => `rgb(${c.map((v) => Math.round(v * 255)).join(",")})`;

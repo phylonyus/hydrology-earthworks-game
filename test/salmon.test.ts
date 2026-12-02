@@ -77,10 +77,18 @@ describe("Salmon survey", () => {
   it("they spawn on clean gravel under shallow running water, not on clay, not in a pool", () => {
     const riffle = creek({ depth: channel(0.3) }).survey();
     expect(riffle.spawning).toBeGreaterThan(100);
-    expect(creek({ depth: channel(0.3), bed: CLAY }).survey().spawning).toBe(0);
+    const clay = creek({ depth: channel(0.3), bed: CLAY }).survey();
+    expect(clay.spawning).toBe(0);
     // Too deep, and too still.
     expect(creek({ slope: 0, depth: channel(0.8), speed: () => 0.1 }).survey().spawning).toBe(0);
-    expect(creek({ depth: channel(0.3), speed: () => 0.1 }).survey().spawning).toBe(0);
+    const still = creek({ depth: channel(0.3), speed: () => 0.1 }).survey();
+    expect(still.spawning).toBe(0);
+    // The overlay says which is wrong: the bed on the clay, the water over the still gravel.
+    const count = (h: Uint8Array, v: number) => h.reduce((a, x) => a + (x === v ? 1 : 0), 0);
+    expect(count(clay.habitat, 4)).toBeGreaterThan(100);
+    expect(count(clay.habitat, 3)).toBe(0);
+    expect(count(still.habitat, 3)).toBeGreaterThan(100);
+    expect(count(still.habitat, 4)).toBe(0);
   });
 
   it("counts the pools fish can reach, each patch of deep water once", () => {

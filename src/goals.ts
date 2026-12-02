@@ -234,14 +234,14 @@ export const BRIEFS: Record<MapKind, Brief> = {
       "A century ago a gold dredge worked its way up this valley, digging the floor down to clay and " +
       "stacking the washed cobble behind it in rows of bare tailings, with the old dredge ponds left " +
       "between. The creek was pushed into a straight ditch along the west wall: wide, shallow and floored " +
-      "with clay, it ends in a metre-high drop over a boulder sill. Chinook and steelhead still come up the " +
+      "with clay, it ends in a metre-high drop over a lip of hard old clay. Chinook and steelhead still come up the " +
       "lower creek each spring and turn back there. Get them past the drop, give the creek a channel of " +
       "its own through the tailings, deep enough to swim and with clean gravel to spawn in and pools to " +
       "rest in, and shade it with willow and alder.",
     objectives: [
       forFish(
         "Open the creek to salmon",
-        "Adult salmon need about 0.25 m of water, can leap a step of up to about 0.45 m from a pool below it, and can't swim up fast cascades. Step the drop down with rock, and narrow the ditch so its water runs deep. The salmon overlay shows where they stop.",
+        "Adult salmon need about 0.25 m of water, can leap a step of up to about 0.45 m from a pool below it, and can't swim up fast cascades. Step the drop down with rock, or dig it back into a ramp, and narrow the ditch so its water runs deep. The salmon overlay shows where they stop.",
         (s) => Math.round((1 - DREDGED_TOP) * s.world.height),
         (f) => f.upstream,
         (v) => v.toFixed(0),
@@ -249,7 +249,7 @@ export const BRIEFS: Record<MapKind, Brief> = {
       ),
       forFish(
         "Clean spawning gravel",
-        "Salmon spawn on clean gravel under 0.15 to 0.6 m of water running at a walking pace. The tailings are gravel: smooth them into a narrower, winding channel, and its riffles wash clean.",
+        "Salmon spawn on clean gravel under 0.15 to 1 m of water running at a walking pace. The tailings are gravel: smooth them into a narrower, winding channel, and its riffles wash clean. On the salmon overlay, grey-gold is gravel under water too slow or shallow (narrow the channel); brown is the right water over sand or silt (dig down to the gravel).",
         120,
         (f) => f.spawning,
         (v) => v.toFixed(0),

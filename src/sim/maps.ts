@@ -52,7 +52,9 @@ const INFLOW_SEDIMENT: Record<MapKind, { total: number; mix: [number, number, nu
   marsh: { total: 0.012, mix: [0.1, 0.55, 0.28, 0.07], surgeRef: 2.5 }, // a lowland river's silt and clay
   peatland: { total: 0.0005, mix: [0.05, 0.15, 0.1, 0.7], surgeRef: 1.5 }, // nearly clear, humic detritus
   creek: { total: 0.01, mix: [0.35, 0.4, 0.18, 0.07], surgeRef: 1 },
-  salmon: { total: 0.004, mix: [0.6, 0.25, 0.08, 0.07], surgeRef: 2.5 }, // snowmelt freshets off granite: mostly sand
+  // Snowmelt freshets off granite: mostly sand. Boosted only about 2.5-fold: at the usual tenfold,
+  // sand buries a restored creek's spawning gravel within a season, faster than floods wash it.
+  salmon: { total: 0.001, mix: [0.6, 0.25, 0.08, 0.07], surgeRef: 2.5 },
 };
 
 export function buildScenario(kind: MapKind, seed: number): Scenario {
@@ -179,6 +181,8 @@ function buildMap(kind: MapKind, seed: number): Scenario {
     // Tailings and outwash are open gravel: groundwater moves through them freely.
     world.params.hydraulicConductivity = 1e-4;
     settleWetland(sim, L);
+    // A quarter kilometre of creek: room for one beaver family, not a string of them.
+    sim.beavers.maxColonies = 1;
     sim.vegetation.flora = PNW_FLORA;
     const near = zoneDistance(L, world.width, "stream");
     const nearDitch = zoneDistance(L, world.width, "ditch");

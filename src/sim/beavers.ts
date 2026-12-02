@@ -21,11 +21,17 @@ const FOOD_TO_SETTLE = 400;
 const ARRIVAL_PER_DAY = 0.03;
 /** Colonies keep at least this far apart (cells). */
 const TERRITORY = 50;
+/** Most colonies a map holds unless it sets its own `maxColonies`. */
 const MAX_COLONIES = 4;
 /** Beavers don't settle or build within this many cells of where the map's river flows in. */
 export const INLET_KEEPOUT = 30;
 /** ...nor within this many cells of the map's edge (they'd be shoring up the player's edge works). */
 export const EDGE_MARGIN = 3;
+/**
+ * ...nor within this many cells of an edge the water leaves by: a dam there would spread the
+ * creek over the floor below it, too thin for fish coming in from off the map to swim up.
+ */
+export const OUTLET_KEEPOUT = 15;
 /** Woody biomass a beaver cuts per day (kg): bark and twigs to eat, branches to build with. */
 const CUT_PER_BEAVER = 6;
 /** Shares of what is cut: eaten, built into the dam, left lying as litter. */
@@ -136,6 +142,8 @@ export interface Colony {
  */
 export class Beavers {
   readonly colonies: Colony[] = [];
+  /** Most colonies at once: real densities are about one per kilometre of stream, so a short reach holds one. */
+  maxColonies = MAX_COLONIES;
   readonly stumps: Stump[] = [];
   /** Trees felled since the last call to `takeFellings`. */
   private fellings: Felling[] = [];
@@ -231,7 +239,7 @@ export class Beavers {
     if (this.searchClock >= DAY) {
       const searched = this.searchClock / DAY;
       this.searchClock = 0;
-      if (this.colonies.length < MAX_COLONIES && this.rand() < 1 - (1 - ARRIVAL_PER_DAY) ** searched) this.settle();
+      if (this.colonies.length < this.maxColonies && this.rand() < 1 - (1 - ARRIVAL_PER_DAY) ** searched) this.settle();
     }
   }
 
@@ -288,6 +296,9 @@ export class Beavers {
     const x = i % W;
     const y = (i - x) / W;
     if (x < EDGE_MARGIN || y < EDGE_MARGIN || x >= W - EDGE_MARGIN || y >= w.height - EDGE_MARGIN) return false;
+    const o = w.openEdges;
+    const k = OUTLET_KEEPOUT;
+    if ((o.north && y < k) || (o.south && y >= w.height - k) || (o.west && x < k) || (o.east && x >= W - k)) return false;
     for (const s of w.sources) if (s.inlet && (s.x - x) ** 2 + (s.y - y) ** 2 < INLET_KEEPOUT * INLET_KEEPOUT) return false;
     return true;
   }

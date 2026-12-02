@@ -21,8 +21,9 @@ export const MAX_LEAP = 0.45;
 /** ...from a pool at least this deep, and LEAP_POOL times the height of the leap. */
 export const TAKEOFF_DEPTH = 0.3;
 export const LEAP_POOL = 1.25;
-/** Spawning: water this deep (m) and this fast (m/s)... */
-export const SPAWN_DEPTH: readonly [number, number] = [0.15, 0.6];
+/** Spawning: water this deep (m) and this fast (m/s)... (Chinook and steelhead redds want at least
+ *  about a quarter metre; there's no ceiling short of a pool, where it's too slow to wash the gravel.) */
+export const SPAWN_DEPTH: readonly [number, number] = [0.15, 1.0];
 export const SPAWN_SPEED: readonly [number, number] = [0.3, 1.2];
 /** ...over a bed whose top SPAWN_BED m is at least this much gravel, at most this much fines. */
 export const SPAWN_BED = 0.1;
@@ -30,6 +31,8 @@ export const SPAWN_GRAVEL = 0.5;
 export const SPAWN_FINES = 0.15;
 /** A pool: water at least this deep (m), where adult chinook hold and rest. */
 export const POOL_DEPTH = 1.0;
+/** Water shallower than this isn't marked as a near miss at spawning (a film over the tailings). */
+const NEAR_MISS_DEPTH = 0.05;
 /** Channel counts as shaded with this much canopy (0..1) within SHADE_REACH cells of it. */
 export const SHADE_CLOSURE = 0.5;
 export const SHADE_REACH = 2;
@@ -42,7 +45,11 @@ const ENTRY_ROWS: readonly [number, number] = [4, 8];
 export interface SalmonSurvey {
   /** Cells fish can reach from the creek's mouth (1), and water beside them they can't (2). */
   path: Uint8Array;
-  /** 1 where the bed suits spawning, 2 in a pool. */
+  /**
+   * 1 where the bed suits spawning, 2 in a pool; and the near misses, to show what to fix: 3 a
+   * gravel bed under water too slow, shallow or fast for it, 4 the right water over a bed too
+   * fine (sand, silt or clay) or boulders.
+   */
   habitat: Uint8Array;
   /** How far up the map fish get (m above the mouth's row). */
   upstream: number;
@@ -144,11 +151,16 @@ export function surveySalmon(world: World, vegetation: Vegetation, area: Uint8Ar
       habitat[i] = 2;
       continue;
     }
-    if (h < SPAWN_DEPTH[0] || h > SPAWN_DEPTH[1]) continue;
-    if (speed[i] < SPAWN_SPEED[0] || speed[i] > SPAWN_SPEED[1]) continue;
-    if (world.rock[i] > 0.05) continue; // boulders, not gravel
+    if (h < NEAR_MISS_DEPTH) continue;
+    const water = h >= SPAWN_DEPTH[0] && h <= SPAWN_DEPTH[1] && speed[i] >= SPAWN_SPEED[0] && speed[i] <= SPAWN_SPEED[1];
     world.soil.surfaceFracs(i, SPAWN_BED, fr);
-    if (fr[COBBLE] < SPAWN_GRAVEL || fr[SILT] + fr[CLAY] + fr[ORGANIC] > SPAWN_FINES) continue;
+    // Boulders aren't gravel.
+    const bed = world.rock[i] <= 0.05 && fr[COBBLE] >= SPAWN_GRAVEL && fr[SILT] + fr[CLAY] + fr[ORGANIC] <= SPAWN_FINES;
+    if (!water || !bed) {
+      if (bed) habitat[i] = 3;
+      else if (water) habitat[i] = 4;
+      continue;
+    }
     habitat[i] = 1;
     spawning += world.params.dx * world.params.dx;
   }

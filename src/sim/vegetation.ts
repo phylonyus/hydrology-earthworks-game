@@ -1,7 +1,7 @@
 import { addLoose } from "./edits";
 import { type Flora, VALLEY_FLORA } from "./flora";
 import type { Groundwater } from "./groundwater";
-import { GRAIN_CLASSES, ORGANIC } from "./params";
+import { COBBLE, GRAIN_CLASSES, ORGANIC } from "./params";
 import type { World } from "./world";
 
 const DAY = 86400;
@@ -85,6 +85,11 @@ export interface PlantType {
   aeration: number;
   /** Standing water (m) the plants live in indefinitely: emergents. Deeper drowns them. */
   maxDepth: number;
+  /**
+   * Share of cobble and gravel in the top 10 cm above which the plants can't root (none if
+   * unset): cattails and sedges spread through mud, not across a creek's washed gravel.
+   */
+  maxGravel?: number;
   /** Relative die-off per day once well past either limit. */
   floodKill: number;
   /** How much beavers want it (0 = not food). */
@@ -162,6 +167,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     scourTolerance: 3,
     burialDepth: 0.25,
     transpiration: 0.9,
+    maxGravel: 0.5, // sedge mats need a silty bank, not a creek's washed gravel bed
     roughness: 0.06,
     stemMass: 0,
     seedlingMass: 0,
@@ -205,6 +211,7 @@ export const PLANT_TYPES: readonly PlantType[] = [
     floodTolerance: Infinity,
     aeration: 0,
     maxDepth: 1,
+    maxGravel: 0.5,
     floodKill: 0.03,
     beaverFood: 0,
     ecological: false,
@@ -613,6 +620,9 @@ export class Vegetation {
   private readonly clonalPressure: Float32Array;
   /** Per-step caches: standing water (m), depth to the water table (m), and cells where nothing roots. */
   private readonly depth: Float32Array;
+  /** Share of cobble and gravel in each cell's top 10 cm. */
+  private readonly gravel: Float32Array;
+  private readonly fracs = new Float64Array(GRAIN_CLASSES);
   private readonly toTable: Float32Array;
   private readonly noRoots: Uint8Array;
   /** Shade on each layer from those above, for established plants and for seedlings. */
@@ -649,6 +659,7 @@ export class Vegetation {
     this.seeds = new Float32Array(n);
     this.clonalPressure = new Float32Array(n);
     this.depth = new Float32Array(n);
+    this.gravel = new Float32Array(n);
     this.toTable = new Float32Array(n);
     this.noRoots = new Uint8Array(n);
     this.shadeAbove = [0, 1, 2].map(() => new Float32Array(n));
@@ -862,7 +873,9 @@ export class Vegetation {
         lw > t.floodTolerance ? smoothstep(t.floodTolerance, 2 * t.floodTolerance, lw) : 0,
         depth > t.maxDepth ? smoothstep(t.maxDepth, 1.5 * t.maxDepth, depth) : 0,
       );
-      const flooded = t.floodKill * drowning;
+      // Too stony to root in: they don't spread here and what is here dies back as if drowned.
+      const stony = t.maxGravel === undefined ? 0 : smoothstep(t.maxGravel - 0.2, t.maxGravel, this.gravel[i]);
+      const flooded = t.floodKill * Math.max(drowning, stony);
       // Humus feeds growth (not peat's: it holds its nutrients locked up).
       const fertility = 1 + p.organicFertility * this.humus[i] * this.nutrients[i];
       // Plants with no stem count yet (planted, restored) are taken as an even-aged stand.
@@ -870,13 +883,13 @@ export class Vegetation {
       // Nutrients: plants that need more than the ground offers grow and seed slowly, and well
       // short of it hardly at all (grass and cattails on a rain-fed bog).
       const feed = t.nutrientNeed > 0 ? Math.min(1, this.nutrients[i] / t.nutrientNeed) ** 2 : 1;
-      const vigour = water * airy * (1 - drowning) * feed;
+      const vigour = water * airy * (1 - Math.max(drowning, stony)) * feed;
       let growth = t.growth * vigour * occ * space * light * fertility * t.maxBiomass * dev;
       // Woody stands can grow no faster than their plants can.
       if (woody && stems[i] > 0) growth = Math.min(growth, stems[i] * STEM_GROWTH[k] * Math.pow(size, 0.75) * vigour * light * fertility * dev);
       // Seedlings need a moist seedbed and light; runners and suckers just need room and water.
       // New plants: herbs join the sward; woody seedlings and suckers start in the understory.
-      const seedlings = t.establishment * canEstablish * water * feed * seeds[i] * seedLight * seedLight * fertility * dev;
+      const seedlings = t.establishment * canEstablish * (1 - stony) * water * feed * seeds[i] * seedLight * seedLight * fertility * dev;
       const sprouts = t.clonal * clonal[i] * vigour * space * light * fertility * dev;
       const recruits = woody ? 0 : (seedlings * space + sprouts) * t.maxBiomass;
       // Drought and drowning (in real time); deep shade and, for full-grown woody plants, old age.
@@ -1072,6 +1085,8 @@ export class Vegetation {
       this.depth[i] = w.surfaceDepth(i);
       this.toTable[i] = this.groundwater.depthToWater(i);
       this.noRoots[i] = this.unrootable(i) ? 1 : 0;
+      w.soil.surfaceFracs(i, 0.1, this.fracs);
+      this.gravel[i] = this.fracs[COBBLE];
       const wet = this.depth[i] > 0.02 || this.toTable[i] < WATERLOGGED_TABLE;
       this.waterlogged[i] = wet ? this.waterlogged[i] + days : Math.max(0, this.waterlogged[i] - 2 * days);
     }

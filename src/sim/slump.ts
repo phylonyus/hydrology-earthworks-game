@@ -1,6 +1,10 @@
 import type { ActiveRegion } from "./active";
+import { cohesion } from "./erosion";
 import { GRAIN_CLASSES } from "./params";
 import type { World } from "./world";
+
+/** Depth of a face whose clay decides how steep it stands (m). */
+const CLAY_FACE = 0.3;
 
 const G = GRAIN_CLASSES;
 // 8-neighbour offsets and distances (cells): axis neighbours, then diagonals. Comparing all
@@ -98,11 +102,15 @@ export class SlumpSolver {
     const p = w.params;
     const talusDry = p.soilReposeDry * p.dx;
     const talusWet = p.soilReposeWet * p.dx;
+    const talusClay = p.clayRepose * p.dx;
     const W = w.width;
     for (let y = 0; y < w.height; y++) {
       for (let i = y * W + this.prepLo[y], end = y * W + this.prepHi[y]; i <= end; i++) {
         this.heights[i] = w.soilTop(i);
         this.talus[i] = w.water[i] > p.dryDepth ? talusWet : talusDry;
+        // Old stiff clay stands near vertical, wet or dry, until it's cut away.
+        const bound = cohesion(w.soil.consolidatedClay(i, CLAY_FACE));
+        if (bound > 0) this.talus[i] += (talusClay - this.talus[i]) * bound;
         this.available[i] = w.soil.total[i];
       }
     }

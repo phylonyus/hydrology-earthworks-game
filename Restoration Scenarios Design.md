@@ -349,7 +349,7 @@ the mined valley.
   - **Dredged reach:** the middle 64% of the valley. Crescent tailings ridges in two or three
     side-by-side dredge passes, with dredge ponds between them.
   - **Ditch:** wide and shallow, with a clay floor, along the west wall.
-  - **Drop:** about 1.1 m over a boulder sill where the ditch rejoins the old creek.
+  - **Drop:** about 1.1 m over a lip of old clay where the ditch rejoins the old creek.
   - **Intact creek:** winding, riffle and pool, above and below the workings.
   - **Climate and fish:** a snowmelt climate (the beaver valley's) and chinook and steelhead
     thresholds.
@@ -366,6 +366,36 @@ the mined valley.
   - speeds up to 2.5 m/s;
   - leaps up to 0.45 m, from a pool 1.25 times the leap height deep (at least 0.3 m).
 - **Phase 2, not built yet:** fish sprites and a redd count, and the culvert.
+
+### Playtest rework (2026-12-02)
+The user found spawning gravel hard to get, beaver dams by the outlet blocking the fish, and no
+way to dig the lower creek down through the bedrock under it.
+- **Clay hardpan, not bedrock:** the dredge's "false bedrock" is a stiff old clay, diggable.
+  - Clay laid down before play (epoch 0) binds once it is over about a third clay
+    (`cohesion()` in `erosion.ts`): extra critical shear, less plunge-pool scour, steeper slump
+    faces. Loams and tills stay loose.
+  - The drop holds on its clay lip; the lower creek runs on 0.5 m of gravel over the hardpan.
+  - The lip beyond an open map edge can't wear below stiff old clay under that edge
+    (`World.edgeSillFloor`). Without that floor, the outlet cut down 3 m in a year, and the cut
+    climbed up the lower creek until the fish couldn't get through. This applies on every map
+    with stiff clay under an edge, which also means the creek and marsh maps.
+- **Spawning:** 0.15–1 m of water (no ceiling short of a pool); pools are 1 m deep or more.
+  - The overlay shows near misses: grey-gold where the gravel is right but the water isn't,
+    brown where the water is right but the bed is sand, silt or boulders.
+- **Sand:** the inflow carries about 2.5 times a real load, not the usual tenfold. At tenfold,
+  sand buried the restored channel's gravel within a season.
+- **Wetland plants:** cattails and sedges don't take a washed gravel bed.
+- **Beavers:** one colony on this map. Real densities are about one per kilometre of stream,
+  and four colonies stripped every planted willow, so the shade goal failed. None settle within
+  15 cells of an outlet edge.
+- **Rehearsal** (`RESTORE=salmon`, 730 days):
+  - With the fix, all four goals are met by about day 420 and still held at day 734: spawning
+    bed about 300 m², 10 pools, 53% shade.
+  - Untouched, it never wins: spawning bed stays under 20 m², the ditch's clay floor being
+    no spawning bed. From the second year the fish sometimes get past the drop on their own
+    (days 451, 574 and 691–734). The cause hasn't been traced; a beaver pond backing water
+    up over the lip is the likely one.
+  - `FILM=` writes a filmstrip PNG of the grid for debugging.
 
 ## Creek valley
 
