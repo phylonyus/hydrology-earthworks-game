@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { SalmonSurvey } from "../sim/salmon";
+import { HABITAT, type SalmonSurvey } from "../sim/salmon";
 import { ARMOR_THICKNESS } from "../sim/erosion";
 import { RECHARGE_MEMORY } from "../sim/groundwater";
 import { GRAIN_CLASSES, ORGANIC } from "../sim/params";
@@ -101,16 +101,27 @@ export type Overlay =
   | "plants"
   | "peat"
   | "humus"
-  | "salmon";
+  | "fish"
+  | "spawning";
 
-/** The salmon overlay: where fish get to, where they're stopped, spawning gravel and pools. */
-export const SALMON_COLORS: Record<"path" | "stopped" | "spawn" | "pool" | "gravelWater" | "fineBed", RGB> = {
+/** The fish route overlay: where fish get to, where they're stopped, and the pools they reach. */
+export const FISH_COLORS: Record<"path" | "stopped" | "pool", RGB> = {
   path: [0.15, 0.8, 0.75],
   stopped: [0.92, 0.18, 0.12],
-  spawn: [0.98, 0.78, 0.12],
   pool: [0.32, 0.14, 0.7],
-  gravelWater: [0.62, 0.6, 0.42],
-  fineBed: [0.55, 0.33, 0.16],
+};
+
+/**
+ * The spawning gravel overlay, by survey HABITAT code: the bed, and each near miss in its own
+ * vivid colour, none of them an earth tone, so none is lost against the ground.
+ */
+export const SPAWN_COLORS: Partial<Record<number, RGB>> = {
+  [HABITAT.SPAWN]: [1, 0.85, 0.1],
+  [HABITAT.SHALLOW]: [0.6, 0.95, 1],
+  [HABITAT.SLOW]: [0.15, 0.35, 1],
+  [HABITAT.FAST]: [1, 0.2, 0.8],
+  [HABITAT.FINE]: [1, 0.4, 0.05],
+  [HABITAT.BOULDERS]: [1, 1, 1],
 };
 
 /** The project area's outline while it's highlighted: bright gold. */
@@ -350,17 +361,16 @@ export class TerrainView {
         vividColor(Math.log10(mmPerDay / 0.1) / 3, out);
         return 1;
       }
-      case "salmon": {
+      case "fish":
+      case "spawning": {
         const f = this.salmon;
         if (!f) return 0;
-        let c: RGB | null = null;
-        if (f.path[i] === 1) c = SALMON_COLORS.path;
-        if (f.path[i] === 2) c = SALMON_COLORS.stopped;
-        // Where the fish are stopped matters more than what the bed's like there.
-        if (f.habitat[i] === 3 && f.path[i] !== 2) c = SALMON_COLORS.gravelWater;
-        if (f.habitat[i] === 4 && f.path[i] !== 2) c = SALMON_COLORS.fineBed;
-        if (f.habitat[i] === 1) c = SALMON_COLORS.spawn;
-        if (f.habitat[i] === 2 && f.path[i] === 1) c = SALMON_COLORS.pool;
+        let c: RGB | undefined;
+        if (this.overlay === "spawning") c = SPAWN_COLORS[f.habitat[i]];
+        else {
+          if (f.path[i] === 1) c = f.habitat[i] === HABITAT.POOL ? FISH_COLORS.pool : FISH_COLORS.path;
+          if (f.path[i] === 2) c = FISH_COLORS.stopped;
+        }
         if (!c) return 0;
         out[0] = c[0];
         out[1] = c[1];

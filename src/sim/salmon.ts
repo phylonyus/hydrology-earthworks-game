@@ -42,14 +42,26 @@ export const SHADE_REACH = 2;
  */
 const ENTRY_ROWS: readonly [number, number] = [4, 8];
 
+/**
+ * What a cell offers for spawning (SalmonSurvey.habitat). Beside the bed and the pool, the near
+ * misses name the one thing wrong, so the player knows which way to push: gravel under water too
+ * shallow, too slow or too fast; or the right water over a bed of sand and silt, or boulders.
+ */
+export const HABITAT = {
+  NONE: 0,
+  SPAWN: 1,
+  POOL: 2,
+  SHALLOW: 3,
+  SLOW: 4,
+  FAST: 5,
+  FINE: 6,
+  BOULDERS: 7,
+} as const;
+
 export interface SalmonSurvey {
   /** Cells fish can reach from the creek's mouth (1), and water beside them they can't (2). */
   path: Uint8Array;
-  /**
-   * 1 where the bed suits spawning, 2 in a pool; and the near misses, to show what to fix: 3 a
-   * gravel bed under water too slow, shallow or fast for it, 4 the right water over a bed too
-   * fine (sand, silt or clay) or boulders.
-   */
+  /** Per cell, a {@link HABITAT} code. */
   habitat: Uint8Array;
   /** How far up the map fish get (m above the mouth's row). */
   upstream: number;
@@ -148,27 +160,32 @@ export function surveySalmon(world: World, vegetation: Vegetation, area: Uint8Ar
     if (!inArea(i)) continue;
     const h = depth[i];
     if (h >= POOL_DEPTH) {
-      habitat[i] = 2;
+      habitat[i] = HABITAT.POOL;
       continue;
     }
     if (h < NEAR_MISS_DEPTH) continue;
-    const water = h >= SPAWN_DEPTH[0] && h <= SPAWN_DEPTH[1] && speed[i] >= SPAWN_SPEED[0] && speed[i] <= SPAWN_SPEED[1];
+    const u = speed[i];
+    // What's wrong with the water, if anything: depth first (it's what sets the speed).
+    const water = h < SPAWN_DEPTH[0] ? HABITAT.SHALLOW : u < SPAWN_SPEED[0] ? HABITAT.SLOW : u > SPAWN_SPEED[1] ? HABITAT.FAST : HABITAT.SPAWN;
     world.soil.surfaceFracs(i, SPAWN_BED, fr);
-    // Boulders aren't gravel.
-    const bed = world.rock[i] <= 0.05 && fr[COBBLE] >= SPAWN_GRAVEL && fr[SILT] + fr[CLAY] + fr[ORGANIC] <= SPAWN_FINES;
-    if (!water || !bed) {
-      if (bed) habitat[i] = 3;
-      else if (water) habitat[i] = 4;
+    // ...and with the bed: boulders aren't gravel.
+    const boulders = world.rock[i] > 0.05;
+    const gravel = fr[COBBLE] >= SPAWN_GRAVEL && fr[SILT] + fr[CLAY] + fr[ORGANIC] <= SPAWN_FINES;
+    const bed = boulders ? HABITAT.BOULDERS : gravel ? HABITAT.SPAWN : HABITAT.FINE;
+    // A near miss is one thing wrong; with both wrong, it isn't near.
+    if (water !== HABITAT.SPAWN || bed !== HABITAT.SPAWN) {
+      if (bed === HABITAT.SPAWN) habitat[i] = water;
+      else if (water === HABITAT.SPAWN) habitat[i] = bed;
       continue;
     }
-    habitat[i] = 1;
+    habitat[i] = HABITAT.SPAWN;
     spawning += world.params.dx * world.params.dx;
   }
   // Pools: patches of deep water the fish can get into.
   let pools = 0;
   const seen = new Uint8Array(n);
   for (let s = 0; s < n; s++) {
-    if (habitat[s] !== 2 || seen[s]) continue;
+    if (habitat[s] !== HABITAT.POOL || seen[s]) continue;
     let reached = false;
     const stack = [s];
     seen[s] = 1;
@@ -182,7 +199,7 @@ export function surveySalmon(world: World, vegetation: Vegetation, area: Uint8Ar
         const ny = y + dy;
         if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
         const j = ny * W + nx;
-        if (habitat[j] === 2 && !seen[j]) {
+        if (habitat[j] === HABITAT.POOL && !seen[j]) {
           seen[j] = 1;
           stack.push(j);
         }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Groundwater } from "../src/sim/groundwater";
 import type { PerClass } from "../src/sim/params";
-import { surveySalmon } from "../src/sim/salmon";
+import { HABITAT, surveySalmon } from "../src/sim/salmon";
 import { PLANT_TYPES, Vegetation, WILLOW } from "../src/sim/vegetation";
 import { makeWorld } from "./helpers";
 
@@ -83,12 +83,21 @@ describe("Salmon survey", () => {
     expect(creek({ slope: 0, depth: channel(0.8), speed: () => 0.1 }).survey().spawning).toBe(0);
     const still = creek({ depth: channel(0.3), speed: () => 0.1 }).survey();
     expect(still.spawning).toBe(0);
-    // The overlay says which is wrong: the bed on the clay, the water over the still gravel.
+    // The overlay says which one thing is wrong: the bed on the clay, the water over the gravel,
+    // and which way: too still, too fast, too shallow.
     const count = (h: Uint8Array, v: number) => h.reduce((a, x) => a + (x === v ? 1 : 0), 0);
-    expect(count(clay.habitat, 4)).toBeGreaterThan(100);
-    expect(count(clay.habitat, 3)).toBe(0);
-    expect(count(still.habitat, 3)).toBeGreaterThan(100);
-    expect(count(still.habitat, 4)).toBe(0);
+    expect(count(clay.habitat, HABITAT.FINE)).toBeGreaterThan(100);
+    expect(count(clay.habitat, HABITAT.SLOW) + count(clay.habitat, HABITAT.FAST)).toBe(0);
+    expect(count(still.habitat, HABITAT.SLOW)).toBeGreaterThan(100);
+    expect(count(still.habitat, HABITAT.FINE) + count(still.habitat, HABITAT.FAST)).toBe(0);
+    const rapid = creek({ depth: channel(0.3), speed: () => 2 }).survey();
+    expect(count(rapid.habitat, HABITAT.FAST)).toBeGreaterThan(100);
+    expect(count(rapid.habitat, HABITAT.SLOW)).toBe(0);
+    const thin = creek({ depth: channel(0.1) }).survey();
+    expect(count(thin.habitat, HABITAT.SHALLOW)).toBeGreaterThan(100);
+    // Water and bed both wrong is no near miss.
+    const stillClay = creek({ depth: channel(0.3), speed: () => 0.1, bed: CLAY }).survey();
+    expect(stillClay.habitat.some((v) => v >= HABITAT.SHALLOW)).toBe(false);
   });
 
   it("counts the pools fish can reach, each patch of deep water once", () => {

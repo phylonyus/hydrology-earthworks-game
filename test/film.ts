@@ -1,4 +1,4 @@
-import type { SalmonSurvey } from "../src/sim/salmon";
+import { HABITAT, type SalmonSurvey } from "../src/sim/salmon";
 import type { World } from "../src/sim/world";
 import { writePng } from "./png";
 
@@ -29,8 +29,8 @@ export function ramp(v: number): RGB {
  * - depth: water depth (0–1.2 m);
  * - speed: flow speed (0–1.5 m/s), grey where dry;
  * - drag: plant Manning's n (0–0.2), green;
- * - fish: the salmon survey's path (teal), stopped (red), spawning (gold), near misses (grey-gold
- *   gravel / brown fine bed), pools (indigo).
+ * - fish: the salmon survey's path (teal), stopped (red), spawning (gold), near misses (blue too
+ *   slow, magenta too fast, pale cyan too shallow, orange fine bed), pools (indigo).
  */
 export function standardPanels(w: World, salmon?: () => SalmonSurvey | null): Panel[] {
   const ground0 = Float32Array.from({ length: w.cells }, (_, i) => w.ground(i));
@@ -52,10 +52,12 @@ export function standardPanels(w: World, salmon?: () => SalmonSurvey | null): Pa
         let c: RGB = wet ? [50, 80, 120] : [30, 30, 30];
         if (!f) return c;
         if (f.path[i] === 1) c = [40, 200, 190];
-        if (f.habitat[i] === 3 && f.path[i] !== 2) c = [160, 150, 105];
-        if (f.habitat[i] === 4 && f.path[i] !== 2) c = [140, 85, 40];
-        if (f.habitat[i] === 1) c = [240, 200, 40];
-        if (f.habitat[i] === 2 && f.path[i] === 1) c = [80, 40, 180];
+        if (f.habitat[i] === HABITAT.SLOW && f.path[i] !== 2) c = [40, 90, 255];
+        if (f.habitat[i] === HABITAT.FAST && f.path[i] !== 2) c = [255, 50, 200];
+        if (f.habitat[i] === HABITAT.SHALLOW && f.path[i] !== 2) c = [150, 240, 255];
+        if (f.habitat[i] === HABITAT.FINE && f.path[i] !== 2) c = [255, 100, 15];
+        if (f.habitat[i] === HABITAT.SPAWN) c = [240, 200, 40];
+        if (f.habitat[i] === HABITAT.POOL && f.path[i] === 1) c = [80, 40, 180];
         if (f.path[i] === 2) c = [230, 50, 40];
         return c;
       },

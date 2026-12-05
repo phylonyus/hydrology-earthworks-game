@@ -1,6 +1,7 @@
 import { type Brief, type Gauge, HOLD, type ObjectiveView } from "../goals";
 import { VIVID_CSS } from "../render/palette";
-import { type Overlay, SALMON_COLORS } from "../render/terrainView";
+import { FISH_COLORS, type Overlay, SPAWN_COLORS } from "../render/terrainView";
+import { HABITAT } from "../sim/salmon";
 import type { MapKind } from "../sim/maps";
 import type { RainLevel } from "../sim/weather";
 import type { Tool } from "./tools";
@@ -85,15 +86,23 @@ export interface Stats {
   peatStart: number;
 }
 
-const OVERLAYS: Overlay[] = ["none", "erosion", "depth", "speed", "sediment", "moisture", "recharge", "watertable", "cover", "plants", "peat", "humus", "salmon"];
-/** The salmon overlay's key. */
-const SALMON_KEY: Array<[keyof typeof SALMON_COLORS, string]> = [
-  ["path", "fish get here"],
-  ["stopped", "fish stopped (too shallow, fast or high)"],
-  ["spawn", "spawning gravel"],
-  ["gravelWater", "gravel, but the water's too slow, shallow or fast"],
-  ["fineBed", "right water, but the bed's sand, silt or boulders"],
-  ["pool", "pool they can reach"],
+const OVERLAYS: Overlay[] = ["none", "erosion", "depth", "speed", "sediment", "moisture", "recharge", "watertable", "cover", "plants", "peat", "humus", "fish", "spawning"];
+/** The salmon creek's own overlays. */
+const SALMON_OVERLAYS: Overlay[] = ["fish", "spawning"];
+/** The fish route overlay's key. */
+const FISH_KEY: Array<[readonly number[], string]> = [
+  [FISH_COLORS.path, "fish get here"],
+  [FISH_COLORS.stopped, "fish stopped: too shallow, too fast, or a step too high"],
+  [FISH_COLORS.pool, "pool they can reach (1 m deep or more)"],
+];
+/** The spawning gravel overlay's key: the bed, then each near miss and what would fix it. */
+const SPAWN_KEY: Array<[readonly number[], string]> = [
+  [SPAWN_COLORS[HABITAT.SPAWN]!, "spawning gravel"],
+  [SPAWN_COLORS[HABITAT.SHALLOW]!, "gravel, water too shallow (under 0.15 m): narrow the channel"],
+  [SPAWN_COLORS[HABITAT.SLOW]!, "gravel, water too slow (under 0.3 m/s): narrow or steepen it"],
+  [SPAWN_COLORS[HABITAT.FAST]!, "gravel, water too fast (over 1.2 m/s): widen it, or wood to slow it"],
+  [SPAWN_COLORS[HABITAT.FINE]!, "right water, but a bed of sand, silt or clay: move the channel onto gravel"],
+  [SPAWN_COLORS[HABITAT.BOULDERS]!, "right water, but boulders"],
 ];
 const css = (c: readonly number[]) => `rgb(${c.map((v) => Math.round(v * 255)).join(",")})`;
 const TOOLS: Tool[] = ["dig", "fill", "smooth", "rock", "wood", "plant", "spring", "section"];
@@ -244,7 +253,10 @@ export class Controls {
     else if (e.key === "t" || e.key === "T") a.startStorm();
     else if (e.key === "n" || e.key === "N") a.skipToStorm();
     else if (e.key === "f" || e.key === "F") a.toggleFastDry();
-    else if (e.key === "o" || e.key === "O") a.setOverlay(OVERLAYS[(OVERLAYS.indexOf(s.overlay) + 1) % OVERLAYS.length]);
+    else if (e.key === "o" || e.key === "O") {
+      const list = s.map === "salmon" ? OVERLAYS : OVERLAYS.filter((o) => !SALMON_OVERLAYS.includes(o));
+      a.setOverlay(list[(list.indexOf(s.overlay) + 1) % list.length]);
+    }
     else if (e.key === "h" || e.key === "H") $("help").classList.toggle("hidden");
     else if (e.key === "c" || e.key === "C") a.toggleContours();
     else if (e.key === "v" || e.key === "V") a.toggleTrees();
@@ -275,11 +287,14 @@ export class Controls {
     this.brushInput.value = String(s.brush);
     const legend = LEGENDS[s.overlay];
     // The salmon survey belongs to the salmon creek alone.
-    const fishOption = this.overlaySelect.querySelector<HTMLOptionElement>('option[value="salmon"]');
-    if (fishOption) fishOption.hidden = s.map !== "salmon";
-    if (s.overlay === "salmon") {
+    for (const o of SALMON_OVERLAYS) {
+      const option = this.overlaySelect.querySelector<HTMLOptionElement>(`option[value="${o}"]`);
+      if (option) option.hidden = s.map !== "salmon";
+    }
+    if (s.overlay === "fish" || s.overlay === "spawning") {
+      const key = s.overlay === "fish" ? FISH_KEY : SPAWN_KEY;
       $("legend").innerHTML =
-        SALMON_KEY.map(([k, label]) => `<div class="swatch-row"><span class="swatch" style="background:${css(SALMON_COLORS[k])}"></span>${label}</div>`).join("") +
+        key.map(([c, label]) => `<div class="swatch-row"><span class="swatch" style="background:${css(c)}"></span>${label}</div>`).join("") +
         `<div class="swatch-row">surveyed as each storm's high water falls back</div>`;
     } else if (s.overlay === "plants") {
       $("legend").innerHTML = s.flora
