@@ -14,7 +14,8 @@ import { CATTAIL, CONIFER, GRASS, LATE_TREE, MOSS, PLANT_TYPES, SEDGE, SHRUB, TR
  * applied in code, and the project area is checked to be turning back toward its natural
  * habitat, against the same map left alone:
  *   RESTORE=beaver ARM=treated DAYS=365 npx vitest run test/restoration.test.ts
- * ARM=control runs the untouched map; run the two side by side. STORMS=0 leaves the storms out
+ * ARM=control runs the untouched map; run the two side by side. On the salmon creek, ARM=dropdig and
+ * ARM=droprock try a fix at the drop alone (DROP_FIXES). STORMS=0 leaves the storms out
  * (base flow and drizzle only): on the CPU a storm over a valley full of ponds takes hours.
  */
 const MAP = process.env.RESTORE as MapKind | undefined;
@@ -195,6 +196,57 @@ const DIVERSIONS: Partial<Record<MapKind, (sc: Scenario) => void>> = {
   },
 };
 
+/**
+ * A player's fix at the salmon creek's drop alone, leaving the ditch as it is (ARM=dropdig: the
+ * ditch's last 30 rows dug down to an even grade onto the creek below; ARM=droprock: a rock ramp
+ * built up from the creek below to the ditch's lip over 12 rows).
+ */
+const DROP_FIXES: Record<string, (sc: Scenario) => void> = {
+  dropdig: ({ world: w, layout: L }) => {
+    const W = w.width;
+    const foot = Math.round(DREDGED_FOOT * w.height);
+    const low = (y: number) => {
+      let lo = Infinity;
+      for (let x = 0; x < W; x++) if (L!.zoneOf(y * W + x) === "stream") lo = Math.min(lo, w.ground(y * W + x));
+      return lo;
+    };
+    const ditchBed = (y: number) => {
+      let lo = Infinity;
+      for (let x = 0; x < W; x++) if (L!.zoneOf(y * W + x) === "ditch") lo = Math.min(lo, w.ground(y * W + x));
+      return lo;
+    };
+    const y0 = foot - 30;
+    const z0 = ditchBed(y0);
+    const z1 = low(foot + 3);
+    for (let y = y0; y <= foot + 2; y++) {
+      const want = z0 + ((z1 - z0) * (y - y0)) / (foot + 3 - y0);
+      for (let x = 0; x < W; x++) {
+        const i = y * W + x;
+        const z = L!.zoneOf(i);
+        if (z !== "ditch" && z !== "stream") continue;
+        const h = w.ground(i) - want;
+        w.rock[i] = 0;
+        if (h > 0) w.soil.remove(i, Math.min(h, w.soil.total[i] - 0.05), null);
+      }
+    }
+  },
+  droprock: ({ world: w, layout: L }) => {
+    const W = w.width;
+    const foot = Math.round(DREDGED_FOOT * w.height);
+    let lipBed = Infinity;
+    for (let x = 0; x < W; x++) if (L!.zoneOf((foot - 3) * W + x) === "ditch") lipBed = Math.min(lipBed, w.ground((foot - 3) * W + x));
+    for (let y = foot + 1; y <= foot + 12; y++) {
+      const want = lipBed - (0.9 * (y - foot)) / 12;
+      for (let x = 0; x < W; x++) {
+        const i = y * W + x;
+        if (L!.zoneOf(i) !== "stream") continue;
+        const h = want - w.ground(i);
+        if (h > 0) addLoose(w, i, h, false);
+      }
+    }
+  },
+};
+
 /** Cut three breaches through each levee down to the meadow beside it. */
 function breachLevees(w: Scenario["world"], zone: (x: number, y: number) => string, fields: (x: number, y: number, r: number) => number): void {
   const W = w.width;
@@ -245,6 +297,10 @@ describe.runIf(MAP)("Restoration rehearsal", () => {
     if (ARM === "treated" || ARM === "diverted") {
       TREATMENTS[kind]?.(sc);
       if (ARM === "diverted") DIVERSIONS[kind]?.(sc);
+      sim.hydrology.soilChanged();
+    }
+    if (DROP_FIXES[ARM]) {
+      DROP_FIXES[ARM](sc);
       sim.hydrology.soilChanged();
     }
     if (process.env.STORMS === "0") {

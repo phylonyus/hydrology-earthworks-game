@@ -241,7 +241,7 @@ export const BRIEFS: Record<MapKind, Brief> = {
     objectives: [
       forFish(
         "Open the creek to salmon",
-        "Adult salmon need about 0.25 m of water, can leap a step of up to about 0.45 m from a pool below it, and can't swim up fast cascades. Step the drop down with rock, or dig it back into a ramp, and narrow the ditch so its water runs deep. The fish route overlay shows where they stop.",
+        "Adult salmon need about 0.25 m of water, can leap a step of up to about 0.45 m from a pool below it, and can't swim up fast cascades. Dig the clay lip out and grade the ditch's last stretch down into a ramp onto the creek below: rock piled at the foot of the drop tops the lower creek's low banks before it is high enough to help, and the creek spills out over the floodplain. Then narrow the ditch so its water runs deep. The fish route overlay shows where they stop.",
         (s) => Math.round((1 - DREDGED_TOP) * s.world.height),
         (f) => f.upstream,
         (v) => v.toFixed(0),

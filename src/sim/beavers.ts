@@ -144,6 +144,8 @@ export class Beavers {
   readonly colonies: Colony[] = [];
   /** Most colonies at once: real densities are about one per kilometre of stream, so a short reach holds one. */
   maxColonies = MAX_COLONIES;
+  /** Where a map lets beavers settle and build (1), if it limits them; null: anywhere. */
+  range: Uint8Array | null = null;
   readonly stumps: Stump[] = [];
   /** Trees felled since the last call to `takeFellings`. */
   private fellings: Felling[] = [];
@@ -289,12 +291,16 @@ export class Beavers {
     this.events.push("🦫 A family of beavers has moved into your pond! They'll cut willows and build their own dam.");
   }
 
-  /** Beavers may build on cell i: away from the map's edge and from where its river flows in. */
+  /**
+   * Beavers may build on cell i: within the map's range for them, away from the map's edge and
+   * from where its river flows in.
+   */
   private buildable(i: number): boolean {
     const w = this.world;
     const W = w.width;
     const x = i % W;
     const y = (i - x) / W;
+    if (this.range && !this.range[i]) return false;
     if (x < EDGE_MARGIN || y < EDGE_MARGIN || x >= W - EDGE_MARGIN || y >= w.height - EDGE_MARGIN) return false;
     const o = w.openEdges;
     const k = OUTLET_KEEPOUT;

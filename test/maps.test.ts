@@ -68,6 +68,11 @@ describe("Restoration maps start degraded", () => {
     expect(m.salmon).toBeNull();
     // A quarter kilometre of creek has room for one beaver family.
     expect(sim.beavers.maxColonies).toBe(1);
+    // ...above the drop: the creek below it, the salmon's way in, stays free of dams.
+    const foot = Math.round(DREDGED_FOOT * w.height);
+    const range = sim.beavers.range!;
+    expect(range[(foot - 1) * w.width + 60]).toBe(1);
+    expect(range.subarray(foot * w.width).every((v) => v === 0)).toBe(true);
     // Six hours for the creek to fill its course down to the mouth.
     sim.advance(21600);
     m.update();

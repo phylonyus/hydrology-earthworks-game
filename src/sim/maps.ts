@@ -5,7 +5,7 @@ import { Simulation } from "./simulation";
 import { defaultDesert, generateDesertWash, generateValley, valleyForSeed } from "./terrain";
 import { Timeline } from "./timeline";
 import { BOREAL_FLORA, DESERT_FLORA, MARSH_FLORA, MOUNTAIN_FLORA, PNW_FLORA } from "./flora";
-import { generateDredgedCreek } from "./dredged";
+import { DREDGED_FOOT, generateDredgedCreek } from "./dredged";
 import { BOG_SHRUB, CATTAIL, CONIFER, GRASS, LATE_TREE, MOSS, SEDGE, SHRUB, TREE, WILLOW } from "./vegetation";
 import { generateBeaverValley, generateMarsh, generatePeatland, type WetlandLayout, type WetZone } from "./wetlands";
 import { Weather } from "./weather";
@@ -183,6 +183,11 @@ function buildMap(kind: MapKind, seed: number): Scenario {
     settleWetland(sim, L);
     // A quarter kilometre of creek: room for one beaver family, not a string of them.
     sim.beavers.maxColonies = 1;
+    // ...and it lives above the drop. Below it the creek is the salmon's way in from off the map,
+    // outside the project: a dam there (most families pick the deep pools nearest the outlet)
+    // would block the run where the player isn't working, and its pond would fill with sand.
+    const foot = Math.round(DREDGED_FOOT * world.height);
+    sim.beavers.range = new Uint8Array(world.cells).fill(1, 0, foot * world.width);
     sim.vegetation.flora = PNW_FLORA;
     const near = zoneDistance(L, world.width, "stream");
     const nearDitch = zoneDistance(L, world.width, "ditch");

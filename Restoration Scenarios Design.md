@@ -388,6 +388,16 @@ way to dig the lower creek down through the bedrock under it.
 - **Beavers:** one colony on this map. Real densities are about one per kilometre of stream,
   and four colonies stripped every planted willow, so the shade goal failed. None settle within
   15 cells of an outlet edge.
+- **Beavers stay above the drop** (`Beavers.range`). The one family picked the deep scour pools
+  of the lower creek, nearest the outlet: its dam and canals spread the creek over the floodplain,
+  and fish got 5-10 m in from the edge. That reach is the salmon's way in, outside the project
+  area, so the player shouldn't have to manage it. Rehearsal arms `ARM=dropdig` and
+  `ARM=droprock` fix the drop alone, the way a player might try.
+- **The drop is dug, not filled.** The lip stands about 0.9 m over the lower creek's water, and
+  that creek's banks are only about 0.5 m high, so rock piled at the foot of the drop tops the
+  banks before it can step the water up to the lip (`droprock` never passed and spilled). Digging
+  the lip out and grading the ditch's end onto the creek gets the fish into the ditch
+  (`dropdig`); the passage hint says so.
 - **Rehearsal** (`RESTORE=salmon`, 730 days):
   - With the fix, all four goals are met by about day 420 and still held at day 734: spawning
     bed about 300 m², 10 pools, 53% shade.
