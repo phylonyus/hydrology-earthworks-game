@@ -393,6 +393,20 @@ way to dig the lower creek down through the bedrock under it.
   and fish got 5-10 m in from the edge. That reach is the salmon's way in, outside the project
   area, so the player shouldn't have to manage it. Rehearsal arms `ARM=dropdig` and
   `ARM=droprock` fix the drop alone, the way a player might try.
+- **Ponds keep their water between storms.** Saves from the user's playthrough (days 195 and
+  778) showed the lower creek running dry for hours at the start of every storm, just when the
+  fish are surveyed, while the solver refilled a chain of ponds the dry clock had let empty
+  (about 900 m³ held against the solver's 7,800). Two causes, both fixed:
+  - Standing water soaked in at the soil's full rate even where the water table stood above
+    the ground (nearly all of it, under those ponds): 0.6 m³/s lost on the wet clock, and the
+    dry clock's day-long soak emptied every pond before topping it up. Saturated ground now
+    takes no more (`HydrologySolver.tableDepth`); the GPU reads the same rates.
+  - The dry clock's routing filled a pond only to its lip; a pond passing flow on stands above
+    its lip by the depth of that flow, so it now stands at the level of the reach it spills into.
+- **The mouth holds its level** (`World.edgeWear = 0`). The outlet's lip wore 0.4 m down to its
+  clay floor in the day-195 save. It wasn't the main cause of the dry lower creek (the above
+  was), but the creek off the map is a healthy reach outside the project, so its bed doesn't
+  wear. Saves made before this keep the lip as worn as it was.
 - **The drop is dug, not filled.** The lip stands about 0.9 m over the lower creek's water, and
   that creek's banks are only about 0.5 m high, so rock piled at the foot of the drop tops the
   banks before it can step the water up to the lip (`droprock` never passed and spilled). Digging

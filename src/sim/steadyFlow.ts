@@ -261,6 +261,8 @@ export class SteadyRouter {
     const w = this.world;
     let cur = start;
     let left = depth;
+    // The pond just spilled from: once the reach out of it is wet, it stands at that reach's level.
+    let spilled: readonly number[] | null = null;
     for (let step = 0; step < MAX_STEPS && left > 1e-9; step++) {
       if (this.offEdge(cur)) {
         this.budget.outflow += left * w.params.dx * w.params.dx;
@@ -269,12 +271,20 @@ export class SteadyRouter {
       const { next, slope } = this.downhill(cur);
       if (next >= 0) {
         left = this.wetReach(cur, next, left, q, slope);
+        // A pond passing a flow on stands above its lip by the depth that flow takes to run over
+        // it, as the hydraulics will have it; filled only to the lip, a chain of ponds would be
+        // handed to them short by that much over all its area, and the creek below them would
+        // run dry while they topped it up.
+        if (spilled) left = this.fill(spilled as number[], w.waterLevel(cur), left);
+        spilled = null;
         cur = next;
         continue;
       }
+      spilled = null;
       const out = this.fillAndSpill(cur, left);
       left = out.left;
       if (out.outlet < 0) return;
+      spilled = out.pond;
       cur = out.outlet;
     }
   }

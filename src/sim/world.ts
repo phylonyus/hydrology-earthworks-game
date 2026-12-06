@@ -141,6 +141,12 @@ export class World {
   /** The grades and lips as the map was made (see {@link lowerEdgeSill}). */
   private edgeGrade0: Float32Array | null = null;
   private edgeSill0: Float32Array | null = null;
+  /**
+   * How far (m) an open edge's lip may wear below where it started, at most. A map whose creek
+   * runs on off it as a stable reach (the salmon creek's, outside the project) sets 0: the creek
+   * downstream holds the level the water leaves at, as a real one would over a few years.
+   */
+  edgeWear = Infinity;
   /** How low each lip can wear (see {@link edgeSillFloor}). */
   private edgeFloor: Float32Array | null = null;
   /** Grain-class fractions of each lip's surface (the edge's bed as the map was made). */
@@ -322,11 +328,11 @@ export class World {
    * The lowest open edge cell i's lip can wear: bedrock, or the old clay under the edge as the map
    * was made, whichever is higher. The channel off the map runs on the same clay, and holds there
    * as a creek on hardpan does; without it, an outlet over soft ground would cut on down and
-   * send a headcut up the map.
+   * send a headcut up the map. A map can hold it closer to where it started (edgeWear).
    */
   edgeSillFloor(i: number): number {
     this.edgeGrades();
-    return this.edgeFloor![i];
+    return Math.max(this.edgeFloor![i], this.edgeSill0![i] - this.edgeWear);
   }
 
   /**

@@ -187,6 +187,9 @@ function buildMap(kind: MapKind, seed: number): Scenario {
     // outside the project: a dam there (most families pick the deep pools nearest the outlet)
     // would block the run where the player isn't working, and its pond would fill with sand.
     const foot = Math.round(DREDGED_FOOT * world.height);
+    // The creek below the map is healthy and outside the project: it holds the level the water
+    // leaves at, so the mouth can't wear down and drain the lower creek to a trickle.
+    world.edgeWear = 0;
     sim.beavers.range = new Uint8Array(world.cells).fill(1, 0, foot * world.width);
     sim.vegetation.flora = PNW_FLORA;
     const near = zoneDistance(L, world.width, "stream");

@@ -35,7 +35,7 @@ export interface SaveHeader {
 }
 
 /** Paths (from the root's keys) whose values come from the code, not the file. */
-export const KEEP_FROM_CODE = ["world.params", "sim.beavers.range", "sim.beavers.maxColonies", "sim.vegetation.flora", "sim.gpu"];
+export const KEEP_FROM_CODE = ["world.params", "world.edgeWear", "sim.beavers.range", "sim.beavers.maxColonies", "sim.vegetation.flora", "sim.gpu"];
 
 type Node = unknown;
 type TypedArray = Float32Array | Float64Array | Int8Array | Int16Array | Int32Array | Uint8Array | Uint16Array | Uint32Array | Uint8ClampedArray;

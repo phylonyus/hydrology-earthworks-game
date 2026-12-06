@@ -73,6 +73,12 @@ describe("Restoration maps start degraded", () => {
     const range = sim.beavers.range!;
     expect(range[(foot - 1) * w.width + 60]).toBe(1);
     expect(range.subarray(foot * w.width).every((v) => v === 0)).toBe(true);
+    // The creek off the map holds the level the water leaves at: the mouth's lip can't wear down.
+    const sills = w.edgeSills();
+    for (let x = 0; x < w.width; x++) {
+      const i = (w.height - 1) * w.width + x;
+      if (sills[i] > -1e9 && w.edgeGrades()[i] > 0) expect(w.edgeSillFloor(i)).toBe(sills[i]);
+    }
     // Six hours for the creek to fill its course down to the mouth.
     sim.advance(21600);
     m.update();

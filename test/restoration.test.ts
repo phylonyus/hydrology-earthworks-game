@@ -335,6 +335,8 @@ describe.runIf(MAP || LOAD)("Restoration rehearsal", () => {
       // (The browser also saves the goals and milestones, which a rehearsal has no use for.)
       const lost = misfits.filter((p) => !["milestones", "goals", "session"].includes(p));
       if (lost.length) out(`  didn't fit today's game: ${lost.join(", ")}`);
+      // As the browser's Load does: the CPU's soil caches go stale while the GPU runs the water.
+      sim.hydrology.soilChanged();
       sim.invalidateGpu();
       if (m.salmon) out(whyStopped(sc.world, m.salmon.path));
     }
@@ -437,12 +439,12 @@ describe.runIf(MAP || LOAD)("Restoration rehearsal", () => {
       ? new Filmstrip(sc.world, standardPanels(sc.world, kind === "salmon" ? () => m.salmon : undefined), [filmBox[0], filmBox[1], filmBox[2], filmBox[3]], filmBox[4])
       : null;
     const FILM_EVERY = Number(process.env.FILM_EVERY ?? EVERY);
-    let nextFrame = FILM_EVERY;
+    let nextFrame = t.day + FILM_EVERY;
     film?.capture("day 0");
     const began = performance.now();
     report();
     const start = { depth: m.focusDepth, cover: signs.map(([, types]) => cover(types)) };
-    let next = EVERY;
+    let next = t.day + EVERY;
     while (t.day < DAYS) {
       t.advance(120, 5);
       for (let i = 0; i < sc.world.cells; i++) if (sc.world.peakShear[i] > floodShear[i]) floodShear[i] = sc.world.peakShear[i];
@@ -501,6 +503,7 @@ describe.runIf(MAP || LOAD)("Restoration rehearsal", () => {
         [...hiddenBy].map(([name, kg]) => `${name} ${((kg / grassKg) * 100).toFixed(0)}%`).join(", ") +
         ")",
     );
+    if (kind === "salmon" && m.salmon) out(whyStopped(sc.world, m.salmon.path));
     if (process.env.PROFILE) out(profileAtSurvey);
     if (film) {
       film.capture(`day ${t.day.toFixed(0)}`);

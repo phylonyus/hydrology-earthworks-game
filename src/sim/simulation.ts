@@ -78,6 +78,7 @@ export class Simulation {
     this.groundwater = new Groundwater(world);
     // Until a map sets one, the aquifer starts empty (water table on bedrock).
     this.groundwater.initialise(() => -Infinity);
+    this.hydrology.tableDepth = (i) => this.groundwater.depthToWater(i);
     this.vegetation = new Vegetation(world, this.groundwater);
     // Seeded, so a saved game carries on as it would have.
     this.beavers = new Beavers(world, this.vegetation, makeRng(4099));

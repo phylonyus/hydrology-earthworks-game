@@ -46,9 +46,21 @@ export class HydrologySolver {
     this.capacityCache = new Float32Array(world.cells);
   }
 
-  /** Saturated infiltration rate at cell i (m/s): soil texture, boosted by roots and burrows. */
+  /**
+   * Depth (m) from the ground down to the water table at cell i, perched or regional (negative:
+   * the table stands above the ground), when the map has an aquifer to ask (Simulation sets it).
+   */
+  tableDepth: ((i: number) => number) | null = null;
+
+  /**
+   * Saturated infiltration rate at cell i (m/s): soil texture, boosted by roots and burrows. Ground
+   * the water table has already reached is full: nothing more soaks in there (water standing in a
+   * pond over a high table stays in the pond, rather than draining into the ground and seeping
+   * back up somewhere else).
+   */
   infiltrationRate(i: number): number {
     const w = this.world;
+    if (this.tableDepth && this.tableDepth(i) <= 0) return 0;
     let rate = 0;
     for (let k = 0; k < GRAIN_CLASSES; k++) rate += w.soil.topFrac(i, k) * w.params.infiltration[k];
     return rate * (1 + w.params.vegInfiltration * w.cover[i]);
