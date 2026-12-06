@@ -135,6 +135,32 @@ button.active kbd {
   max-width: 340px;
 }
 
+/* The controls and the settings page take turns in the panel, under the gear. */
+#sim-controls > .stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#sim-controls > .stack > .row:first-child {
+  padding-right: 30px;
+}
+
+#sim-controls .gear {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 2px 6px;
+  line-height: 1;
+}
+
+#settings .note {
+  margin: 0;
+  max-width: 300px;
+  color: var(--muted);
+  font-size: 0.85em;
+}
+
 .row {
   display: flex;
   align-items: center;

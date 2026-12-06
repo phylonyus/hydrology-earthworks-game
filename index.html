@@ -40,6 +40,8 @@
     </header>
 
     <section id="sim-controls" class="panel">
+      <button id="btn-settings" class="gear" title="Settings: save and load games" aria-label="Settings" aria-pressed="false">⚙</button>
+      <div id="main-controls" class="stack">
       <div class="row" role="group" aria-label="Simulation speed">
         <button id="btn-pause" title="Pause / resume (Space)">❚❚</button>
         <button data-speed="1" title="Real time">1×</button>
@@ -93,6 +95,16 @@
         <button id="btn-reset-overlay" title="Zero the erosion/deposition record">Reset erosion record</button>
       </div>
       <div id="legend" class="legend"></div>
+      </div>
+      <div id="settings" class="stack hidden">
+        <div class="row"><strong>Settings</strong></div>
+        <div class="row">
+          <button id="btn-save" title="Save the whole game to a file (to pick up later, or to send for a bug report)">Save game</button>
+          <button id="btn-load" title="Load a game saved to a file">Load game</button>
+          <input id="load-file" type="file" accept=".earthworks" hidden />
+        </div>
+        <p class="note">A save holds the whole game: the land, the water, the plants and the beavers. Send one with a bug report to show exactly what you're seeing.</p>
+      </div>
     </section>
 
     <nav id="toolbar" class="panel" aria-label="Tools">

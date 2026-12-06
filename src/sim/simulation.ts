@@ -2,6 +2,7 @@ import type { GpuFlow } from "../gpu/gpuFlow";
 import { ActiveRegion } from "./active";
 import { GRAIN_CLASSES } from "./params";
 import { Beavers } from "./beavers";
+import { makeRng } from "./noise";
 import { erodeEdgeSills, ErosionSolver } from "./erosion";
 import { FlowSolver } from "./flow";
 import { Groundwater } from "./groundwater";
@@ -78,7 +79,8 @@ export class Simulation {
     // Until a map sets one, the aquifer starts empty (water table on bedrock).
     this.groundwater.initialise(() => -Infinity);
     this.vegetation = new Vegetation(world, this.groundwater);
-    this.beavers = new Beavers(world, this.vegetation);
+    // Seeded, so a saved game carries on as it would have.
+    this.beavers = new Beavers(world, this.vegetation, makeRng(4099));
     this.steady = new SteadyRouter(world);
     this.soilTouched = new Uint8Array(world.cells);
     this.waterBefore = new Float32Array(world.cells);

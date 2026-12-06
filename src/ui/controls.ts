@@ -20,6 +20,10 @@ export interface GameActions {
   toggleFastDry(): void;
   resetRecord(): void;
   newMap(kind?: MapKind): void;
+  /** Save the whole game to a file the browser downloads. */
+  saveGame(): Promise<void>;
+  /** Load a game saved to a file. */
+  loadGame(file: File): Promise<void>;
   setTool(tool: Tool): void;
   setBrush(radius: number): void;
   undo(): void;
@@ -199,6 +203,22 @@ export class Controls {
     $("btn-contours").addEventListener("click", () => actions.toggleContours());
     $("btn-trees").addEventListener("click", () => actions.toggleTrees());
     $("btn-new-map").addEventListener("click", () => actions.newMap());
+    const gear = $("btn-settings");
+    gear.addEventListener("click", () => {
+      const open = $("settings").classList.toggle("hidden") === false;
+      $("main-controls").classList.toggle("hidden", open);
+      gear.classList.toggle("active", open);
+      gear.setAttribute("aria-pressed", String(open));
+    });
+    const fail = (what: string) => (e: unknown) => alert(`Couldn't ${what} the game: ${e instanceof Error ? e.message : e}`);
+    $("btn-save").addEventListener("click", () => actions.saveGame().catch(fail("save")));
+    const picker = $("load-file") as HTMLInputElement;
+    $("btn-load").addEventListener("click", () => picker.click());
+    picker.addEventListener("change", () => {
+      const file = picker.files?.[0];
+      picker.value = "";
+      if (file) actions.loadGame(file).catch(fail("load"));
+    });
     this.mapSelect.addEventListener("change", () => actions.newMap(this.mapSelect.value as MapKind));
     document.querySelectorAll<HTMLButtonElement>("[data-tool]").forEach((b) =>
       b.addEventListener("click", () => actions.setTool(b.dataset.tool as Tool)),

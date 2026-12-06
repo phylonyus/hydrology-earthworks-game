@@ -18,6 +18,7 @@ import { WaterView } from "./render/waterView";
 import { EditHistory } from "./sim/history";
 import { buildScenario, type MapKind } from "./sim/maps";
 import { Metrics } from "./sim/metrics";
+import { type LoadedSave, paramChanges, readSave, SAVE_EXTENSION, SAVE_VERSION, saveGame } from "./sim/savegame";
 import type { Simulation } from "./sim/simulation";
 import type { Advance, Mode, Timeline } from "./sim/timeline";
 import { PLANT_TYPES, type Vegetation } from "./sim/vegetation";
@@ -190,6 +191,51 @@ class Session implements ToolTarget {
     this.metrics.reset();
     this.milestones = new Milestones(this.sim, this.metrics);
     this.goals = new Goals(BRIEFS[this.kind], this.sim, this.metrics);
+  }
+
+  /** Everything a save file holds, by name (shared objects are written once, under the first). */
+  private saveRoots(): Record<string, object> {
+    return {
+      world: this.world,
+      sim: this.sim,
+      weather: this.weather,
+      timeline: this.timeline,
+      metrics: this.metrics,
+      milestones: this.milestones,
+      goals: this.goals,
+      session: { warmupLeft: this.warmupLeft },
+    };
+  }
+
+  /** The whole game as a save file, once the GPU's batch in flight (if any) has landed. */
+  async save(seed: number): Promise<Uint8Array> {
+    while (this.gpuBusy) await new Promise((r) => setTimeout(r, 20));
+    return saveGame(
+      {
+        version: SAVE_VERSION,
+        kind: this.kind,
+        seed,
+        day: this.timeline.day,
+        savedAt: new Date().toISOString(),
+        solver: this.sim.gpu ? "GPU" : "CPU",
+        params: this.world.params,
+      },
+      this.saveRoots(),
+    );
+  }
+
+  /** Take on a saved game's state (this session built fresh from its kind and seed). */
+  load(save: LoadedSave): void {
+    const roots = this.saveRoots();
+    const misfits = save.apply(roots);
+    this.warmupLeft = (roots.session as { warmupLeft: number }).warmupLeft;
+    this.sim.erosionEnabled = !this.warming;
+    if (misfits.length) console.warn("Parts of the save didn't fit this version of the game:", misfits);
+    const changed = paramChanges(save.header.params, this.world.params);
+    if (changed.length) console.info("Parameters changed since the save (using today's):", changed);
+    this.onEdit("rock");
+    this.onEdit("plants");
+    this.onEdit("springs");
   }
 
   /** Centre elevation, for framing the camera. */
@@ -396,6 +442,26 @@ export class Game implements GameActions {
     if (kind === this.mapKind) this.seed++;
     this.mapKind = kind;
     this.session = this.createSession();
+    this.controls.sync();
+  }
+  async saveGame(): Promise<void> {
+    const s = this.session;
+    const bytes = await s.save(this.seed);
+    const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "application/gzip" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${s.kind}-day${Math.floor(s.timeline.day)}${SAVE_EXTENSION}`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  }
+  async loadGame(file: File): Promise<void> {
+    const save = await readSave(new Uint8Array(await file.arrayBuffer()));
+    this.stage.scene.remove(this.session.group);
+    this.session.dispose();
+    this.mapKind = save.header.kind;
+    this.seed = save.header.seed;
+    this.session = this.createSession();
+    this.session.load(save);
     this.controls.sync();
   }
   setTool(tool: Tool): void {

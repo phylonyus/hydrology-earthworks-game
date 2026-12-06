@@ -7,6 +7,9 @@ import { buildScenario, type MapKind, type Scenario } from "../src/sim/maps";
 import { Metrics } from "../src/sim/metrics";
 import { writePng } from "./png";
 import { Filmstrip, standardPanels } from "./film";
+import { paramChanges, readSave, type LoadedSave } from "../src/sim/savegame";
+import { readFileSync } from "node:fs";
+import { whyStopped } from "./fishwhy";
 import { CATTAIL, CONIFER, GRASS, LATE_TREE, MOSS, PLANT_TYPES, SEDGE, SHRUB, TREE, WILLOW } from "../src/sim/vegetation";
 
 /**
@@ -289,17 +292,25 @@ const SIGNS: Partial<Record<MapKind, Array<[string, number[]]>>> = {
   ],
 };
 
-describe.runIf(MAP)("Restoration rehearsal", () => {
-  it(`${MAP} (${ARM}) turns back toward its natural habitat`, { timeout: 8 * 3_600_000 }, () => {
-    const kind = MAP as MapKind;
-    const sc = buildScenario(kind, 1);
+/**
+ * LOAD=file.earthworks: carry on a game saved in the browser (ARM=control: as the player left
+ * it). DAYS=0 just reads it: the salmon survey as saved, where the fish stop and why, and PROFILE.
+ */
+const LOAD = process.env.LOAD;
+
+describe.runIf(MAP || LOAD)("Restoration rehearsal", () => {
+  it(`${MAP ?? LOAD} (${ARM}) turns back toward its natural habitat`, { timeout: 8 * 3_600_000 }, async () => {
+    const save: LoadedSave | null = LOAD ? await readSave(new Uint8Array(readFileSync(LOAD))) : null;
+    const kind = save ? save.header.kind : (MAP as MapKind);
+    const sc = buildScenario(kind, save ? save.header.seed : 1);
     const { sim, timeline: t } = sc;
-    if (ARM === "treated" || ARM === "diverted") {
+    // A loaded game is the player's own: no fix of ours on top of it.
+    if (!save && (ARM === "treated" || ARM === "diverted")) {
       TREATMENTS[kind]?.(sc);
       if (ARM === "diverted") DIVERSIONS[kind]?.(sc);
       sim.hydrology.soilChanged();
     }
-    if (DROP_FIXES[ARM]) {
+    if (!save && DROP_FIXES[ARM]) {
       DROP_FIXES[ARM](sc);
       sim.hydrology.soilChanged();
     }
@@ -316,6 +327,17 @@ describe.runIf(MAP)("Restoration rehearsal", () => {
       sc.world.params.surgeSediment = sc.world.params.surgeSediment.map((v) => v * k) as typeof sc.world.params.surgeSediment;
     }
     const m = new Metrics(sim, sc.focus, kind === "salmon");
+    if (save) {
+      const h = save.header;
+      out(`loaded ${LOAD}: ${h.kind} seed ${h.seed}, day ${h.day.toFixed(1)}, saved ${h.savedAt} (${h.solver})`);
+      for (const c of paramChanges(h.params, sc.world.params)) out(`  parameter changed since: ${c}`);
+      const misfits = save.apply({ world: sc.world, sim, weather: sc.weather, timeline: t, metrics: m });
+      // (The browser also saves the goals and milestones, which a rehearsal has no use for.)
+      const lost = misfits.filter((p) => !["milestones", "goals", "session"].includes(p));
+      if (lost.length) out(`  didn't fit today's game: ${lost.join(", ")}`);
+      sim.invalidateGpu();
+      if (m.salmon) out(whyStopped(sc.world, m.salmon.path));
+    }
     const signs = SIGNS[kind] ?? [];
     const cover = (types: number[]) => types.reduce((a, k) => a + m.focusCover[k], 0);
     const kg = (types: number[]) => types.reduce((a, k) => a + m.focusKg[k], 0) / Math.max(1, types.reduce((a, k) => a + m.focusKgStart[k], 0));
@@ -408,6 +430,7 @@ describe.runIf(MAP)("Restoration rehearsal", () => {
     };
     // The highest bed shear each cell has seen (Pa), for PROFILE.
     const floodShear = new Float32Array(sc.world.cells);
+    if (save && process.env.PROFILE) profileAtSurvey = `  as saved:\n` + profile();
     // FILM=file.png: a filmstrip of the grid every FILM_EVERY days (FILM_BOX=x0,y0,x1,y1,zoom to crop).
     const filmBox = (process.env.FILM_BOX ?? `0,0,${sc.world.width},${sc.world.height},1`).split(",").map(Number);
     const film = process.env.FILM
@@ -508,12 +531,12 @@ describe.runIf(MAP)("Restoration rehearsal", () => {
         return [c[0] * light, c[1] * light, c[2] * light];
       });
     }
-    if (ARM === "diverted") {
+    if (!save && ARM === "diverted") {
       // Wherever the creek water got to, it fed a fen.
       expect(fenFed()).toBeGreaterThan(0.05);
       return;
     }
-    if (ARM !== "treated") return;
+    if (save || ARM !== "treated") return;
     if (kind === "salmon") {
       // The fish get up through the workings, and find gravel and pools there.
       const goals = BRIEFS.salmon.objectives;
