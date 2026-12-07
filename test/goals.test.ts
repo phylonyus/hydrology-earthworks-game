@@ -54,10 +54,27 @@ describe("Goals", () => {
     expect(goals.isRestored).toBe(false);
   });
 
-  it("every map has a story; every map but the free-build sandbox has objectives that read the metrics", { timeout: 60_000 }, () => {
+  it("an objective met as the player found it isn't announced as done, unless it's lost and won back", () => {
+    const goals = new Goals(brief, sim, metrics);
+    sim.time = 0;
+    value[0] = 1;
+    value[1] = 0;
+    goals.check();
+    sim.time = 2 * HOLD;
+    expect(goals.check()).toEqual([]);
+    expect(goals.view()[0].met).toBe(true);
+    value[0] = 0.5;
+    expect(goals.check()).toEqual(["⚠️ Slipping back: goal 0."]);
+    value[0] = 1;
+    goals.check();
+    sim.time = 3 * HOLD;
+    expect(goals.check()).toEqual(["✅ Goal 0: done."]);
+  });
+
+  it("every map has a story and objectives that read the metrics", { timeout: 60_000 }, () => {
     for (const [kind, b] of Object.entries(BRIEFS) as [MapKind, Brief][]) {
       expect(b.story.length).toBeGreaterThan(20);
-      expect(b.objectives.length > 0).toBe(kind !== "creek");
+      expect(b.objectives.length).toBeGreaterThan(0);
       const sc = buildScenario(kind, 1);
       const m = new Metrics(sc.sim, sc.focus, kind === "salmon");
       // The wetland maps measure over a project area; the desert and the sandbox map-wide.
@@ -65,8 +82,11 @@ describe("Goals", () => {
       for (const o of b.objectives) {
         const progress = o.progress(sc.sim, m);
         expect(Number.isFinite(progress)).toBe(true);
-        // Nothing is done before the player starts.
-        expect(progress).toBeLessThan(1);
+        // Nothing is done before the player starts, but the creek valley's keep-it-as-it-is goals
+        // (all but the clock's) start met.
+        const keeper = kind === "creek" && !o.label.startsWith("Look after");
+        if (keeper) expect(progress).toBeGreaterThanOrEqual(1);
+        else expect(progress).toBeLessThan(1);
         expect(o.reading(sc.sim, m)).not.toBe("");
         // The gauge shows where it started and the target, and agrees with progress on whether
         // it's met: at the start, the needle sits on the start mark, short of the target.

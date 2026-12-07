@@ -277,9 +277,27 @@ function buildMap(kind: MapKind, seed: number): Scenario {
   generateValley(world, valleyForSeed(seed));
   // Shallow water table near the creek, following the land.
   sim.groundwater.initialise((_bx, _by, lowGround) => lowGround - 1.2);
+  // The creek's course: the lowest cell of each row.
+  const creekX = new Float64Array(world.height);
+  for (let y = 0; y < world.height; y++) {
+    let lo = Infinity;
+    for (let x = 0; x < world.width; x++) {
+      const z = world.ground(y * world.width + x);
+      if (z < lo) (lo = z), (creekX[y] = x);
+    }
+  }
+  /** Distance from the creek across the valley (cells). */
+  const fromCreek = (i: number) => Math.abs((i % world.width) - creekX[(i - (i % world.width)) / world.width]);
+  // Bunchgrass and sagebrush on the valley sides; along the creek a strip of sedge at the water,
+  // sandbar willow on the banks and cottonwoods behind them.
   sim.vegetation.initialise((type, i) => {
+    const d = fromCreek(i);
+    const p = patch(i, 6);
+    if (type === SEDGE) return d <= 3 ? 0.5 : 0;
+    if (type === WILLOW) return d <= 3 ? 2 + 2 * p : d <= 8 ? Math.max(0, p - 0.35) * 6 : 0;
+    if (type === TREE) return d >= 4 && d <= 18 ? Math.max(0, p - 0.3) * 18 : 0;
     if (type === GRASS) return patch(i, 14) * 0.3;
-    if (type === SHRUB) return Math.max(0, patch(i, 7) - 0.35) * 1.5;
+    if (type === SHRUB) return d > 12 ? Math.max(0, patch(i, 7) - 0.35) * 1.5 : 0;
     return 0;
   });
   const timeline = new Timeline(sim, weather, new Climate(SEMI_ARID, seed, 120));

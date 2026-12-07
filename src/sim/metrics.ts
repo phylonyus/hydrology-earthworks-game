@@ -4,6 +4,8 @@ import { GRASS, PLANT_TYPES } from "./vegetation";
 import { type SalmonSurvey, surveySalmon } from "./salmon";
 
 const DAY = 86400;
+/** A plant type has a stand on a cell when it fills this share of the ground there (as the plants overlay's floor). */
+export const STAND = 0.12;
 /** A storm's surge (m³/s) down to which a salmon creek counts as back at base flow. */
 const SURVEY_SURGE = 0.16;
 /** Solver time (s) after the dry clock before the water reads true (Simulation.solvedFor). */
@@ -34,6 +36,8 @@ export class Metrics {
   organic = 0;
   /** `organic` once a day since the start (m³), oldest first. */
   private readonly organicDaily: number[] = [];
+  /** `soilLost` once a day since the start (m³), oldest first. */
+  private readonly soilDaily: number[] = [];
   /** Living biomass per plant type now (kg). */
   readonly byType: number[] = PLANT_TYPES.map(() => 0);
   /** Living biomass per plant type at the start (kg). */
@@ -42,8 +46,9 @@ export class Metrics {
   waterTableChange = 0;
   /** Water that has percolated toward the water table since the start (m³). */
   recharge = 0;
-  /** Net sediment carried out of the map since the start (m³): outflow minus what floods
-   *  brought in. Negative when the land is trapping more than it loses. */
+  /** Net soil lost from the map since the start (m³): sediment carried out minus what floods
+   *  brought in, less the humus plants have built into the topsoil (litter and fallen wood
+   *  worked in, minus what has rotted). Negative when the land is gaining soil. */
   soilLost = 0;
   /** Discharge leaving the map right now (m³/s). */
   outflow = 0;
@@ -64,6 +69,11 @@ export class Metrics {
   readonly focusCoverStart: number[] = PLANT_TYPES.map(() => 0);
   readonly focusKg: number[] = PLANT_TYPES.map(() => 0);
   readonly focusKgStart: number[] = PLANT_TYPES.map(() => 0);
+  /**
+   * Per plant type, the share of the project area (or map) where it has a stand of its own:
+   * filling at least STAND of the ground, whether or not taller plants or green grass hide it.
+   */
+  readonly focusStands: number[] = PLANT_TYPES.map(() => 0);
   /**
    * On a salmon creek, what it offers the fish (salmon.ts), now and at the start. The goals read
    * the creek at base flow, as the hydraulic solver runs it: surveyed every ten simulated minutes
@@ -111,6 +121,7 @@ export class Metrics {
     this.peatStart = this.peatVolume();
     this.startTime = this.sim.time;
     this.organicDaily.length = 0;
+    this.soilDaily.length = 0;
     this.update();
     for (let k = 0; k < PLANT_TYPES.length; k++) {
       this.byTypeStart[k] = this.byType[k];
@@ -148,6 +159,13 @@ export class Metrics {
     }
     // A sample per day (the dry clock steps a day at a time; the wet clock many times a day).
     while (this.organicDaily.length <= (this.sim.time - this.startTime) / DAY) this.organicDaily.push(this.organic);
+    while (this.soilDaily.length <= (this.sim.time - this.startTime) / DAY) this.soilDaily.push(this.soilLost);
+  }
+
+  /** Soil lost over the last `days` (m³, as `soilLost`), or since the start until there is that much history. */
+  soilLostOver(days: number): number {
+    const n = this.soilDaily.length;
+    return n > days ? this.soilLost - this.soilDaily[n - 1 - days] : this.soilLost;
   }
 
   /** Change in the project area's organic matter over the last `days` (m³), or NaN until there is that much history. */
@@ -183,11 +201,15 @@ export class Metrics {
       const full = PLANT_TYPES[k].maxBiomass;
       let cover = 0;
       let kg = 0;
+      let stands = 0;
       for (const i of cells) {
-        cover += Math.min(1, b[i] / full);
+        const o = Math.min(1, b[i] / full);
+        cover += o;
         kg += b[i];
+        if (o >= STAND) stands++;
       }
       this.focusCover[k] = cover / cells.length;
+      this.focusStands[k] = stands / cells.length;
       this.focusKg[k] = kg * area;
     }
   }
@@ -215,8 +237,9 @@ export class Metrics {
   }
 
   private netExport(): number {
-    const { flow, hydrology } = this.sim;
-    return flow.outflow.sediment.reduce((a, b) => a + b, 0) - hydrology.budget.sedimentIn;
+    const { flow, hydrology, vegetation } = this.sim;
+    const built = vegetation.organicBudget.litter - vegetation.organicBudget.decomposed;
+    return flow.outflow.sediment.reduce((a, b) => a + b, 0) - hydrology.budget.sedimentIn - built;
   }
 
   private woody(): number {

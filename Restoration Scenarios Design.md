@@ -2,7 +2,8 @@
 
 Every map except the creek valley becomes a restoration project: land damaged in a specific,
 real-world way, which the player repairs mostly by putting the water back where it belongs and
-letting plants and animals do the rest. The creek valley stays a free-build sandbox with no goal.
+letting plants and animals do the rest. The creek valley is the other way round: a healthy
+valley to keep healthy.
 
 The model for all of them is *process-based restoration*, the current practice in the field:
 the player makes a few cheap structural changes (plug a ditch, breach a levee, build a leaky
@@ -423,7 +424,30 @@ way to dig the lower creek down through the bedrock under it.
 
 ## Creek valley
 
-A free-build sandbox: no story, no objectives, all tools available, including springs.
+"Keep the valley": the one map to preserve rather than repair. All tools are available,
+including springs.
+
+- **The valley:** a semi-arid foothill valley. Bunchgrass and sagebrush grow on its sides. Along
+  the creek, sedge grows at the water, sandbar willow on the banks and cottonwoods behind them,
+  planted within a few metres of the lowest cell of each row. Lower down, a gully ends in a
+  headcut.
+- **Goals:**
+  - **Keep the soil on the land:** lose no more than an allowance over the last 365 days (or
+    since the start, in the first year). The allowance is about half the untouched valley's
+    yearly loss.
+    - The soil balance (`Metrics.soilLost`, on every map) counts sediment carried off the map
+      minus sediment floods bring in, less the humus plants build. That humus is litter and
+      fallen wood worked into the topsoil, minus what rots.
+    - Left alone the creek scours its own bed in big storms, about 600 m³ in the first half
+      year. Plants build back only about 12 m³ over the same time.
+    - Raising the inflow's sediment load can't balance it: at 12× it was still −174 m³ by
+      day 184. So "≥ 0 since the start" was dropped.
+  - **Keep the plant communities:** at least 4 plant types, each with stands of its own (filling
+    12% of a cell) on 2% of the valley or more. The valley starts with 5. Stands are counted,
+    not the type seen from above, because green grass hides sparse sagebrush every wet season.
+  - **Look after it for 2 years:** a clock that's met on day 730.
+- **Banners:** goals met from the start aren't announced as done. They only are if lost and won
+  back. The final banner says the valley has been kept, not restored.
 
 ## Suggested order
 

@@ -350,7 +350,7 @@ export class Controls {
     $("stat-table").classList.toggle("up", tableUp > 0.005);
     $("stat-table").classList.toggle("down", tableUp < -0.005);
     $("stat-recharge").textContent = formatVolume(st.recharge);
-    // Shown as a balance: positive when the land is trapping flood sediment.
+    // Shown as a balance: positive when the land is gaining soil (flood sediment trapped, humus built).
     const soil = -st.soilLost;
     $("stat-soil").textContent = (soil >= 0 ? "+" : "−") + formatVolume(Math.abs(soil));
     $("stat-soil").classList.toggle("up", soil > 1);

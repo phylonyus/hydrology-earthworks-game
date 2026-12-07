@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { BRIEFS } from "../src/goals";
+import { BRIEFS, Goals } from "../src/goals";
 import { addLoose, dig, fill, plant } from "../src/sim/edits";
 import { DREDGED_FOOT, DREDGED_TOP } from "../src/sim/dredged";
 import { traceDistance } from "../src/sim/wetlands";
+import { valleyForSeed } from "../src/sim/terrain";
 import { buildScenario, type MapKind, type Scenario } from "../src/sim/maps";
 import { Metrics } from "../src/sim/metrics";
 import { writePng } from "./png";
@@ -109,6 +110,24 @@ export const TREATMENTS: Partial<Record<MapKind, (sc: Scenario) => void>> = {
   },
   // Beaver dam analogues: leaky plugs of rock and wood across the trench every 25 rows, crests
   // a little above the meadow, so the creek backs up and spills out over it.
+  // Leaky check dams of rock and wood across the gully every 15 m from just above its headcut
+  // down to the map's foot, each crested a little under the lower of the gully's rims.
+  creek: ({ world: w }) => {
+    const W = w.width;
+    const head = Math.round(valleyForSeed(1).headcutAt * w.height) - 4;
+    for (let y = head; y < w.height - 6; y += 15) {
+      let lo = 0;
+      for (let x = 0; x < W; x++) if (w.ground(y * W + x) < w.ground(y * W + lo)) lo = x;
+      const crest = Math.min(w.ground(y * W + lo - 7), w.ground(y * W + lo + 7)) - 0.2;
+      for (let dy = 0; dy < 2; dy++) {
+        for (let x = lo - 7; x <= lo + 7; x++) {
+          const i = (y + dy) * W + x;
+          const h = crest - w.ground(i);
+          if (h > 0) addLoose(w, i, h, (x + dy) % 2 === 0);
+        }
+      }
+    }
+  },
   beaver: ({ world: w }) => {
     const W = w.width;
     for (let y = 12; y < w.height - 6; y += 25) {
@@ -327,6 +346,15 @@ describe.runIf(MAP || LOAD)("Restoration rehearsal", () => {
       sc.world.params.surgeSediment = sc.world.params.surgeSediment.map((v) => v * k) as typeof sc.world.params.surgeSediment;
     }
     const m = new Metrics(sim, sc.focus, kind === "salmon");
+    // As the game does on the creek valley: the creek fills its course with erosion off, then the
+    // scoreboard starts.
+    if (kind === "creek" && !save) {
+      sim.erosionEnabled = false;
+      t.advance(600, 0);
+      sim.erosionEnabled = true;
+      sc.world.bedChange.fill(0);
+      m.reset();
+    }
     if (save) {
       const h = save.header;
       out(`loaded ${LOAD}: ${h.kind} seed ${h.seed}, day ${h.day.toFixed(1)}, saved ${h.savedAt} (${h.solver})`);
@@ -340,6 +368,17 @@ describe.runIf(MAP || LOAD)("Restoration rehearsal", () => {
       sim.invalidateGpu();
       if (m.salmon) out(whyStopped(sc.world, m.salmon.path));
     }
+    // Creek valley diagnostics: sediment in and out since the start, and the riparian strip (within 8 m of the creek's row-lowest cell).
+    const sedIn0 = sim.hydrology.budget.sedimentIn;
+    const sedOut0 = sim.flow.outflow.sediment.reduce((a, b) => a + b, 0);
+    const ob0 = { ...sim.vegetation.organicBudget };
+    const riparian: number[] = [];
+    if (kind === "creek")
+      for (let y = 0; y < sc.world.height; y++) {
+        let lo = 0;
+        for (let x = 0; x < sc.world.width; x++) if (sc.world.ground(y * sc.world.width + x) < sc.world.ground(y * sc.world.width + lo)) lo = x;
+        for (let x = Math.max(0, lo - 8); x <= Math.min(sc.world.width - 1, lo + 8); x++) riparian.push(y * sc.world.width + x);
+      }
     const signs = SIGNS[kind] ?? [];
     const cover = (types: number[]) => types.reduce((a, k) => a + m.focusCover[k], 0);
     const kg = (types: number[]) => types.reduce((a, k) => a + m.focusKg[k], 0) / Math.max(1, types.reduce((a, k) => a + m.focusKgStart[k], 0));
@@ -363,6 +402,15 @@ describe.runIf(MAP || LOAD)("Restoration rehearsal", () => {
           ` | fen-fed ${(fenFed() * 100).toFixed(0)}% | colonies ${sim.beavers.colonies.length} | ${goals}`,
       );
       if (kind === "salmon" && why) out("  " + why);
+      if (kind === "creek") {
+        const gIn = sim.hydrology.budget.sedimentIn - sedIn0;
+        const gOut = sim.flow.outflow.sediment.reduce((a, b) => a + b, 0) - sedOut0;
+        let strip = 0;
+        for (const i of riparian) strip += Math.max(0, sim.groundwater.depthToWater(i));
+        const ob = sim.vegetation.organicBudget;
+        out(`  soil ${(-m.soilLost).toFixed(1)} m³ (in ${gIn.toFixed(0)} out ${gOut.toFixed(0)}) | strip table ${(strip / riparian.length).toFixed(2)} m down | organic: litter ${(ob.litter - ob0.litter).toFixed(1)} washed ${(ob.washedAway - ob0.washedAway).toFixed(1)} rotted ${(ob.decomposed - ob0.decomposed).toFixed(1)} m³`);
+        out("  stands " + [GRASS, SEDGE, SHRUB, WILLOW, TREE].map((k) => `${PLANT_TYPES[k].name} ${(m.focusStands[k] * 100).toFixed(1)}%`).join(" "));
+      }
     };
     /**
      * Why the reachable channel isn't spawning bed, inside the project area and out of it (the
@@ -441,12 +489,19 @@ describe.runIf(MAP || LOAD)("Restoration rehearsal", () => {
     const FILM_EVERY = Number(process.env.FILM_EVERY ?? EVERY);
     let nextFrame = t.day + FILM_EVERY;
     film?.capture("day 0");
+    // The goals as the game tracks them, every step: each met, lost or slipping, as it happens,
+    // and the lowest each one's progress fell.
+    const goals = new Goals(BRIEFS[kind], sim, m);
+    const lowest = BRIEFS[kind].objectives.map(() => Infinity);
     const began = performance.now();
     report();
     const start = { depth: m.focusDepth, cover: signs.map(([, types]) => cover(types)) };
     let next = t.day + EVERY;
     while (t.day < DAYS) {
       t.advance(120, 5);
+      if (kind !== "salmon") m.update(); // (the salmon survey below updates it)
+      for (const msg of goals.check()) out(`  day ${t.day.toFixed(1)}: ${msg}`);
+      BRIEFS[kind].objectives.forEach((o, k) => (lowest[k] = Math.min(lowest[k], o.progress(sim, m))));
       for (let i = 0; i < sc.world.cells; i++) if (sc.world.peakShear[i] > floodShear[i]) floodShear[i] = sc.world.peakShear[i];
       // The salmon survey runs in the tail of each storm (as the game updates every frame).
       if (kind === "salmon") {
@@ -466,6 +521,7 @@ describe.runIf(MAP || LOAD)("Restoration rehearsal", () => {
       }
     }
     report();
+    if (lowest.length) out("lowest progress: " + BRIEFS[kind].objectives.map((o, k) => `${o.label} ${lowest[k].toFixed(2)}`).join("; "));
     // Where each plant ended up: the project area by depth to the water table.
     const bands = [-Infinity, 0.01, 0.15, 0.3, 0.6, 1, Infinity];
     const area = sc.focus ? sc.focus.reduce((a, f) => a + (f ? 1 : 0), 0) : 0;

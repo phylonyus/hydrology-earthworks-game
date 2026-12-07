@@ -3,7 +3,7 @@
 A hydrology, erosion and restoration sandbox. On the default **Desert wash** map, rare monsoon
 storms send silt-laden flash floods down a dry arroyo. Capture that water and sediment with
 poured-rock check dams, berms and plantings so it soaks in, raises the water table, fills the
-gully back in, and the desert greens up. Woody biomass change is the headline score. The **Creek valley** map is a stream-table-style sandbox with a perennial creek.
+gully back in, and the desert greens up. Woody biomass change is the headline score. The **Creek valley** map is a healthy valley with a perennial creek to keep that way: hold its soil and its plant communities for two years.
 
 See [the design doc](./Earthworks%20Hydrology%20Sandbox%20Simulation%20Design.md) for the long-term vision.
 This README covers what is built and how.

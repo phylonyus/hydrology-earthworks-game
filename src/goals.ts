@@ -40,8 +40,9 @@ export interface Brief {
   name: string;
   /** What happened to this land, and what the player is here to do. */
   story: string;
-  /** Empty for the free-build sandbox. */
   objectives: Objective[];
+  /** The banner once every objective is met (default: the land restored). */
+  done?: string;
 }
 
 /** An objective must hold this long (sim seconds) to count: one storm can't fake it. */
@@ -103,6 +104,45 @@ function soilTrapped(volume: number, hint: string): Objective {
     progress: (_s, m) => -m.soilLost / volume,
     reading: (_s, m) => `${signed(-m.soilLost, 0)} / +${volume} m³`,
     gauge: (_s, m) => ({ start: 0, now: -m.soilLost, target: volume, better: 1 }),
+  };
+}
+
+/** A plant type counts as one of the valley's communities with stands of its own (Metrics.focusStands) on this share of it. */
+export const COMMUNITY_SHARE = 0.02;
+const communities = (m: Metrics) => m.focusStands.filter((s) => s >= COMMUNITY_SHARE).length;
+/** Keep at least `count` plant communities (types with stands on COMMUNITY_SHARE of the land or more). */
+function keepCommunities(count: number, hint: string): Objective {
+  return {
+    label: "Keep the plant communities",
+    hint,
+    progress: (_s, m) => communities(m) / count,
+    reading: (_s, m) => `${communities(m)} / ${count}`,
+    gauge: (_s, m) => ({ start: NaN, now: communities(m), target: count, better: 1 }),
+  };
+}
+/** Lose no more than `allowance` m³ of soil over the last year (or since the start, in the first). */
+function soilAllowance(allowance: number, hint: string): Objective {
+  const lost = (m: Metrics) => m.soilLostOver(365);
+  return {
+    label: "Keep the soil on the land",
+    hint,
+    progress: (_s, m) => (lost(m) <= allowance ? 1 : allowance / lost(m)),
+    reading: (_s, m) => `${signed(-lost(m), 0)} / −${allowance} m³ a year`,
+    gauge: (_s, m) => ({ start: 0, now: -lost(m), target: -allowance, better: 1 }),
+  };
+}
+/** The creek valley's yearly soil loss allowance (m³): about half what the valley left alone loses. */
+const SOIL_ALLOWANCE = 400;
+/** Look after the land for `days`: met as that time runs out, with the other goals holding. */
+function tendFor(days: number): Objective {
+  const elapsed = (s: Simulation) => s.time / 86400;
+  return {
+    label: `Look after it for ${days / 365} years`,
+    hint: "Keep the valley as it is, through wet years and dry ones.",
+    // Reaching 1 a hold before the end, so it is met (held for HOLD) on the last day.
+    progress: (s) => (elapsed(s) * 86400 + HOLD) / (days * 86400),
+    reading: (s) => `day ${elapsed(s).toFixed(0)} / ${days}`,
+    gauge: (s) => ({ start: 0, now: elapsed(s), target: days, better: 1 }),
   };
 }
 
@@ -274,9 +314,22 @@ export const BRIEFS: Record<MapKind, Brief> = {
     ],
   },
   creek: {
-    name: "Free build",
-    story: "A creek valley to play in: no project, no targets. Every tool is here, springs included.",
-    objectives: [],
+    name: "Keep the valley",
+    story:
+      "This foothill valley is still in good shape: bunchgrass and sagebrush on its sides, and along the " +
+      "creek sedges at the water, sandbar willow on the banks and cottonwoods behind them. But lower down " +
+      "the creek has cut a gully, and with every flood its headcut eats further up the valley and washes " +
+      "more soil away. Keep the valley as it is: hold the soil on the land and keep its plants. Every " +
+      "tool is here, springs included.",
+    objectives: [
+      soilAllowance(
+        SOIL_ALLOWANCE,
+        "Floods scour the creek and wash soil off the map; plants build it back slowly. Over the last year (or since you started, in the first), lose no more than this. Check dams of rock and wood across the gully slow floods and catch their silt; plants along the creek hold its banks.",
+      ),
+      keepCommunities(4, "Bunchgrass, sagebrush, willow, cottonwood and sedge: each counts with stands of its own on 2% of the valley or more. Willows and cottonwoods need the water table within a few metres; a gully that cuts deeper drains it."),
+      tendFor(730),
+    ],
+    done: "🏞️ Keep the valley: two years on, the valley is as healthy as you found it. It carries on from here.",
   },
 };
 
@@ -296,6 +349,9 @@ export interface ObjectiveView {
 export class Goals {
   private readonly since: number[];
   private readonly met: boolean[];
+  /** Met as the player found it, and not lost since: nothing to announce when it holds. */
+  private readonly given: boolean[];
+  private checked = false;
   private restored = false;
 
   constructor(
@@ -305,6 +361,7 @@ export class Goals {
   ) {
     this.since = brief.objectives.map(() => NaN);
     this.met = brief.objectives.map(() => false);
+    this.given = brief.objectives.map(() => false);
   }
 
   /** Re-evaluate; returns messages for objectives newly met or lost, and for the land restored. */
@@ -313,7 +370,9 @@ export class Goals {
     const now = this.sim.time;
     this.brief.objectives.forEach((o, k) => {
       const reached = o.progress(this.sim, this.metrics) >= 1;
+      if (!this.checked) this.given[k] = reached;
       if (!reached) {
+        this.given[k] = false;
         this.since[k] = NaN;
         if (this.met[k]) out.push(`⚠️ Slipping back: ${o.label.toLowerCase()}.`);
         this.met[k] = false;
@@ -322,11 +381,12 @@ export class Goals {
       if (Number.isNaN(this.since[k])) this.since[k] = now;
       if (!this.met[k] && now - this.since[k] >= HOLD) {
         this.met[k] = true;
-        out.push(`✅ ${o.label}: done.`);
+        if (!this.given[k]) out.push(`✅ ${o.label}: done.`);
       }
     });
+    this.checked = true;
     const all = this.met.length > 0 && this.met.every(Boolean);
-    if (all && !this.restored) out.push(`🏞️ ${this.brief.name}: restored! The land carries on from here.`);
+    if (all && !this.restored) out.push(this.brief.done ?? `🏞️ ${this.brief.name}: restored! The land carries on from here.`);
     this.restored = all;
     return out;
   }
